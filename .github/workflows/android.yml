@@ -32,7 +32,7 @@ jobs:
           PROJECT_DIR="$(find /tmp/dovahkiin-source -name settings.gradle.kts -print -quit | xargs dirname)"
           test -n "$PROJECT_DIR" && test -f "$PROJECT_DIR/settings.gradle.kts"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-      - name: Apply v3.3 sources
+      - name: Apply v3.4 sources
         run: |
           APP_DIR="$(find "$PROJECT_DIR" -path '*/app/build.gradle.kts' -print -quit | xargs dirname)"
           test -n "$APP_DIR"
@@ -40,7 +40,7 @@ jobs:
           cp MainActivity.kt "$APP_DIR/src/main/java/com/dovahkiin/emulator/MainActivity.kt"
           cp emulator.cpp "$APP_DIR/src/main/cpp/emulator.cpp"
           cp pe32_loader.h "$APP_DIR/src/main/cpp/pe32_loader.h"
-          sed -i 's/versionCode = 7/versionCode = 33/; s/versionName = "0.7"/versionName = "3.3"/' "$APP_DIR/build.gradle.kts"
+          sed -i 's/versionCode = 7/versionCode = 34/; s/versionName = "0.7"/versionName = "3.4"/' "$APP_DIR/build.gradle.kts"
       - name: Align Java and Kotlin JVM targets
         run: |
           cat > /tmp/dovahkiin-jvm-target.gradle <<'EOF'
@@ -54,6 +54,6 @@ jobs:
         run: gradle -I /tmp/dovahkiin-jvm-target.gradle -p "$PROJECT_DIR" assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: dovahkiin-emulator-v3.3-debug
+          name: dovahkiin-emulator-v3.4-debug
           path: /tmp/dovahkiin-source/**/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error

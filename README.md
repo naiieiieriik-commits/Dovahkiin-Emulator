@@ -1,13 +1,13 @@
-# Dovahkiin Emulator v5.2
+# Dovahkiin Emulator v5.3
 
 Proyecto Android experimental para construir, por etapas, un entorno propio de compatibilidad con ejecutables Windows x86 de 32 bits.
 
-## Estado de v5.2
+## Estado de v5.3
 
 - Intérprete x86-32 con subconjunto de instrucciones, registros, flags, pila y memoria huésped aislada.
 - Lector y mapeador PE32, reubicaciones e importaciones de un catálogo inicial de APIs Windows simuladas.
 - Espacio de direcciones huésped y sistema de archivos virtual aislado.
-- Traductor inicial de bloques x86-32 a AArch64: MOV registro/inmediato y entre registros; ADD, SUB, AND, OR, XOR entre registros; INC/DEC; NOP y retorno de bloque. Incluye pruebas de regresión para los nuevos opcodes; todavía NO reserva memoria ejecutable ni ejecuta bloques JIT.
+- Traductor inicial de bloques x86-32 a AArch64: MOV registro/inmediato y entre registros; ADD, SUB, AND, OR, XOR entre registros; INC/DEC; NOP y retorno de bloque. Incluye pruebas de regresión y un primer ejecutor JIT ARM64 restringido: reserva memoria RW, copia únicamente el bloque producido por el traductor, cambia a RX, limpia caché y ejecuta una prueba controlada. No es un JIT general ni ejecuta código PE arbitrario.
 - Superficie de demostración 3D con OpenGL ES 2.0, selección de resolución del búfer por calidad, FPS/tiempo medio del bucle de render y datos del fabricante/modelo GPU.
 - Prueba de tono mediante AudioTrack y lectura inicial de ejes/botones de mandos Bluetooth o USB.
 - Monitor de FPS de interfaz, RAM y CPU de la aplicación, ABI, hardware y núcleos lógicos Android.
@@ -22,7 +22,7 @@ GitHub Actions compila el APK debug en cada push a `main` o mediante ejecución 
 - El tono de AudioTrack no es audio de Windows ni de los juegos.
 - La lectura del mando todavía no traduce las entradas a DirectInput/XInput huésped.
 - Las APIs Windows están simuladas y son incompletas; el sistema de archivos huésped sigue aislado.
-- No hay todavía JIT ejecutable, Windows completo, DirectX, DirectInput, DirectSound, ni compatibilidad con Oblivion.
+- El JIT actual solo valida un bloque aritmético de prueba; no ejecuta programas PE generales. No hay Windows completo, DirectX, DirectInput, DirectSound ni compatibilidad con Oblivion.
 - El contador mostrado mide FPS de la interfaz Android, no FPS de un juego.
 
 El objetivo sigue siendo Oblivion clásico, pero no se debe considerar ejecutable hasta superar pruebas reales de carga y compatibilidad.

@@ -659,13 +659,19 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
   cpu.api_bindings=&bindings;
   cpu.stack_low=0x70000000u;
   cpu.stack_high=0x70100000u;
+  // El entrypoint Windows recibe una dirección de retorno del cargador.
+  // El centinela HLT permite detectar un RET normal sin salir del espacio huésped.
+  constexpr uint32_t return_trap=0x7FFEFFF0u;
+  guest.write8(return_trap,0xF4u);
   cpu.r[ESP]=cpu.stack_high-16u;
+  guest.write32(cpu.r[ESP],return_trap);
+  cpu.r[EBP]=0;
   cpu.eip=entry.virtual_address;
   cpu.module_base=image.metadata.image_base;
   cpu.module_path="C:\\Game\\selected.exe";
   cpu.command_line="\"C:\\Game\\selected.exe\"";
   cpu.current_directory="C:\\Game";
-  const uint32_t budget=250000u;
+  const uint32_t budget=1000000u
   const uint32_t executed=run(cpu,budget);
   std::ostringstream out;
   out<<"PRUEBA DE ARRANQUE PE32\n";
@@ -673,8 +679,10 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
   out<<"Instrucciones/despachos: "<<executed<<" de presupuesto "<<budget<<"\n";
   out<<"EIP final: 0x"<<std::hex<<cpu.eip<<std::dec<<"\n";
   out<<"Código de salida: "<<cpu.exit_code<<"\n";
-  out<<"RESULTADO: el ejecutable llegó a una instrucción de parada o ExitProcess dentro del entorno simulado.\n";
-  out<<"Esto no equivale a que el juego haya iniciado gráficamente ni confirma compatibilidad completa.";
+  if(cpu.eip==return_trap+1u && cpu.exit_code==0) out<<"RESULTADO: el punto de entrada regresó al centinela del anfitrión; retorno PE32 detectado.\n";
+  else out<<"RESULTADO: el proceso terminó mediante ExitProcess o HLT dentro del entorno simulado.\n";
+  out<<"EAX: 0x"<<std::hex<<cpu.r[EAX]<<" ECX: 0x"<<cpu.r[ECX]<<" EDX: 0x"<<cpu.r[EDX]<<" ESP: 0x"<<cpu.r[ESP]<<std::dec<<"\n";
+  out<<"Este es un intento limitado del punto de entrada en el intérprete x86 huésped; no equivale a inicio gráfico ni confirma compatibilidad completa.";
   const std::string report=out.str();
   return env->NewStringUTF(report.c_str());
  } catch(const std::exception& e) {

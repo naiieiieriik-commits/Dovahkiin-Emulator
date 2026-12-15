@@ -177,7 +177,7 @@ static std::vector<ImportSymbol> parse_imports(const LoadedImage& image) {
     if (!terminated) throw std::runtime_error("Directorio de importaciones sin descriptor nulo");
     return result;
 }
-enum class ApiId { GetTickCount, GetCurrentProcessId, GetCurrentThreadId, GetLastError, SetLastError, ExitProcess, VirtualAlloc, VirtualFree, CreateFileA, ReadFile, WriteFile, CloseHandle, SetFilePointer, GetFileSize, DeleteFileA, GetFileAttributesA, SetEndOfFile, FlushFileBuffers, GetProcessHeap, HeapAlloc, HeapFree, HeapSize };
+enum class ApiId { GetTickCount, GetCurrentProcessId, GetCurrentThreadId, GetLastError, SetLastError, ExitProcess, VirtualAlloc, VirtualFree, CreateFileA, ReadFile, WriteFile, CloseHandle, SetFilePointer, GetFileSize, DeleteFileA, GetFileAttributesA, SetEndOfFile, FlushFileBuffers, GetProcessHeap, HeapAlloc, HeapFree, HeapSize, GetCurrentDirectoryA, SetCurrentDirectoryA, GetEnvironmentVariableA, SetEnvironmentVariableA };
 struct ApiBinding {
     ApiId id;
     uint32_t address=0;
@@ -220,6 +220,10 @@ static std::vector<ApiBinding> bind_imports(LoadedImage& image,uint32_t stub_bas
         else if (symbol.name=="HeapAlloc") {binding.id=ApiId::HeapAlloc;binding.argument_bytes=12;}
         else if (symbol.name=="HeapFree") {binding.id=ApiId::HeapFree;binding.argument_bytes=12;}
         else if (symbol.name=="HeapSize") {binding.id=ApiId::HeapSize;binding.argument_bytes=12;}
+        else if (symbol.name=="GetCurrentDirectoryA") {binding.id=ApiId::GetCurrentDirectoryA;binding.argument_bytes=8;}
+        else if (symbol.name=="SetCurrentDirectoryA") {binding.id=ApiId::SetCurrentDirectoryA;binding.argument_bytes=4;}
+        else if (symbol.name=="GetEnvironmentVariableA") {binding.id=ApiId::GetEnvironmentVariableA;binding.argument_bytes=12;}
+        else if (symbol.name=="SetEnvironmentVariableA") {binding.id=ApiId::SetEnvironmentVariableA;binding.argument_bytes=8;}
         else throw std::runtime_error("API Windows aún no implementada: "+symbol.name);
         if (bindings.size()>(UINT32_MAX-stub_base-16u)/16u)
             throw std::runtime_error("Espacio de direcciones de stubs agotado");

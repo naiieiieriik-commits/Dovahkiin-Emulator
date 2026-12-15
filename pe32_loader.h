@@ -177,7 +177,7 @@ static std::vector<ImportSymbol> parse_imports(const LoadedImage& image) {
     if (!terminated) throw std::runtime_error("Directorio de importaciones sin descriptor nulo");
     return result;
 }
-enum class ApiId { GetTickCount, GetCurrentProcessId, GetCurrentThreadId, GetLastError, SetLastError, ExitProcess, VirtualAlloc, VirtualFree, CreateFileA, ReadFile, WriteFile, CloseHandle, SetFilePointer, GetFileSize, DeleteFileA, GetFileAttributesA, SetEndOfFile, FlushFileBuffers, GetProcessHeap, HeapAlloc, HeapFree, HeapSize, GetCurrentDirectoryA, SetCurrentDirectoryA, GetEnvironmentVariableA, SetEnvironmentVariableA, GetCommandLineA, GetModuleFileNameA, GetModuleHandleA };
+enum class ApiId { GetTickCount, GetCurrentProcessId, GetCurrentThreadId, GetLastError, SetLastError, ExitProcess, VirtualAlloc, VirtualFree, CreateFileA, ReadFile, WriteFile, CloseHandle, SetFilePointer, GetFileSize, DeleteFileA, GetFileAttributesA, SetEndOfFile, FlushFileBuffers, GetProcessHeap, HeapAlloc, HeapFree, HeapSize, GetCurrentDirectoryA, SetCurrentDirectoryA, GetEnvironmentVariableA, SetEnvironmentVariableA, GetCommandLineA, GetModuleFileNameA, GetModuleHandleA, GetFileType, GetFileSizeEx, GetFullPathNameA };
 struct ApiBinding {
     ApiId id;
     uint32_t address=0;
@@ -227,6 +227,9 @@ static std::vector<ApiBinding> bind_imports(LoadedImage& image,uint32_t stub_bas
         else if (symbol.name=="GetCommandLineA") binding.id=ApiId::GetCommandLineA;
         else if (symbol.name=="GetModuleFileNameA") {binding.id=ApiId::GetModuleFileNameA;binding.argument_bytes=12;}
         else if (symbol.name=="GetModuleHandleA") {binding.id=ApiId::GetModuleHandleA;binding.argument_bytes=4;}
+        else if (symbol.name=="GetFileType") {binding.id=ApiId::GetFileType;binding.argument_bytes=4;}
+        else if (symbol.name=="GetFileSizeEx") {binding.id=ApiId::GetFileSizeEx;binding.argument_bytes=8;}
+        else if (symbol.name=="GetFullPathNameA") {binding.id=ApiId::GetFullPathNameA;binding.argument_bytes=16;}
         else throw std::runtime_error("API Windows aún no implementada: "+symbol.name);
         if (bindings.size()>(UINT32_MAX-stub_base-16u)/16u)
             throw std::runtime_error("Espacio de direcciones de stubs agotado");

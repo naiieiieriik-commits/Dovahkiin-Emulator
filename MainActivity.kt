@@ -3,6 +3,7 @@ package com.dovahkiin.emulator
 import android.app.Activity
 import android.app.ActivityManager
 import android.content.ClipData
+import android.content.Intent
 import android.content.ClipboardManager
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -28,11 +29,14 @@ import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import java.util.Locale
+import java.io.ByteArrayOutputStream
 import kotlin.math.PI
 import kotlin.math.sin
 
 class MainActivity : Activity(), Choreographer.FrameCallback {
     private external fun nativeSelfTest(): String
+    private external fun nativeInspectPe(data: ByteArray): String
+    private var peReportView: TextView? = null
 
     companion object {
         init { System.loadLibrary("dovahkiin") }
@@ -65,9 +69,9 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             gravity = Gravity.TOP
             setPadding(28, 36, 28, 28)
         }
-        val title = TextView(this).apply { text = "Dovahkiin Emulator v5.9"; textSize = 24f }
+        val title = TextView(this).apply { text = "Dovahkiin Emulator v6.0"; textSize = 24f }
         val sub = TextView(this).apply {
-            text = "Núcleo x86-32 · PE32 · APIs Windows iniciales · traductor x86-32 → AArch64 con saltos condicionales y JIT ARM64 experimental"
+            text = "Núcleo x86-32 · análisis de ejecutables PE32 · catálogo inicial de APIs Windows · traductor AArch64 experimental"
             textSize = 16f
             setPadding(0, 12, 0, 16)
         }
@@ -197,6 +201,28 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             result.text = try { nativeSelfTest() } catch (e: Exception) { "Error en prueba nativa: " + (e.message ?: "desconocido") }
             testButton.isEnabled = true
         }
+        val peTitle = TextView(this).apply {
+            text = "Comprobar un ejecutable de Windows"
+            textSize = 19f
+            setPadding(0, 18, 0, 4)
+        }
+        val peButton = Button(this).apply {
+            text = "Seleccionar archivo EXE / DLL"
+            setOnClickListener {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                }
+                startActivityForResult(intent, 610)
+            }
+        }
+        peReportView = TextView(this).apply {
+            textSize = 14f
+            setPadding(0, 8, 0, 14)
+            setTextIsSelectable(true)
+            text = "Selecciona un EXE de Windows x86-32 para revisar sus secciones y dependencias."
+        }
+
         val copyButton = Button(this).apply {
             text = "Copiar resultado"
             setOnClickListener {
@@ -228,9 +254,42 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         layout.addView(controllerInfo)
         layout.addView(stats)
         layout.addView(testButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        layout.addView(peTitle)
+        layout.addView(peButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        layout.addView(peReportView)
         layout.addView(copyButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(result)
         setContentView(ScrollView(this).apply { addView(layout) })
+    }
+
+    @Deprecated("Usa el selector de documentos del sistema")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 610 || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        val report = peReportView ?: return
+        report.text = "Leyendo ejecutable seleccionado..."
+        Thread {
+            val output = try {
+                val stream = contentResolver.openInputStream(uri) ?: throw IllegalStateException("No se pudo abrir el archivo.")
+                stream.use { input ->
+                    val buffer = ByteArray(64 * 1024)
+                    val bytes = ByteArrayOutputStream()
+                    var total = 0
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        if (total > 128 * 1024 * 1024) throw IllegalStateException("El archivo supera el límite de 128 MB.")
+                        bytes.write(buffer, 0, count)
+                    }
+                    nativeInspectPe(bytes.toByteArray())
+                }
+            } catch (e: Exception) {
+                "Error al analizar el archivo: ${e.message ?: "desconocido"}"
+            }
+            runOnUiThread { report.text = output }
+        }.start()
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()

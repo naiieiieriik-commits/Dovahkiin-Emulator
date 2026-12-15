@@ -40,7 +40,7 @@ class MainActivity: Activity(), Choreographer.FrameCallback {
  override fun onCreate(savedInstanceState:Bundle?){
   super.onCreate(savedInstanceState)
   val layout=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.TOP;setPadding(28,36,28,28)}
-  val title=TextView(this).apply{text="Dovahkiin Emulator v3.1";textSize=24f}
+  val title=TextView(this).apply{text="Dovahkiin Emulator v3.2";textSize=24f}
   val sub=TextView(this).apply{text="Núcleo x86-32 · PE32 · primeras API Kernel32 · diagnóstico";textSize=16f;setPadding(0,12,0,16)}
   val qualityTitle=TextView(this).apply{text="Calidad gráfica";textSize=19f}
   val qualitySpinner=Spinner(this)

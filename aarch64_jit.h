@@ -55,7 +55,8 @@ inline bool jit_self_test() {
         return false;
     }
 #else
-    return true;
+    // No declarar éxito: en esta ABI el bloque nativo no se ejecutó.
+    return false;
 #endif
 }
 }

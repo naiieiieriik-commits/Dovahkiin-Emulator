@@ -48,8 +48,8 @@ jobs:
         run: |
           cat > /tmp/dovahkiin-jvm-target.gradle <<'EOF'
           allprojects {
-            tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
-              kotlinOptions.jvmTarget = '1.8'
+            tasks.matching { it.name == 'compileDebugKotlin' }.configureEach { task ->
+              task.kotlinOptions.jvmTarget = '1.8'
             }
           }
           EOF

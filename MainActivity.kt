@@ -43,6 +43,8 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
     private lateinit var peRunButton: Button
     private var selectedPeBytes: ByteArray? = null
     private var selectedIsoUri: android.net.Uri? = null
+    private val gameFileUris = HashMap<String, android.net.Uri>()
+    private var gameIndexReady = false
 
     companion object {
         init { System.loadLibrary("dovahkiin") }
@@ -75,7 +77,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             gravity = Gravity.TOP
             setPadding(28, 36, 28, 28)
         }
-        val title = TextView(this).apply { text = "Dovahkiin Emulator v6.3"; textSize = 24f }
+        val title = TextView(this).apply { text = "Dovahkiin Emulator v6.4"; textSize = 24f }
         val sub = TextView(this).apply {
             text = "Núcleo x86-32 · análisis de ejecutables PE32 · catálogo inicial de APIs Windows · traductor AArch64 experimental"
             textSize = 16f
@@ -410,6 +412,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
 
     private fun scanGameFolder(treeUri: android.net.Uri): String {
         val resolver = contentResolver
+        synchronized(gameFileUris) { gameFileUris.clear(); gameIndexReady = false }
         val rootId = DocumentsContract.getTreeDocumentId(treeUri)
         val important = setOf("EXE", "DLL", "BSA", "ESP", "ESM", "INI", "DAT", "BIN")
         val found = ArrayList<String>()
@@ -437,7 +440,11 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                         walk(id, path, depth + 1)
                     } else {
                         files++
-                        val size = if (cursor.isNull(sizeCol)) -1L else cursor.getLong(sizeCol)
+                        synchronized(gameFileUris) {
+                            gameFileUris[path.replace('\\', '/').lowercase(Locale.ROOT)] =
+                                DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
+                        }
+                        val size = if (sizeCol < 0 || cursor.isNull(sizeCol)) -1L else cursor.getLong(sizeCol)
                         if (size > 0) totalBytes += size
                         val ext = name.substringAfterLast('.', "").uppercase(Locale.ROOT)
                         if (ext in important) {
@@ -448,6 +455,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             }
         }
         walk(rootId, "", 0)
+        synchronized(gameFileUris) { gameIndexReady = true }
         val result = StringBuilder()
         result.append("Carpeta del juego indexada (solo lectura).\n")
         result.append("Directorios: $directories · Archivos: $files · Tamaño conocido: ${totalBytes / (1024 * 1024)} MB\n")
@@ -457,6 +465,53 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         result.append("\nEl permiso de lectura quedó guardado para futuras sesiones. Este inventario todavía no conecta los archivos al VFS nativo ni instala el juego.")
         return result.toString()
     }
+    // Native x86 file APIs request only the blocks they need through SAF.
+    @Synchronized
+    fun nativeGameFileSize(relativePath: String): Long {
+        return try {
+            ensureGameFileIndex()
+            val uri = gameFileUris[relativePath.replace('\\', '/').lowercase(Locale.ROOT)] ?: return -1L
+            contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_SIZE), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val col = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                    if (col >= 0 && !cursor.isNull(col)) cursor.getLong(col) else -1L
+                } else -1L
+            } ?: -1L
+        } catch (_: Exception) { -1L }
+    }
+
+    @Synchronized
+    fun nativeReadGameFile(relativePath: String, offset: Long, requested: Int): ByteArray? {
+        if (offset < 0L || requested < 0 || requested > 1024 * 1024) return null
+        return try {
+            ensureGameFileIndex()
+            val uri = gameFileUris[relativePath.replace('\\', '/').lowercase(Locale.ROOT)] ?: return null
+            val stream = contentResolver.openInputStream(uri) ?: return null
+            stream.use { input ->
+                var remaining = offset
+                while (remaining > 0L) {
+                    val skipped = input.skip(remaining)
+                    if (skipped > 0L) remaining -= skipped else { if (input.read() < 0) return null; remaining-- }
+                }
+                val buffer = ByteArray(requested)
+                var total = 0
+                while (total < requested) {
+                    val n = input.read(buffer, total, requested - total)
+                    if (n < 0) break
+                    total += n
+                }
+                buffer.copyOf(total)
+            }
+        } catch (_: Exception) { null }
+    }
+
+    @Synchronized
+    private fun ensureGameFileIndex() {
+        if (gameIndexReady) return
+        val saved = getSharedPreferences(PREFS, MODE_PRIVATE).getString("game_tree_uri", null) ?: return
+        scanGameFolder(android.net.Uri.parse(saved))
+    }
+
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun playAudioTest() {

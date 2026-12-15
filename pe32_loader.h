@@ -96,9 +96,26 @@ static LoadedImage map_image(const std::vector<uint8_t>& file) {
 
 struct EntryPoint {
     uint32_t rva=0;
+    uint32_t virtual_address=0;
     uint8_t first_byte=0;
     uint8_t second_byte=0;
 };
+static uint32_t va_to_rva(const LoadedImage& image, uint32_t virtual_address) {
+    if (virtual_address < image.metadata.image_base)
+        throw std::runtime_error("Dirección virtual inferior a ImageBase");
+    const uint32_t rva=virtual_address-image.metadata.image_base;
+    if (rva>=image.memory.size())
+        throw std::runtime_error("Dirección virtual fuera de la imagen PE32");
+    return rva;
+}
+static uint32_t rva_to_va(const LoadedImage& image, uint32_t rva) {
+    if (rva>=image.memory.size() || rva>UINT32_MAX-image.metadata.image_base)
+        throw std::runtime_error("RVA no se puede convertir a dirección virtual");
+    return image.metadata.image_base+rva;
+}
+static uint8_t read_virtual_byte_va(const LoadedImage& image, uint32_t virtual_address) {
+    return read_virtual_byte(image,va_to_rva(image,virtual_address));
+}
 static uint8_t read_virtual_byte(const LoadedImage& image, uint32_t rva) {
     if (rva>=image.memory.size())
         throw std::runtime_error("RVA fuera de la imagen cargada");
@@ -118,7 +135,8 @@ static EntryPoint resolve_entry_point(const LoadedImage& image) {
     if (!executable) throw std::runtime_error("Punto de entrada no ejecutable");
     EntryPoint out;
     out.rva=rva;
-    out.first_byte=read_virtual_byte(image,rva);
+    out.virtual_address=rva_to_va(image,rva);
+    out.first_byte=read_virtual_byte_va(image,out.virtual_address);
     if (rva+1<image.memory.size()) out.second_byte=read_virtual_byte(image,rva+1);
     return out;
 }

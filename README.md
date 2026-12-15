@@ -67,3 +67,10 @@ El análisis por sí solo no ejecuta el EXE. La prueba de arranque intenta ejecu
 - Se amplía el reporte para mostrar pruebas de núcleo que antes podían fallar sin aparecer individualmente en pantalla: LEA, DIV/IDIV, división por cero, MUL/IMUL, operaciones extendidas, desplazamientos, rutas Windows y protecciones de memoria huésped.
 - El encabezado del informe ahora identifica la versión 6.8.
 - El objetivo es identificar exactamente qué condición mantiene el estado global en FALLO cuando las pruebas visibles aparecen en OK.
+
+
+## v6.9 — preparación de arranque PE32 limitado
+
+- El entorno huésped prepara una dirección de retorno en la pila del proceso y un centinela `HLT` dentro de la región de stubs reservada. Esto permite distinguir un retorno normal del punto de entrada de una parada del programa.
+- El presupuesto de ejecución de la prueba se amplía a 1.000.000 de despachos y el informe muestra registros EAX/ECX/EDX/ESP.
+- El arranque continúa limitado al intérprete x86-32 y al catálogo parcial de APIs Kernel32/KernelBase. No implementa todavía el entorno completo de Windows, CRT, DirectX ni ejecución gráfica de juegos.

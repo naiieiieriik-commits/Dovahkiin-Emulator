@@ -12,6 +12,7 @@ import javax.microedition.khronos.opengles.GL10
 
 class EmulatorGraphicsView(context: Context) : GLSurfaceView(context) {
     private val cubeRenderer = CubeRenderer()
+    @Volatile private var renderScale = 0.85f
 
     init {
         setEGLContextClientVersion(2)
@@ -20,12 +21,33 @@ class EmulatorGraphicsView(context: Context) : GLSurfaceView(context) {
         preserveEGLContextOnPause = true
     }
     fun setQualityPreset(name: String) {
+        renderScale = when (name) { "Alto" -> 1.0f; "Normal" -> 0.85f; else -> 0.65f }
         val speed = when (name) { "Alto" -> 1.0f; "Normal" -> 0.7f; else -> 0.4f }
         queueEvent { cubeRenderer.rotationStep = speed }
+        post { applySurfaceScale() }
+    }
+
+    fun setPerformanceListener(listener: (Float, Float) -> Unit) {
+        queueEvent { cubeRenderer.performanceListener = listener }
+    }
+
+    private fun applySurfaceScale() {
+        if (width <= 0 || height <= 0) return
+        val bufferWidth = (width * renderScale).toInt().coerceAtLeast(1)
+        val bufferHeight = (height * renderScale).toInt().coerceAtLeast(1)
+        holder.setFixedSize(bufferWidth, bufferHeight)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        post { applySurfaceScale() }
     }
 
     private class CubeRenderer : GLSurfaceView.Renderer {
         @Volatile var rotationStep = 0.7f
+        @Volatile var performanceListener: ((Float, Float) -> Unit)? = null
+        private var sampleStartNs = 0L
+        private var sampleFrames = 0
         private var program = 0
         private var positionHandle = 0
         private var colorHandle = 0
@@ -68,6 +90,7 @@ class EmulatorGraphicsView(context: Context) : GLSurfaceView(context) {
         }
 
         override fun onDrawFrame(gl: GL10?) {
+            val frameStartNs = System.nanoTime()
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
             GLES20.glUseProgram(program)
             Matrix.setIdentityM(model, 0)
@@ -85,6 +108,16 @@ class EmulatorGraphicsView(context: Context) : GLSurfaceView(context) {
             GLES20.glDisableVertexAttribArray(positionHandle)
             GLES20.glDisableVertexAttribArray(colorHandle)
             angle = (angle + rotationStep) % 360f
+            sampleFrames++
+            if (sampleStartNs == 0L) sampleStartNs = frameStartNs
+            val elapsedNs = frameStartNs - sampleStartNs
+            if (elapsedNs >= 1_000_000_000L) {
+                val fps = sampleFrames * 1_000_000_000f / elapsedNs.toFloat()
+                val frameMs = elapsedNs / 1_000_000f / sampleFrames.coerceAtLeast(1)
+                performanceListener?.invoke(fps, frameMs)
+                sampleFrames = 0
+                sampleStartNs = frameStartNs
+            }
         }
 
         private fun compileShader(type: Int, source: String): Int {

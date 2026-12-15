@@ -1,8 +1,8 @@
-# Dovahkiin Emulator v5.4
+# Dovahkiin Emulator v5.5
 
 Proyecto Android experimental para construir, por etapas, un entorno propio de compatibilidad con ejecutables Windows x86 de 32 bits.
 
-## Estado de v5.4
+## Estado de v5.5
 
 - Intérprete x86-32 con subconjunto de instrucciones, registros, flags, pila y memoria huésped aislada.
 - Lector y mapeador PE32, reubicaciones e importaciones de un catálogo inicial de APIs Windows simuladas.
@@ -26,3 +26,11 @@ GitHub Actions compila el APK debug en cada push a `main` o mediante ejecución 
 - El contador mostrado mide FPS de la interfaz Android, no FPS de un juego.
 
 El objetivo sigue siendo Oblivion clásico, pero no se debe considerar ejecutable hasta superar pruebas reales de carga y compatibilidad.
+
+
+## Ampliación del traductor v5.5
+- MOV r32, imm32 mediante C7 /0 (solo destino registro).
+- CMP r/m32, imm32 mediante 81 /7 y CMP r/m32, sign-extended imm8 mediante 83 /7 (solo registros).
+- TEST r/m32, r32 mediante 85 (solo registros), actualizando NZCV mediante ANDS.
+- Las formas de memoria aún no soportadas se rechazan explícitamente.
+- Autoprueba de traducción inmediata integrada.

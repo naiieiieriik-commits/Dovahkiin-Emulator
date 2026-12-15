@@ -62,4 +62,27 @@ static Image parse(const std::vector<uint8_t>& b) {
     if (!entry_in_executable) throw std::runtime_error("Punto de entrada no está en sección ejecutable");
     return out;
 }
+struct LoadedImage {
+    Image metadata;
+    std::vector<uint8_t> memory;
+};
+static LoadedImage map_image(const std::vector<uint8_t>& file) {
+    Image meta=parse(file);
+    if (meta.size_of_image>128u*1024u*1024u)
+        throw std::runtime_error("Imagen PE32 demasiado grande para el límite seguro");
+    LoadedImage loaded;
+    loaded.metadata=meta;
+    loaded.memory.assign(meta.size_of_image,0);
+    std::memcpy(loaded.memory.data(),file.data(),meta.size_of_headers);
+    for (const Section& s:meta.sections) {
+        if (s.raw_size) {
+            if (s.virtual_address>loaded.memory.size() ||
+                s.raw_size>loaded.memory.size()-s.virtual_address)
+                throw std::runtime_error("Sección no cabe en memoria virtual");
+            std::memcpy(loaded.memory.data()+s.virtual_address,file.data()+s.raw_offset,s.raw_size);
+        }
+    }
+    return loaded;
+}
+
 }

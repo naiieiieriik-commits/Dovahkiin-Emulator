@@ -2,6 +2,7 @@ package com.dovahkiin.emulator
 
 import android.app.Activity
 import android.app.ActivityManager
+import android.app.AlertDialog
 import android.content.ClipData
 import android.content.Intent
 import android.content.ClipboardManager
@@ -40,6 +41,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
     private var peReportView: TextView? = null
     private lateinit var peRunButton: Button
     private var selectedPeBytes: ByteArray? = null
+    private var selectedIsoUri: android.net.Uri? = null
 
     companion object {
         init { System.loadLibrary("dovahkiin") }
@@ -72,7 +74,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             gravity = Gravity.TOP
             setPadding(28, 36, 28, 28)
         }
-        val title = TextView(this).apply { text = "Dovahkiin Emulator v6.1"; textSize = 24f }
+        val title = TextView(this).apply { text = "Dovahkiin Emulator v6.2"; textSize = 24f }
         val sub = TextView(this).apply {
             text = "Núcleo x86-32 · análisis de ejecutables PE32 · catálogo inicial de APIs Windows · traductor AArch64 experimental"
             textSize = 16f
@@ -226,6 +228,17 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             text = "Selecciona un EXE de Windows x86-32 para revisar sus secciones y dependencias."
         }
 
+        val isoButton = Button(this).apply {
+            text = "Examinar disco ISO de Windows"
+            setOnClickListener {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/octet-stream"
+                }
+                startActivityForResult(intent, 611)
+            }
+        }
+
         peRunButton = Button(this).apply {
             text = "Intentar arranque x86-32 limitado"
             isEnabled = false
@@ -281,6 +294,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         layout.addView(testButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(peTitle)
         layout.addView(peButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        layout.addView(isoButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(peRunButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(peReportView)
         layout.addView(copyButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -291,8 +305,49 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
     @Deprecated("Usa el selector de documentos del sistema")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != 610 || resultCode != RESULT_OK) return
+        if ((requestCode != 610 && requestCode != 611) || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
+        if (requestCode == 611) {
+            selectedIsoUri = uri
+            val report = peReportView ?: return
+            report.text = "Leyendo tabla de archivos del ISO sin copiar todo el disco..."
+            Thread {
+                try {
+                    val entries = Iso9660Reader(contentResolver, uri).use { it.scan() }
+                    runOnUiThread {
+                        if (entries.isEmpty()) {
+                            report.text = "ISO leído, pero no se encontraron EXE, DLL, CAB, MSI, INI o BSA. Puede ser un disco UDF o usar otro formato."
+                        } else {
+                            val labels = entries.map { e -> e.path + " · " + (e.size / 1024) + " KB" }.toTypedArray()
+                            AlertDialog.Builder(this)
+                                .setTitle("Archivos encontrados en el ISO")
+                                .setItems(labels) { _, which ->
+                                    val chosen = entries[which]
+                                    report.text = "Extrayendo " + chosen.path + "..."
+                                    Thread {
+                                        val message = try {
+                                            val bytes = Iso9660Reader(contentResolver, uri).use { it.readFile(chosen) }
+                                            if (!chosen.path.substringAfterLast('.', "").equals("exe", true)) {
+                                                "Archivo leído: " + chosen.path + " (" + bytes.size + " bytes). Selecciona un EXE para analizar PE32."
+                                            } else {
+                                                selectedPeBytes = bytes
+                                                runOnUiThread { peRunButton.isEnabled = true }
+                                                nativeInspectPe(bytes)
+                                            }
+                                        } catch (e: Exception) { "Error al extraer " + chosen.path + ": " + (e.message ?: "desconocido") }
+                                        runOnUiThread { report.text = message }
+                                    }.start()
+                                }
+                                .setNegativeButton("Cancelar", null)
+                                .show()
+                        }
+                    }
+                } catch (e: Exception) {
+                    runOnUiThread { report.text = "No se pudo leer el ISO: " + (e.message ?: "formato no compatible") }
+                }
+            }.start()
+            return
+        }
         val report = peReportView ?: return
         report.text = "Leyendo ejecutable seleccionado..."
         Thread {

@@ -1,13 +1,13 @@
-# Dovahkiin Emulator v5.1
+# Dovahkiin Emulator v5.2
 
 Proyecto Android experimental para construir, por etapas, un entorno propio de compatibilidad con ejecutables Windows x86 de 32 bits.
 
-## Estado de v5.1
+## Estado de v5.2
 
 - Intérprete x86-32 con subconjunto de instrucciones, registros, flags, pila y memoria huésped aislada.
 - Lector y mapeador PE32, reubicaciones e importaciones de un catálogo inicial de APIs Windows simuladas.
 - Espacio de direcciones huésped y sistema de archivos virtual aislado.
-- Traductor inicial de bloques x86-32 a AArch64: MOV registro/inmediato, ADD/SUB EAX con inmediato de 32 bits mediante registro temporal, XOR entre registros, NOP y retorno de bloque. Tiene pruebas de regresión; todavía NO reserva memoria ejecutable ni ejecuta bloques JIT.
+- Traductor inicial de bloques x86-32 a AArch64: MOV registro/inmediato y entre registros; ADD, SUB, AND, OR, XOR entre registros; INC/DEC; NOP y retorno de bloque. Incluye pruebas de regresión para los nuevos opcodes; todavía NO reserva memoria ejecutable ni ejecuta bloques JIT.
 - Superficie de demostración 3D con OpenGL ES 2.0, selección de resolución del búfer por calidad, FPS/tiempo medio del bucle de render y datos del fabricante/modelo GPU.
 - Prueba de tono mediante AudioTrack y lectura inicial de ejes/botones de mandos Bluetooth o USB.
 - Monitor de FPS de interfaz, RAM y CPU de la aplicación, ABI, hardware y núcleos lógicos Android.

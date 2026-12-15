@@ -7,7 +7,7 @@
 #include "pe32_loader.h"
 enum Reg { EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI };
 static constexpr uint32_t MEM_SIZE=65536, STACK_TOP=0xF000;
-struct Cpu { uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false, halted=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0; };
+struct Cpu { uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false, halted=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,next_alloc=0x50000000u; };
 static uint8_t f8(Cpu&c){if(c.guest){uint8_t v=c.guest->read8(c.eip);if(c.eip==UINT32_MAX)throw std::runtime_error("EIP desbordado");++c.eip;return v;}if(c.eip>=MEM_SIZE)throw std::runtime_error("EIP fuera de memoria");return c.mem[c.eip++];}
 static uint32_t rd(const std::vector<uint8_t>&m,uint32_t a){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Lectura fuera de memoria");return uint32_t(m[a])|(uint32_t(m[a+1])<<8)|(uint32_t(m[a+2])<<16)|(uint32_t(m[a+3])<<24);}
 static void wr(std::vector<uint8_t>&m,uint32_t a,uint32_t v){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Escritura fuera de memoria");for(int i=0;i<4;i++)m[a+i]=uint8_t(v>>(i*8));}
@@ -47,6 +47,11 @@ static bool dispatch_api(Cpu& c) {
         if (api.address!=c.eip) continue;
         c.eip=pop(c);
         uint32_t arg0=api.argument_bytes?read_cpu32(c,c.r[ESP]):0;
+        auto arg=[&](uint32_t index)->uint32_t {
+            if(index>UINT32_MAX/4 || c.r[ESP]>UINT32_MAX-index*4u)
+                throw std::runtime_error("Argumento API fuera de rango");
+            return read_cpu32(c,c.r[ESP]+index*4u);
+        };
         switch(api.id) {
             case pe32::ApiId::GetTickCount:c.r[EAX]=(c.tick_counter+=16);break;
             case pe32::ApiId::GetCurrentProcessId:c.r[EAX]=1;break;
@@ -54,6 +59,33 @@ static bool dispatch_api(Cpu& c) {
             case pe32::ApiId::GetLastError:c.r[EAX]=c.last_error;break;
             case pe32::ApiId::SetLastError:c.last_error=arg0;break;
             case pe32::ApiId::ExitProcess:c.exit_code=arg0;c.halted=true;break;
+            case pe32::ApiId::VirtualAlloc: {
+                uint32_t requested=arg(0),size=arg(1),flags=arg(2),protect=arg(3);
+                (void)requested;
+                if(!c.guest || !size || size>32u*1024u*1024u ||
+                   (flags&0x3000u)==0 || (flags&~0x3000u)!=0 ||
+                   (protect!=0x04u && protect!=0x40u && protect!=0x20u && protect!=0x02u)) {
+                    c.r[EAX]=0;c.last_error=87;break;
+                }
+                uint64_t rounded=(uint64_t(size)+4095u)&~uint64_t(4095u);
+                if(rounded>UINT32_MAX || c.next_alloc>UINT32_MAX-rounded) {
+                    c.r[EAX]=0;c.last_error=8;break;
+                }
+                try {
+                    uint32_t base=c.next_alloc;
+                    c.guest->map(base,std::vector<uint8_t>(size_t(rounded),0));
+                    c.next_alloc=uint32_t(uint64_t(base)+rounded+4096u);
+                    c.r[EAX]=base;c.last_error=0;
+                } catch(...) {c.r[EAX]=0;c.last_error=8;}
+                break;
+            }
+            case pe32::ApiId::VirtualFree: {
+                uint32_t address=arg(0),size=arg(1),type=arg(2);
+                if(!c.guest || size!=0 || type!=0x8000u) {c.r[EAX]=0;c.last_error=87;break;}
+                try {c.guest->unmap(address);c.r[EAX]=1;c.last_error=0;}
+                catch(...) {c.r[EAX]=0;c.last_error=487;}
+                break;
+            }
         }
         if (api.argument_bytes) {
             if (api.argument_bytes>UINT32_MAX-c.r[ESP]) throw std::runtime_error("Limpieza de argumentos API desbordada");

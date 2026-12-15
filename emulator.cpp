@@ -66,9 +66,25 @@ static std::string env_key(std::string value) {
     for(char& ch:value) if(ch>='A'&&ch<='Z') ch=char(ch-'A'+'a');
     return value;
 }
-static bool safe_virtual_path(const std::string& path) {
-    return !path.empty() && path.size()<=240 && path.find(':')==std::string::npos &&
-           path.find("..") == std::string::npos && path[0]!='/' && path[0]!='\\';
+static std::string canonical_virtual_path(const std::string& input) {
+    if(input.empty() || input.size()>240 || input.find(':')!=std::string::npos || input[0]=='/' || input[0]=='\\\\')
+        throw std::runtime_error("Ruta virtual no permitida");
+    std::string normalized=input;
+    for(char& ch:normalized) if(ch=='\\\\') ch='/';
+    std::string output;size_t start=0;
+    while(start<=normalized.size()) {
+        size_t end=normalized.find('/',start);
+        std::string part=normalized.substr(start,end==std::string::npos?std::string::npos:end-start);
+        if(part=="..") throw std::runtime_error("Ruta virtual fuera de la raíz");
+        if(!part.empty() && part!=".") {
+            if(!output.empty()) output+='/';
+            output+=part;
+        }
+        if(end==std::string::npos) break;
+        start=end+1;
+    }
+    if(output.empty() || output.size()>240) throw std::runtime_error("Ruta virtual vacía o demasiado larga");
+    return output;
 }
 static bool dispatch_api(Cpu& c) {
     if (!c.api_bindings) return false;
@@ -227,8 +243,7 @@ static bool dispatch_api(Cpu& c) {
             }
             case pe32::ApiId::CreateFileA: {
                 try {
-                    std::string path=guest_string(c,arg(0));
-                    if(!safe_virtual_path(path)) {c.r[EAX]=0xFFFFFFFFu;c.last_error=123;break;}
+                    std::string path=canonical_virtual_path(guest_string(c,arg(0)));
                     uint32_t access=arg(1),disposition=arg(4);
                     bool read=(access&0x80000000u)!=0,write=(access&0x40000000u)!=0;
                     if((access&~0xC0000000u)!=0 || (!read&&!write) || disposition<1 || disposition>5) {
@@ -325,8 +340,7 @@ static bool dispatch_api(Cpu& c) {
             }
             case pe32::ApiId::GetFullPathNameA: {
                 try {
-                    std::string path=guest_string(c,arg(0));
-                    if(!safe_virtual_path(path)) {c.r[EAX]=0;c.last_error=87;break;}
+                    std::string path=canonical_virtual_path(guest_string(c,arg(0)));
                     for(char& ch:path) if(ch=='/') ch='\\';
                     std::string full=c.current_directory;
                     if(full.empty() || (full.back()!='\\' && full.back()!='/')) full+='\\';
@@ -342,7 +356,7 @@ static bool dispatch_api(Cpu& c) {
             }
             case pe32::ApiId::GetFileAttributesA: {
                 try {
-                    std::string path=guest_string(c,arg0);
+                    std::string path=canonical_virtual_path(guest_string(c,arg0));
                     auto file=c.virtual_files.find(path);
                     c.r[EAX]=file==c.virtual_files.end()?UINT32_MAX:0x80u;
                     c.last_error=file==c.virtual_files.end()?2u:0u;

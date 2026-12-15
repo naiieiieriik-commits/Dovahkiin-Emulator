@@ -60,3 +60,10 @@ El análisis por sí solo no ejecuta el EXE. La prueba de arranque intenta ejecu
 - El informe separa `self_test`, `extended_test`, `register_ops_test`, `immediate_test` y `branch_test` para identificar exactamente qué prueba del traductor AArch64 falla.
 - El diagnóstico SAF lee también 7 bytes en el desplazamiento `0x8000` y comprueba el descriptor primario ISO-9660 (`01 CD001 01`). La ausencia de esa firma no demuestra por sí sola que el archivo esté dañado: podría usar otro formato o estructura.
 - Estas pruebas no ejecutan Oblivion ni implementan Windows/DirectX.
+
+
+## v6.8 — diagnóstico global de pruebas
+
+- Se amplía el reporte para mostrar pruebas de núcleo que antes podían fallar sin aparecer individualmente en pantalla: LEA, DIV/IDIV, división por cero, MUL/IMUL, operaciones extendidas, desplazamientos, rutas Windows y protecciones de memoria huésped.
+- El encabezado del informe ahora identifica la versión 6.8.
+- El objetivo es identificar exactamente qué condición mantiene el estado global en FALLO cuando las pruebas visibles aparecen en OK.

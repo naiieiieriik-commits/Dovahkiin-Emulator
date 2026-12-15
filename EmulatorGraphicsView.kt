@@ -32,7 +32,10 @@ class EmulatorGraphicsView(context: Context) : GLSurfaceView(context) {
     }
 
     fun setGpuInfoListener(listener: (String) -> Unit) {
-        queueEvent { cubeRenderer.gpuInfoListener = listener }
+        queueEvent {
+            cubeRenderer.gpuInfoListener = listener
+            cubeRenderer.gpuInfoText?.let { listener(it) }
+        }
     }
 
     private fun applySurfaceScale() {
@@ -51,6 +54,7 @@ class EmulatorGraphicsView(context: Context) : GLSurfaceView(context) {
         @Volatile var rotationStep = 0.7f
         @Volatile var performanceListener: ((Float, Float) -> Unit)? = null
         @Volatile var gpuInfoListener: ((String) -> Unit)? = null
+        @Volatile var gpuInfoText: String? = null
         private var sampleStartNs = 0L
         private var sampleFrames = 0
         private var program = 0
@@ -71,7 +75,8 @@ class EmulatorGraphicsView(context: Context) : GLSurfaceView(context) {
             val vendor = GLES20.glGetString(GLES20.GL_VENDOR) ?: "No disponible"
             val renderer = GLES20.glGetString(GLES20.GL_RENDERER) ?: "No disponible"
             val version = GLES20.glGetString(GLES20.GL_VERSION) ?: "No disponible"
-            gpuInfoListener?.invoke("GPU: $renderer\nFabricante: $vendor\nOpenGL ES: $version")
+            gpuInfoText = "GPU: $renderer\nFabricante: $vendor\nOpenGL ES: $version"
+            gpuInfoListener?.invoke(gpuInfoText!!)
             GLES20.glEnable(GLES20.GL_DEPTH_TEST)
             val vertexShader = compileShader(GLES20.GL_VERTEX_SHADER,
                 "attribute vec3 aPosition; attribute vec3 aColor; uniform mat4 uMVP; varying vec3 vColor; void main(){ gl_Position=uMVP*vec4(aPosition,1.0); vColor=aColor; }")

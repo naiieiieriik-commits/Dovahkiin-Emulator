@@ -91,7 +91,7 @@ static std::string canonical_virtual_path(const std::string& input) {
 static std::string canonical_game_path(const std::string& input) {
     if(input.empty() || input.size()>1024) throw std::runtime_error("Ruta de juego vacía o demasiado larga");
     std::string normalized=input;
-    for(char& ch:normalized) if(ch=='\\\\') ch='/';
+    for(char& ch:normalized) if(ch=='\\') ch='/';
     // Acepta rutas absolutas Windows (C:/...) y rutas con raíz, pero SAF
     // solo podrá resolverlas dentro del árbol seleccionado por el usuario.
     if(normalized.size()>=2 && ((normalized[0]>='A'&&normalized[0]<='Z')||(normalized[0]>='a'&&normalized[0]<='z')) && normalized[1]==':')

@@ -220,11 +220,12 @@ inline bool self_test() {
 inline bool extended_test() {
     const std::vector<uint8_t> sample={0xB9,0x78,0x56,0x34,0x12,0x2D,0x00,0x00,0x01,0x00,0x31,0xD8,0xF4};
     Block b=translate_subset(sample);
-    if(b.guest_bytes!=sample.size() || b.words.size()!=7) return false;
+    if(b.guest_bytes!=sample.size() || b.words.size()!=8) return false;
     if(b.words[0]!=movz_w(1,0x5678) || b.words[1]!=movk_w(1,0x1234,16)) return false;
     if(b.words[2]!=movz_w(16,0) || b.words[3]!=movk_w(16,1,16)) return false;
     if(b.words[4]!=subs_reg_w(0,0,16) || b.words[5]!=eor_w(0,0,3)) return false;
-    return b.words[6]==0xD65F03C0u;
+    if(b.words[6]!=tst_reg_w(0,0)) return false;
+    return b.words[7]==0xD65F03C0u;
 }
 inline bool register_ops_test() {
     const std::vector<uint8_t> sample={

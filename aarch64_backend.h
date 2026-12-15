@@ -204,7 +204,7 @@ inline bool self_test() {
     Block b=translate_subset(sample);
     return b.guest_bytes==sample.size() && b.words.size()==5 &&
         b.words[0]==movz_w(0,42) && b.words[1]==movz_w(16,8) &&
-        b.words[2]==add_reg_w(0,0,16) &&
+        b.words[2]==adds_reg_w(0,0,16) &&
         b.words[3]==0xD503201Fu && b.words[4]==0xD65F03C0u;
 }
 inline bool extended_test() {
@@ -213,7 +213,7 @@ inline bool extended_test() {
     if(b.guest_bytes!=sample.size() || b.words.size()!=7) return false;
     if(b.words[0]!=movz_w(1,0x5678) || b.words[1]!=movk_w(1,0x1234,16)) return false;
     if(b.words[2]!=movz_w(16,0) || b.words[3]!=movk_w(16,1,16)) return false;
-    if(b.words[4]!=sub_reg_w(0,0,16) || b.words[5]!=eor_w(0,0,3)) return false;
+    if(b.words[4]!=subs_reg_w(0,0,16) || b.words[5]!=eor_w(0,0,3)) return false;
     return b.words[6]==0xD65F03C0u;
 }
 inline bool register_ops_test() {
@@ -230,7 +230,7 @@ inline bool register_ops_test() {
     };
     Block b=translate_subset(sample);
     const std::vector<uint32_t> expected={
-        mov_reg_w(0,3), add_reg_w(0,0,1), sub_reg_w(0,0,3),
+        mov_reg_w(0,3), adds_reg_w(0,0,1), subs_reg_w(0,0,3),
         and_reg_w(0,0,1), orr_reg_w(0,0,3), eor_w(0,0,1),
         add_imm12_w(3,3,1), sub_imm12_w(2,2,1), 0xD65F03C0u
     };

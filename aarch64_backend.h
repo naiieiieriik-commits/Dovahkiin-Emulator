@@ -24,6 +24,14 @@ inline uint32_t sub_imm_w(uint8_t rd,uint8_t rn,uint16_t imm) {
     if(rd>30 || rn>30 || imm>4095) throw std::runtime_error("SUB inmediato AArch64 inválido");
     return 0x51000000u | (uint32_t(imm)<<10) | (uint32_t(rn)<<5) | rd;
 }
+inline uint32_t add_reg_w(uint8_t rd,uint8_t rn,uint8_t rm) {
+    if(rd>30 || rn>30 || rm>30) throw std::runtime_error("ADD registro AArch64 inválido");
+    return 0x0B000000u | (uint32_t(rm)<<16) | (uint32_t(rn)<<5) | rd;
+}
+inline uint32_t sub_reg_w(uint8_t rd,uint8_t rn,uint8_t rm) {
+    if(rd>30 || rn>30 || rm>30) throw std::runtime_error("SUB registro AArch64 inválido");
+    return 0x4B000000u | (uint32_t(rm)<<16) | (uint32_t(rn)<<5) | rd;
+}
 inline uint32_t eor_w(uint8_t rd,uint8_t rn,uint8_t rm) {
     if(rd>30 || rn>30 || rm>30) throw std::runtime_error("EOR AArch64 inválido");
     return 0x4A000000u | (uint32_t(rm)<<16) | (uint32_t(rn)<<5) | rd;
@@ -46,13 +54,14 @@ inline Block translate_subset(const std::vector<uint8_t>& x86) {
             if(x86.size()-ip<4) throw std::runtime_error("Aritmética x86 truncada");
             uint32_t value=uint32_t(x86[ip])|(uint32_t(x86[ip+1])<<8)|(uint32_t(x86[ip+2])<<16)|(uint32_t(x86[ip+3])<<24);
             ip+=4;
-            if(value>4095) throw std::runtime_error("Inmediato fuera del subconjunto AArch64");
-            out.words.push_back(op==0x05?add_imm_w(0,0,uint16_t(value)):sub_imm_w(0,0,uint16_t(value)));
+            load_imm32(out,16,value);
+            out.words.push_back(op==0x05?add_reg_w(0,0,16):sub_reg_w(0,0,16));
         } else if(op==0x31) {
             if(ip>=x86.size()) throw std::runtime_error("XOR x86 truncado");
             uint8_t modrm=x86[ip++];
-            if(modrm!=0xC0) throw std::runtime_error("XOR fuera del subconjunto AArch64");
-            out.words.push_back(eor_w(0,0,0));
+            if((modrm&0xC0)!=0xC0) throw std::runtime_error("XOR de memoria fuera del subconjunto AArch64");
+            uint8_t dst=uint8_t(modrm&7),src=uint8_t((modrm>>3)&7);
+            out.words.push_back(eor_w(dst,dst,src));
         } else if(op==0x90) {
             out.words.push_back(0xD503201Fu);
         } else if(op==0xF4) {
@@ -69,8 +78,18 @@ inline Block translate_subset(const std::vector<uint8_t>& x86) {
 inline bool self_test() {
     const std::vector<uint8_t> sample={0xB8,0x2A,0,0,0,0x05,8,0,0,0,0x90,0xF4};
     Block b=translate_subset(sample);
-    return b.guest_bytes==sample.size() && b.words.size()==4 &&
-        b.words[0]==movz_w(0,42) && b.words[1]==add_imm_w(0,0,8) &&
-        b.words[2]==0xD503201Fu && b.words[3]==0xD65F03C0u;
+    return b.guest_bytes==sample.size() && b.words.size()==5 &&
+        b.words[0]==movz_w(0,42) && b.words[1]==movz_w(16,8) &&
+        b.words[2]==add_reg_w(0,0,16) &&
+        b.words[3]==0xD503201Fu && b.words[4]==0xD65F03C0u;
+}
+inline bool extended_test() {
+    const std::vector<uint8_t> sample={0xB9,0x78,0x56,0x34,0x12,0x2D,0x00,0x00,0x01,0x00,0x31,0xD8,0xF4};
+    Block b=translate_subset(sample);
+    if(b.guest_bytes!=sample.size() || b.words.size()!=7) return false;
+    if(b.words[0]!=movz_w(1,0x5678) || b.words[1]!=movk_w(1,0x1234,16)) return false;
+    if(b.words[2]!=movz_w(16,0) || b.words[3]!=movk_w(16,1,16)) return false;
+    if(b.words[4]!=sub_reg_w(0,0,16) || b.words[5]!=eor_w(0,0,3)) return false;
+    return b.words[6]==0xD65F03C0u;
 }
 }

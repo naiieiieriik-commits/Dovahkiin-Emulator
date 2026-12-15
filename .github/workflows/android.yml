@@ -36,6 +36,7 @@ jobs:
           mkdir -p "$APP_DIR/src/main/java/com/dovahkiin/emulator" "$APP_DIR/src/main/cpp"
           cp MainActivity.kt "$APP_DIR/src/main/java/com/dovahkiin/emulator/MainActivity.kt"
           cp emulator.cpp "$APP_DIR/src/main/cpp/emulator.cpp"
+          cp pe32_loader.h "$APP_DIR/src/main/cpp/pe32_loader.h"
           sed -i 's/versionCode = 7/versionCode = 10/; s/versionName = "0.7"/versionName = "1.0"/' "$APP_DIR/build.gradle.kts"
       - name: Align Java and Kotlin JVM targets
         run: |

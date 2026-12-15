@@ -305,6 +305,41 @@ static bool dispatch_api(Cpu& c) {
                 catch(...) {c.r[EAX]=UINT32_MAX;c.last_error=998;}
                 break;
             }
+            case pe32::ApiId::GetFileType: {
+                auto handle=c.file_handles.find(arg0);
+                c.r[EAX]=handle==c.file_handles.end()?0u:1u;c.last_error=handle==c.file_handles.end()?6u:0u;
+                break;
+            }
+            case pe32::ApiId::GetFileSizeEx: {
+                uint32_t id=arg(0),output=arg(1);
+                auto handle=c.file_handles.find(id);
+                if(handle==c.file_handles.end() || !c.guest || !output) {c.r[EAX]=0;c.last_error=handle==c.file_handles.end()?6u:87u;break;}
+                auto file=c.virtual_files.find(handle->second.path);
+                if(file==c.virtual_files.end()) {c.r[EAX]=0;c.last_error=2;break;}
+                try {
+                    uint64_t size=file->second.size();
+                    c.guest->write32(output,uint32_t(size));c.guest->write32(output+4,uint32_t(size>>32));
+                    c.r[EAX]=1;c.last_error=0;
+                } catch(...) {c.r[EAX]=0;c.last_error=998;}
+                break;
+            }
+            case pe32::ApiId::GetFullPathNameA: {
+                try {
+                    std::string path=guest_string(c,arg(0));
+                    if(!safe_virtual_path(path)) {c.r[EAX]=0;c.last_error=87;break;}
+                    for(char& ch:path) if(ch=='/') ch='\\';
+                    std::string full=c.current_directory;
+                    if(full.empty() || (full.back()!='\\' && full.back()!='/')) full+='\\';
+                    full+=path;
+                    uint32_t size=arg(1),buffer=arg(2),part=arg(3),required=uint32_t(full.size()+1);
+                    if(!buffer || !size || size<required) {c.r[EAX]=required;c.last_error=122;break;}
+                    guest_write_string(c,buffer,full,size);
+                    size_t slash=full.find_last_of("\\/");
+                    if(part) c.guest->write32(part,buffer+uint32_t(slash==std::string::npos?0:slash+1));
+                    c.r[EAX]=required-1;c.last_error=0;
+                } catch(...) {c.r[EAX]=0;c.last_error=998;}
+                break;
+            }
             case pe32::ApiId::GetFileAttributesA: {
                 try {
                     std::string path=guest_string(c,arg0);

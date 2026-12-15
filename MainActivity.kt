@@ -5,6 +5,7 @@ import android.app.ActivityManager
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.Intent
+import android.provider.DocumentsContract
 import android.content.ClipboardManager
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -74,7 +75,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             gravity = Gravity.TOP
             setPadding(28, 36, 28, 28)
         }
-        val title = TextView(this).apply { text = "Dovahkiin Emulator v6.2"; textSize = 24f }
+        val title = TextView(this).apply { text = "Dovahkiin Emulator v6.3"; textSize = 24f }
         val sub = TextView(this).apply {
             text = "Núcleo x86-32 · análisis de ejecutables PE32 · catálogo inicial de APIs Windows · traductor AArch64 experimental"
             textSize = 16f
@@ -239,6 +240,13 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             }
         }
 
+        val folderButton = Button(this).apply {
+            text = "Seleccionar carpeta del juego"
+            setOnClickListener {
+                startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 612)
+            }
+        }
+
         peRunButton = Button(this).apply {
             text = "Intentar arranque x86-32 limitado"
             isEnabled = false
@@ -295,6 +303,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         layout.addView(peTitle)
         layout.addView(peButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(isoButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        layout.addView(folderButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(peRunButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(peReportView)
         layout.addView(copyButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -305,8 +314,27 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
     @Deprecated("Usa el selector de documentos del sistema")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if ((requestCode != 610 && requestCode != 611) || resultCode != RESULT_OK) return
+        if (resultCode != RESULT_OK) return
         val uri = data?.data ?: return
+        if (requestCode == 612) {
+            val report = peReportView ?: return
+            try {
+                val flags = data?.flags ?: 0
+                contentResolver.takePersistableUriPermission(uri, flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("game_tree_uri", uri.toString()).apply()
+            } catch (e: Exception) {
+                report.text = "No se pudo conservar el permiso de la carpeta: " + (e.message ?: "desconocido")
+                return
+            }
+            report.text = "Inventariando archivos de la carpeta elegida..."
+            Thread {
+                val output = try { scanGameFolder(uri) }
+                catch (e: Exception) { "No se pudo leer la carpeta: " + (e.message ?: "desconocido") }
+                runOnUiThread { report.text = output }
+            }.start()
+            return
+        }
+        if (requestCode != 610 && requestCode != 611) return
         if (requestCode == 611) {
             selectedIsoUri = uri
             val report = peReportView ?: return
@@ -380,6 +408,55 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         }.start()
     }
 
+    private fun scanGameFolder(treeUri: android.net.Uri): String {
+        val resolver = contentResolver
+        val rootId = DocumentsContract.getTreeDocumentId(treeUri)
+        val important = setOf("EXE", "DLL", "BSA", "ESP", "ESM", "INI", "DAT", "BIN")
+        val found = ArrayList<String>()
+        val visited = HashSet<String>()
+        var files = 0
+        var directories = 0
+        var totalBytes = 0L
+        var capped = false
+        fun walk(parentId: String, parentPath: String, depth: Int) {
+            if (depth > 20 || !visited.add(parentId) || files + directories > 20000) return
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
+            val projection = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE)
+            resolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                val sizeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_SIZE)
+                while (cursor.moveToNext()) {
+                    val id = cursor.getString(idCol) ?: continue
+                    val name = cursor.getString(nameCol) ?: "(sin nombre)"
+                    val mime = cursor.getString(mimeCol) ?: ""
+                    val path = if (parentPath.isEmpty()) name else "$parentPath/$name"
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        directories++
+                        walk(id, path, depth + 1)
+                    } else {
+                        files++
+                        val size = if (cursor.isNull(sizeCol)) -1L else cursor.getLong(sizeCol)
+                        if (size > 0) totalBytes += size
+                        val ext = name.substringAfterLast('.', "").uppercase(Locale.ROOT)
+                        if (ext in important) {
+                            if (found.size < 250) found.add("$path · " + if (size >= 0) "${size / (1024 * 1024)} MB" else "tamaño desconocido") else capped = true
+                        }
+                    }
+                }
+            }
+        }
+        walk(rootId, "", 0)
+        val result = StringBuilder()
+        result.append("Carpeta del juego indexada (solo lectura).\\n")
+        result.append("Directorios: $directories · Archivos: $files · Tamaño conocido: ${totalBytes / (1024 * 1024)} MB\\n")
+        result.append("Archivos relevantes: ${found.size}" + if (capped) " o más" else "" + "\\n")
+        if (found.isEmpty()) result.append("No se encontraron EXE/DLL/BSA/ESP/ESM/INI. Comprueba que elegiste la carpeta correcta.\\n")
+        else found.forEach { result.append(it).append('\\n') }
+        result.append("\\nEl permiso de lectura quedó guardado para futuras sesiones. Este inventario todavía no conecta los archivos al VFS nativo ni instala el juego.")
+        return result.toString()
+    }
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun playAudioTest() {

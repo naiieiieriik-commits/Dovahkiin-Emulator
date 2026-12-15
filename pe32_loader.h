@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <vector>
 #include <limits>
+#include <utility>
 
 namespace pe32 {
 struct Section {

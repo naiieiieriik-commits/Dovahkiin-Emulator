@@ -213,7 +213,7 @@ static std::vector<ApiBinding> bind_imports(LoadedImage& image,uint32_t stub_bas
         else if (symbol.name=="SetFilePointer") {binding.id=ApiId::SetFilePointer;binding.argument_bytes=16;}
         else if (symbol.name=="GetFileSize") {binding.id=ApiId::GetFileSize;binding.argument_bytes=8;}
         else if (symbol.name=="DeleteFileA") {binding.id=ApiId::DeleteFileA;binding.argument_bytes=4;}
-        else if (symbol.name=="GetFileAttributesA") binding.id=ApiId::GetFileAttributesA;
+        else if (symbol.name=="GetFileAttributesA") {binding.id=ApiId::GetFileAttributesA;binding.argument_bytes=4;}
         else if (symbol.name=="SetEndOfFile") {binding.id=ApiId::SetEndOfFile;binding.argument_bytes=4;}
         else if (symbol.name=="FlushFileBuffers") {binding.id=ApiId::FlushFileBuffers;binding.argument_bytes=4;}
         else if (symbol.name=="GetProcessHeap") binding.id=ApiId::GetProcessHeap;

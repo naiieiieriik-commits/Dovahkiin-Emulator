@@ -1,14 +1,23 @@
 package com.dovahkiin.emulator
+
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.app.ActivityManager
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioTrack
 import android.os.Bundle
 import android.os.Debug
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import android.view.Choreographer
 import android.view.Gravity
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -18,135 +27,292 @@ import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.sin
 
-class MainActivity: Activity(), Choreographer.FrameCallback {
- private external fun nativeSelfTest():String
- companion object{init{System.loadLibrary("dovahkiin")}
-  private const val PREFS="dovahkiin_graphics"
-  private const val QUALITY="quality"
-  private const val DISPLAY_HZ="display_hz"}
- private lateinit var stats:TextView
- private lateinit var qualityInfo:TextView
- private lateinit var displayInfo:TextView
- private var selectedDisplayHz=0
- private var running=false
- private var frames=0
- private var lastCpuTime=0L
- private var lastStatsTime=0L
+class MainActivity : Activity(), Choreographer.FrameCallback {
+    private external fun nativeSelfTest(): String
 
- private data class QualityPreset(val name:String,val renderScale:Float,val textureScale:Float,val targetFps:Int,val effects:Boolean)
- private val presets=listOf(
-  QualityPreset("Alto",1.0f,1.0f,60,true),
-  QualityPreset("Normal",0.85f,0.75f,45,true),
-  QualityPreset("Bajo",0.65f,0.5f,30,false)
- )
- override fun onCreate(savedInstanceState:Bundle?){
-  super.onCreate(savedInstanceState)
-  val layout=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.TOP;setPadding(28,36,28,28)}
-  val title=TextView(this).apply{text="Dovahkiin Emulator v4.8";textSize=24f}
-  val sub=TextView(this).apply{text="Núcleo x86-32 · PE32 · API Kernel32 · Heap · entorno · archivos · diagnóstico";textSize=16f;setPadding(0,12,0,16)}
-  val qualityTitle=TextView(this).apply{text="Calidad gráfica";textSize=19f}
-  val qualitySpinner=Spinner(this)
-  qualitySpinner.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,presets.map{it.name})
-  val saved= getSharedPreferences(PREFS,MODE_PRIVATE).getString(QUALITY,"Normal") ?: "Normal"
-  val initial=presets.indexOfFirst{it.name==saved}.let{if(it<0)1 else it}
-  qualitySpinner.setSelection(initial)
-  qualityInfo=TextView(this).apply{textSize=14f;setPadding(0,8,0,18)}
-  fun updateQuality(index:Int){
-   val p=presets[index.coerceIn(presets.indices)]
-   qualityInfo.text=String.format(Locale.US,
-    "%s · Escala de renderizado %.0f%% · Texturas %.0f%% · Objetivo %d FPS · Efectos %s",
-    p.name,p.renderScale*100,p.textureScale*100,p.targetFps,if(p.effects)"activados" else "reducidos")
-   getSharedPreferences(PREFS,MODE_PRIVATE).edit().putString(QUALITY,p.name).apply()
-  }
-  updateQuality(initial)
-  qualitySpinner.onItemSelectedListener=object:android.widget.AdapterView.OnItemSelectedListener{
-   override fun onNothingSelected(parent:android.widget.AdapterView<*>?){}
-   override fun onItemSelected(parent:android.widget.AdapterView<*>?,view:android.view.View?,position:Int,id:Long){updateQuality(position)}
-  }
-  val qualityNote=TextView(this).apply{text="La selección queda guardada. Los ajustes se aplicarán al renderizador cuando esté integrado; todavía no cambian los gráficos de juegos.";textSize=13f;setPadding(0,0,0,18)}
-  val displayTitle=TextView(this).apply{text="Frecuencia de pantalla";textSize=19f}
-  val displaySpinner=Spinner(this)
-  val supportedHz=windowManager.defaultDisplay.supportedModes
-   .filter{it.physicalWidth==windowManager.defaultDisplay.mode.physicalWidth && it.physicalHeight==windowManager.defaultDisplay.mode.physicalHeight}
-   .map{it.refreshRate.toInt()}.filter{it>=50}.distinct().sorted()
-  val displayChoices=listOf("Automático")+supportedHz.map{"${it} Hz"}
-  displaySpinner.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,displayChoices)
-  val savedHz=getSharedPreferences(PREFS,MODE_PRIVATE).getInt(DISPLAY_HZ,0)
-  val savedIndex=if(savedHz==0)0 else displayChoices.indexOf("${savedHz} Hz").let{if(it<0)0 else it}
-  displaySpinner.setSelection(savedIndex)
-  selectedDisplayHz=if(savedIndex==0)0 else supportedHz.getOrElse(savedIndex-1){0}
-  displayInfo=TextView(this).apply{textSize=14f;setPadding(0,8,0,18)}
-  fun applyDisplayChoice(index:Int){
-   val hz=if(index==0)0 else supportedHz.getOrElse(index-1){0}
-   selectedDisplayHz=hz
-   getSharedPreferences(PREFS,MODE_PRIVATE).edit().putInt(DISPLAY_HZ,hz).apply()
-   val current=windowManager.defaultDisplay
-   val target=if(hz==0)null else current.supportedModes
-    .filter{it.physicalWidth==current.mode.physicalWidth && it.physicalHeight==current.mode.physicalHeight}
-    .minByOrNull{kotlin.math.abs(it.refreshRate-hz.toFloat())}
-   val params=window.attributes
-   params.preferredDisplayModeId=target?.modeId ?: 0
-   window.attributes=params
-   val actual=current.refreshRate
-   displayInfo.text=if(hz==0)String.format(Locale.US,"Automático · pantalla detectada: %.0f Hz",actual)
-    else String.format(Locale.US,"Solicitado: %d Hz · pantalla actual: %.0f Hz",hz,actual)
-  }
-  displaySpinner.onItemSelectedListener=object:android.widget.AdapterView.OnItemSelectedListener{
-   override fun onNothingSelected(parent:android.widget.AdapterView<*>?){}
-   override fun onItemSelected(parent:android.widget.AdapterView<*>?,view:android.view.View?,position:Int,id:Long){applyDisplayChoice(position)}
-  }
-  val displayNote=TextView(this).apply{text="Solo aparecen frecuencias compatibles con la resolución actual del teléfono. Hz de pantalla y FPS del emulador son valores diferentes.";textSize=13f;setPadding(0,0,0,20)}
-  stats=TextView(this).apply{textSize=17f;setPadding(0,8,0,20);text="FPS: calculando...\nRAM: calculando...\nCPU: calculando..."}
-  val button=Button(this).apply{text="Ejecutar pruebas x86"}
-  val result=TextView(this).apply{textSize=16f;setPadding(0,20,0,0);setTextIsSelectable(true);text="Pruebas del procesador x86-32 y del espacio de memoria virtual huésped."}
-  button.setOnClickListener{button.isEnabled=false;result.text=try{nativeSelfTest()}catch(e:Exception){"Error en prueba nativa: "+(e.message ?: "desconocido")};button.isEnabled=true}
-  val copyButton=Button(this).apply{
-   text="Copiar resultado"
-   setOnClickListener{
-    val clipboard=getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-    clipboard.setPrimaryClip(ClipData.newPlainText("Resultado de pruebas x86-32",result.text))
-    Toast.makeText(this@MainActivity,"Resultado copiado",Toast.LENGTH_SHORT).show()
-   }
-  }
-  layout.addView(title);layout.addView(sub);layout.addView(qualityTitle)
-  layout.addView(qualitySpinner,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))
-  layout.addView(qualityInfo);layout.addView(qualityNote);layout.addView(displayTitle);layout.addView(displaySpinner,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));layout.addView(displayInfo);layout.addView(displayNote);layout.addView(stats)
-  layout.addView(button,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))
-  layout.addView(copyButton,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))
-  layout.addView(result)
-  setContentView(ScrollView(this).apply{addView(layout)})
- }
- override fun onResume(){super.onResume();startMonitor()}
- override fun onPause(){stopMonitor();super.onPause()}
- private fun startMonitor(){
-  if(running)return
-  running=true;frames=0
-  lastStatsTime=SystemClock.elapsedRealtime()
-  lastCpuTime=Process.getElapsedCpuTime()
-  Choreographer.getInstance().postFrameCallback(this)
- }
- private fun stopMonitor(){running=false;Choreographer.getInstance().removeFrameCallback(this)}
- override fun doFrame(frameTimeNanos:Long){
-  if(!running)return
-  frames++
-  val now=SystemClock.elapsedRealtime()
-  val elapsed=now-lastStatsTime
-  if(elapsed>=1000L){
-   val fps=frames*1000.0/elapsed.toDouble()
-   val cpuNow=Process.getElapsedCpuTime()
-   val cpuDelta=(cpuNow-lastCpuTime).coerceAtLeast(0L)
-   val cpuPercent=cpuDelta*100.0/elapsed.toDouble()
-   val am=getSystemService(ACTIVITY_SERVICE) as ActivityManager
-   val mi=ActivityManager.MemoryInfo();am.getMemoryInfo(mi)
-   val processRam=Debug.getPss()/1024.0
-   val totalRam=mi.totalMem/1048576.0
-   val usedRam=(mi.totalMem-mi.availMem)/1048576.0
-   stats.text=String.format(Locale.US,
-    "FPS de la interfaz: %.1f\nRAM de la app (PSS): %.1f MB\nRAM del dispositivo: %.0f / %.0f MB\nCPU de la app: %.1f%% de un núcleo",
-    fps,processRam,usedRam,totalRam,cpuPercent)
-   frames=0;lastStatsTime=now;lastCpuTime=cpuNow
-  }
-  Choreographer.getInstance().postFrameCallback(this)
- }
+    companion object {
+        init { System.loadLibrary("dovahkiin") }
+        private const val PREFS = "dovahkiin_graphics"
+        private const val QUALITY = "quality"
+        private const val DISPLAY_HZ = "display_hz"
+    }
+
+    private lateinit var stats: TextView
+    private lateinit var graphicsView: EmulatorGraphicsView
+    private lateinit var controllerInfo: TextView
+    private var running = false
+    private var frames = 0
+    private var lastCpuTime = 0L
+    private var lastStatsTime = 0L
+
+    private data class QualityPreset(val name: String, val renderScale: Float, val textureScale: Float, val targetFps: Int, val effects: Boolean)
+    private val presets = listOf(
+        QualityPreset("Alto", 1.0f, 1.0f, 60, true),
+        QualityPreset("Normal", 0.85f, 0.75f, 45, true),
+        QualityPreset("Bajo", 0.65f, 0.5f, 30, false)
+    )
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.TOP
+            setPadding(28, 36, 28, 28)
+        }
+        val title = TextView(this).apply { text = "Dovahkiin Emulator v5.0"; textSize = 24f }
+        val sub = TextView(this).apply {
+            text = "Núcleo x86-32 · PE32 · APIs Windows iniciales · traductor AArch64 experimental"
+            textSize = 16f
+            setPadding(0, 12, 0, 16)
+        }
+
+        val qualityTitle = TextView(this).apply { text = "Calidad de la demostración gráfica"; textSize = 19f }
+        val qualitySpinner = Spinner(this)
+        qualitySpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, presets.map { it.name })
+        val saved = getSharedPreferences(PREFS, MODE_PRIVATE).getString(QUALITY, "Normal") ?: "Normal"
+        val initial = presets.indexOfFirst { it.name == saved }.let { if (it < 0) 1 else it }
+        graphicsView = EmulatorGraphicsView(this)
+        graphicsView.setQualityPreset(presets[initial].name)
+        val qualityInfo = TextView(this).apply { textSize = 14f; setPadding(0, 8, 0, 10) }
+        fun updateQuality(index: Int) {
+            val preset = presets[index.coerceIn(presets.indices)]
+            qualityInfo.text = String.format(
+                Locale.US, "%s · objetivo orientativo %d FPS · escala lógica %.0f%% · efectos %s",
+                preset.name, preset.targetFps, preset.renderScale * 100,
+                if (preset.effects) "activados" else "reducidos"
+            )
+            graphicsView.setQualityPreset(preset.name)
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(QUALITY, preset.name).apply()
+        }
+        qualitySpinner.setSelection(initial)
+        updateQuality(initial)
+        qualitySpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
+                updateQuality(position)
+            }
+        }
+        val qualityNote = TextView(this).apply {
+            text = "Estos ajustes ya modifican la demostración OpenGL; todavía no controlan los gráficos de juegos Windows."
+            textSize = 13f
+            setPadding(0, 0, 0, 14)
+        }
+
+        val graphicsTitle = TextView(this).apply { text = "Renderizador OpenGL ES 2.0 · prueba 3D"; textSize = 19f }
+        val graphicsNote = TextView(this).apply {
+            text = "Cubo 3D giratorio para comprobar la GPU y la superficie gráfica Android."
+            textSize = 13f
+            setPadding(0, 4, 0, 8)
+        }
+        val displayTitle = TextView(this).apply { text = "Frecuencia de pantalla"; textSize = 19f }
+        val displaySpinner = Spinner(this)
+        val display = windowManager.defaultDisplay
+        val supportedHz = display.supportedModes
+            .filter { it.physicalWidth == display.mode.physicalWidth && it.physicalHeight == display.mode.physicalHeight }
+            .map { it.refreshRate.toInt() }.filter { it >= 50 }.distinct().sorted()
+        val displayChoices = listOf("Automático") + supportedHz.map { "$it Hz" }
+        displaySpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, displayChoices)
+        val savedHz = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(DISPLAY_HZ, 0)
+        val selectedIndex = if (savedHz == 0) 0 else displayChoices.indexOf("$savedHz Hz").let { if (it < 0) 0 else it }
+        displaySpinner.setSelection(selectedIndex)
+        val displayInfo = TextView(this).apply { textSize = 14f; setPadding(0, 8, 0, 14) }
+        fun applyDisplayChoice(index: Int) {
+            val hz = if (index == 0) 0 else supportedHz.getOrElse(index - 1) { 0 }
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt(DISPLAY_HZ, hz).apply()
+            val current = windowManager.defaultDisplay
+            val target = if (hz == 0) null else current.supportedModes
+                .filter { it.physicalWidth == current.mode.physicalWidth && it.physicalHeight == current.mode.physicalHeight }
+                .minByOrNull { kotlin.math.abs(it.refreshRate - hz.toFloat()) }
+            window.attributes = window.attributes.apply { preferredDisplayModeId = target?.modeId ?: 0 }
+            displayInfo.text = if (hz == 0) String.format(Locale.US, "Automático · pantalla detectada: %.0f Hz", current.refreshRate)
+            else String.format(Locale.US, "Solicitado: %d Hz · pantalla actual: %.0f Hz", hz, current.refreshRate)
+        }
+        displaySpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
+                applyDisplayChoice(position)
+            }
+        }
+        applyDisplayChoice(selectedIndex)
+
+        val audioTitle = TextView(this).apply { text = "Audio"; textSize = 19f; setPadding(0, 12, 0, 4) }
+        val audioButton = Button(this).apply {
+            text = "Probar sonido"
+            setOnClickListener { playAudioTest() }
+        }
+        val audioNote = TextView(this).apply {
+            text = "Genera un tono de prueba local. Aún no reproduce el audio de los juegos."
+            textSize = 13f
+        }
+
+        val inputTitle = TextView(this).apply { text = "Controles"; textSize = 19f; setPadding(0, 12, 0, 4) }
+        controllerInfo = TextView(this).apply {
+            text = "Conecta un mando Bluetooth o USB. Se mostrarán ejes y botones detectados."
+            textSize = 14f
+            setPadding(0, 4, 0, 12)
+        }
+
+        stats = TextView(this).apply {
+            textSize = 16f
+            setPadding(0, 12, 0, 16)
+            text = "FPS de interfaz: calculando...\nRAM: calculando...\nCPU: calculando..."
+        }
+        val testButton = Button(this).apply { text = "Ejecutar pruebas x86 / AArch64" }
+        val result = TextView(this).apply {
+            textSize = 15f
+            setPadding(0, 16, 0, 0)
+            setTextIsSelectable(true)
+            text = "Pruebas del núcleo x86-32, memoria virtual y traductor AArch64."
+        }
+        testButton.setOnClickListener {
+            testButton.isEnabled = false
+            result.text = try { nativeSelfTest() } catch (e: Exception) { "Error en prueba nativa: " + (e.message ?: "desconocido") }
+            testButton.isEnabled = true
+        }
+        val copyButton = Button(this).apply {
+            text = "Copiar resultado"
+            setOnClickListener {
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Resultado Dovahkiin", result.text))
+                Toast.makeText(this@MainActivity, "Resultado copiado", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        layout.addView(title)
+        layout.addView(sub)
+        layout.addView(qualityTitle)
+        layout.addView(qualitySpinner, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        layout.addView(qualityInfo)
+        layout.addView(qualityNote)
+        layout.addView(graphicsTitle)
+        layout.addView(graphicsNote)
+        layout.addView(graphicsView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(240)))
+        layout.addView(displayTitle)
+        layout.addView(displaySpinner, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        layout.addView(displayInfo)
+        layout.addView(audioTitle)
+        layout.addView(audioButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        layout.addView(audioNote)
+        layout.addView(inputTitle)
+        layout.addView(controllerInfo)
+        layout.addView(stats)
+        layout.addView(testButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        layout.addView(copyButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        layout.addView(result)
+        setContentView(ScrollView(this).apply { addView(layout) })
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun playAudioTest() {
+        val sampleRate = 44100
+        val samples = ShortArray(sampleRate / 3) { index ->
+            (sin(2.0 * PI * 440.0 * index / sampleRate) * 0.18 * Short.MAX_VALUE).toInt().toShort()
+        }
+        var track: AudioTrack? = null
+        try {
+            track = AudioTrack(
+                AudioManager.STREAM_MUSIC, sampleRate, AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT, samples.size * 2, AudioTrack.MODE_STATIC
+            )
+            val written = track.write(samples, 0, samples.size)
+            if (written <= 0) throw IllegalStateException("No se pudo escribir audio")
+            track.play()
+            val activeTrack = track
+            Handler(Looper.getMainLooper()).postDelayed({
+                try { if (activeTrack.playState == AudioTrack.PLAYSTATE_PLAYING) activeTrack.stop() } catch (_: Exception) {}
+                activeTrack.release()
+            }, 450)
+        } catch (e: Exception) {
+            track?.release()
+            Toast.makeText(this, "Audio no disponible: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        val joystick = event.isFromSource(InputDevice.SOURCE_JOYSTICK)
+        if (joystick && event.action == MotionEvent.ACTION_MOVE) {
+            val x = event.getAxisValue(MotionEvent.AXIS_X)
+            val y = event.getAxisValue(MotionEvent.AXIS_Y)
+            val rx = event.getAxisValue(MotionEvent.AXIS_Z)
+            val ry = event.getAxisValue(MotionEvent.AXIS_RZ)
+            controllerInfo.text = String.format(Locale.US, "Mando detectado · stick izq.: %.2f, %.2f · stick der.: %.2f, %.2f", x, y, rx, ry)
+            return true
+        }
+        return super.onGenericMotionEvent(event)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (event.isFromSource(InputDevice.SOURCE_GAMEPAD) || event.isFromSource(InputDevice.SOURCE_JOYSTICK)) {
+            val name = KeyEvent.keyCodeToString(keyCode).removePrefix("KEYCODE_")
+            controllerInfo.text = "Mando · botón presionado: $name"
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (event.isFromSource(InputDevice.SOURCE_GAMEPAD) || event.isFromSource(InputDevice.SOURCE_JOYSTICK)) {
+            controllerInfo.text = "Mando · botón liberado: ${KeyEvent.keyCodeToString(keyCode).removePrefix("KEYCODE_")}"
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::graphicsView.isInitialized) graphicsView.onResume()
+        startMonitor()
+    }
+
+    override fun onPause() {
+        stopMonitor()
+        if (::graphicsView.isInitialized) graphicsView.onPause()
+        super.onPause()
+    }
+
+    private fun startMonitor() {
+        if (running) return
+        running = true
+        frames = 0
+        lastStatsTime = SystemClock.elapsedRealtime()
+        lastCpuTime = Process.getElapsedCpuTime()
+        Choreographer.getInstance().postFrameCallback(this)
+    }
+
+    private fun stopMonitor() {
+        running = false
+        Choreographer.getInstance().removeFrameCallback(this)
+    }
+
+    override fun doFrame(frameTimeNanos: Long) {
+        if (!running) return
+        frames++
+        val now = SystemClock.elapsedRealtime()
+        val elapsed = now - lastStatsTime
+        if (elapsed >= 1000L) {
+            val fps = frames * 1000.0 / elapsed.toDouble()
+            val cpuNow = Process.getElapsedCpuTime()
+            val cpuDelta = (cpuNow - lastCpuTime).coerceAtLeast(0L)
+            val cpuPercent = cpuDelta * 100.0 / elapsed.toDouble()
+            val manager = getSystemService(ACTIVITY_SERVICE) as ActivityManager
+            val memory = ActivityManager.MemoryInfo()
+            manager.getMemoryInfo(memory)
+            val processRam = Debug.getPss() / 1024.0
+            val totalRam = memory.totalMem / 1048576.0
+            val usedRam = (memory.totalMem - memory.availMem) / 1048576.0
+            stats.text = String.format(
+                Locale.US,
+                "FPS de la interfaz: %.1f\nRAM de la app (PSS): %.1f MB\nRAM del dispositivo: %.0f / %.0f MB\nCPU de la app: %.1f%% de un núcleo",
+                fps, processRam, usedRam, totalRam, cpuPercent
+            )
+            frames = 0
+            lastStatsTime = now
+            lastCpuTime = cpuNow
+        }
+        Choreographer.getInstance().postFrameCallback(this)
+    }
 }

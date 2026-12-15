@@ -99,7 +99,7 @@ class MainActivity: Activity(), Choreographer.FrameCallback {
   val displayNote=TextView(this).apply{text="Solo aparecen frecuencias compatibles con la resolución actual del teléfono. Hz de pantalla y FPS del emulador son valores diferentes.";textSize=13f;setPadding(0,0,0,20)}
   stats=TextView(this).apply{textSize=17f;setPadding(0,8,0,20);text="FPS: calculando...\nRAM: calculando...\nCPU: calculando..."}
   val button=Button(this).apply{text="Ejecutar pruebas x86"}
-  val result=TextView(this).apply{textSize=16f;setPadding(0,20,0,0);textIsSelectable=true;text="Pruebas del procesador x86-32 y del espacio de memoria virtual huésped."}
+  val result=TextView(this).apply{textSize=16f;setPadding(0,20,0,0);setTextIsSelectable(true);text="Pruebas del procesador x86-32 y del espacio de memoria virtual huésped."}
   button.setOnClickListener{button.isEnabled=false;result.text=try{nativeSelfTest()}catch(e:Exception){"Error en prueba nativa: "+(e.message ?: "desconocido")};button.isEnabled=true}
   val copyButton=Button(this).apply{
    text="Copiar resultado"

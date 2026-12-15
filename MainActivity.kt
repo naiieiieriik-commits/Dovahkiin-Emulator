@@ -1,5 +1,7 @@
 package com.dovahkiin.emulator
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.app.ActivityManager
 import android.os.Bundle
 import android.os.Debug
@@ -14,6 +16,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
+import android.widget.Toast
 import java.util.Locale
 
 class MainActivity: Activity(), Choreographer.FrameCallback {
@@ -96,12 +99,21 @@ class MainActivity: Activity(), Choreographer.FrameCallback {
   val displayNote=TextView(this).apply{text="Solo aparecen frecuencias compatibles con la resolución actual del teléfono. Hz de pantalla y FPS del emulador son valores diferentes.";textSize=13f;setPadding(0,0,0,20)}
   stats=TextView(this).apply{textSize=17f;setPadding(0,8,0,20);text="FPS: calculando...\nRAM: calculando...\nCPU: calculando..."}
   val button=Button(this).apply{text="Ejecutar pruebas x86"}
-  val result=TextView(this).apply{textSize=16f;setPadding(0,20,0,0);text="Pruebas del procesador x86-32 y del espacio de memoria virtual huésped."}
-  button.setOnClickListener{button.isEnabled=false;result.text=try{nativeSelfTest()}catch(e:Exception){"Error en prueba nativa"};button.isEnabled=true}
+  val result=TextView(this).apply{textSize=16f;setPadding(0,20,0,0);textIsSelectable=true;text="Pruebas del procesador x86-32 y del espacio de memoria virtual huésped."}
+  button.setOnClickListener{button.isEnabled=false;result.text=try{nativeSelfTest()}catch(e:Exception){"Error en prueba nativa: "+(e.message ?: "desconocido")};button.isEnabled=true}
+  val copyButton=Button(this).apply{
+   text="Copiar resultado"
+   setOnClickListener{
+    val clipboard=getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+    clipboard.setPrimaryClip(ClipData.newPlainText("Resultado de pruebas x86-32",result.text))
+    Toast.makeText(this@MainActivity,"Resultado copiado",Toast.LENGTH_SHORT).show()
+   }
+  }
   layout.addView(title);layout.addView(sub);layout.addView(qualityTitle)
   layout.addView(qualitySpinner,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))
   layout.addView(qualityInfo);layout.addView(qualityNote);layout.addView(displayTitle);layout.addView(displaySpinner,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));layout.addView(displayInfo);layout.addView(displayNote);layout.addView(stats)
   layout.addView(button,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))
+  layout.addView(copyButton,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))
   layout.addView(result)
   setContentView(ScrollView(this).apply{addView(layout)})
  }

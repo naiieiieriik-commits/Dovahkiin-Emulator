@@ -38,6 +38,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
     private external fun nativeInspectPe(data: ByteArray): String
     private external fun nativeTryRunPe(data: ByteArray): String
     private var peReportView: TextView? = null
+    private lateinit var peRunButton: Button
     private var selectedPeBytes: ByteArray? = null
 
     companion object {
@@ -225,7 +226,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             text = "Selecciona un EXE de Windows x86-32 para revisar sus secciones y dependencias."
         }
 
-        val peRunButton = Button(this).apply {
+        peRunButton = Button(this).apply {
             text = "Intentar arranque x86-32 limitado"
             isEnabled = false
             setOnClickListener {
@@ -311,6 +312,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                     val dataBytes = bytes.toByteArray()
                     selectedPeBytes = dataBytes
                     runOnUiThread {
+                        peRunButton.isEnabled = true
                         // Se habilita después de conservar el archivo seleccionado.
                         peReportView?.text = "Archivo recibido. Analizando PE32..."
                     }

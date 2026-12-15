@@ -8,32 +8,64 @@ import android.os.SystemClock
 import android.view.Choreographer
 import android.view.Gravity
 import android.view.ViewGroup
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import java.util.Locale
 
 class MainActivity: Activity(), Choreographer.FrameCallback {
  private external fun nativeSelfTest():String
- companion object{init{System.loadLibrary("dovahkiin")}}
+ companion object{init{System.loadLibrary("dovahkiin")}
+  private const val PREFS="dovahkiin_graphics"
+  private const val QUALITY="quality"}
  private lateinit var stats:TextView
+ private lateinit var qualityInfo:TextView
  private var running=false
  private var frames=0
- private var lastFrameTime=0L
  private var lastCpuTime=0L
  private var lastStatsTime=0L
 
+ private data class QualityPreset(val name:String,val renderScale:Float,val textureScale:Float,val targetFps:Int,val effects:Boolean)
+ private val presets=listOf(
+  QualityPreset("Alto",1.0f,1.0f,60,true),
+  QualityPreset("Normal",0.85f,0.75f,45,true),
+  QualityPreset("Bajo",0.65f,0.5f,30,false)
+ )
  override fun onCreate(savedInstanceState:Bundle?){
   super.onCreate(savedInstanceState)
   val layout=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.TOP;setPadding(28,36,28,28)}
-  val title=TextView(this).apply{text="Dovahkiin Emulator v2.0";textSize=24f}
-  val sub=TextView(this).apply{text="Procesador x86-32, carga PE32, memoria huésped y diagnóstico del dispositivo";textSize=16f;setPadding(0,12,0,16)}
+  val title=TextView(this).apply{text="Dovahkiin Emulator v2.1";textSize=24f}
+  val sub=TextView(this).apply{text="Procesador x86-32, carga PE32 y diagnóstico del dispositivo";textSize=16f;setPadding(0,12,0,16)}
+  val qualityTitle=TextView(this).apply{text="Calidad gráfica";textSize=19f}
+  val qualitySpinner=Spinner(this)
+  qualitySpinner.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,presets.map{it.name})
+  val saved= getSharedPreferences(PREFS,MODE_PRIVATE).getString(QUALITY,"Normal") ?: "Normal"
+  val initial=presets.indexOfFirst{it.name==saved}.let{if(it<0)1 else it}
+  qualitySpinner.setSelection(initial)
+  qualityInfo=TextView(this).apply{textSize=14f;setPadding(0,8,0,18)}
+  fun updateQuality(index:Int){
+   val p=presets[index.coerceIn(presets.indices)]
+   qualityInfo.text=String.format(Locale.US,
+    "%s · Escala de renderizado %.0f%% · Texturas %.0f%% · Objetivo %d FPS · Efectos %s",
+    p.name,p.renderScale*100,p.textureScale*100,p.targetFps,if(p.effects)"activados" else "reducidos")
+   getSharedPreferences(PREFS,MODE_PRIVATE).edit().putString(QUALITY,p.name).apply()
+  }
+  updateQuality(initial)
+  qualitySpinner.onItemSelectedListener=object:android.widget.AdapterView.OnItemSelectedListener{
+   override fun onNothingSelected(parent:android.widget.AdapterView<*>?){}
+   override fun onItemSelected(parent:android.widget.AdapterView<*>?,view:android.view.View?,position:Int,id:Long){updateQuality(position)}
+  }
+  val qualityNote=TextView(this).apply{text="La selección queda guardada. Los ajustes se aplicarán al renderizador cuando esté integrado; todavía no cambian los gráficos de juegos." ;textSize=13f;setPadding(0,0,0,20)}
   stats=TextView(this).apply{textSize=17f;setPadding(0,8,0,20);text="FPS: calculando...\nRAM: calculando...\nCPU: calculando..."}
   val button=Button(this).apply{text="Ejecutar pruebas x86"}
   val result=TextView(this).apply{textSize=16f;setPadding(0,20,0,0);text="Pruebas del procesador x86-32 y del espacio de memoria virtual huésped."}
   button.setOnClickListener{button.isEnabled=false;result.text=try{nativeSelfTest()}catch(e:Exception){"Error en prueba nativa"};button.isEnabled=true}
-  layout.addView(title);layout.addView(sub);layout.addView(stats)
+  layout.addView(title);layout.addView(sub);layout.addView(qualityTitle)
+  layout.addView(qualitySpinner,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))
+  layout.addView(qualityInfo);layout.addView(qualityNote);layout.addView(stats)
   layout.addView(button,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))
   layout.addView(result)
   setContentView(ScrollView(this).apply{addView(layout)})
@@ -42,17 +74,12 @@ class MainActivity: Activity(), Choreographer.FrameCallback {
  override fun onPause(){stopMonitor();super.onPause()}
  private fun startMonitor(){
   if(running)return
-  running=true
-  frames=0
-  lastFrameTime=SystemClock.elapsedRealtime()
-  lastStatsTime=lastFrameTime
+  running=true;frames=0
+  lastStatsTime=SystemClock.elapsedRealtime()
   lastCpuTime=Process.getElapsedCpuTime()
   Choreographer.getInstance().postFrameCallback(this)
  }
- private fun stopMonitor(){
-  running=false
-  Choreographer.getInstance().removeFrameCallback(this)
- }
+ private fun stopMonitor(){running=false;Choreographer.getInstance().removeFrameCallback(this)}
  override fun doFrame(frameTimeNanos:Long){
   if(!running)return
   frames++
@@ -64,17 +91,14 @@ class MainActivity: Activity(), Choreographer.FrameCallback {
    val cpuDelta=(cpuNow-lastCpuTime).coerceAtLeast(0L)
    val cpuPercent=cpuDelta*100.0/elapsed.toDouble()
    val am=getSystemService(ACTIVITY_SERVICE) as ActivityManager
-   val mi=ActivityManager.MemoryInfo()
-   am.getMemoryInfo(mi)
+   val mi=ActivityManager.MemoryInfo();am.getMemoryInfo(mi)
    val processRam=Debug.getPss()/1024.0
    val totalRam=mi.totalMem/1048576.0
    val usedRam=(mi.totalMem-mi.availMem)/1048576.0
    stats.text=String.format(Locale.US,
     "FPS de la interfaz: %.1f\nRAM de la app (PSS): %.1f MB\nRAM del dispositivo: %.0f / %.0f MB\nCPU de la app: %.1f%% de un núcleo",
     fps,processRam,usedRam,totalRam,cpuPercent)
-   frames=0
-   lastStatsTime=now
-   lastCpuTime=cpuNow
+   frames=0;lastStatsTime=now;lastCpuTime=cpuNow
   }
   Choreographer.getInstance().postFrameCallback(this)
  }

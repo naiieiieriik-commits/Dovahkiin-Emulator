@@ -94,4 +94,32 @@ static LoadedImage map_image(const std::vector<uint8_t>& file) {
     return loaded;
 }
 
+struct EntryPoint {
+    uint32_t rva=0;
+    uint8_t first_byte=0;
+    uint8_t second_byte=0;
+};
+static uint8_t read_virtual_byte(const LoadedImage& image, uint32_t rva) {
+    if (rva>=image.memory.size())
+        throw std::runtime_error("RVA fuera de la imagen cargada");
+    return image.memory[rva];
+}
+static EntryPoint resolve_entry_point(const LoadedImage& image) {
+    const uint32_t rva=image.metadata.entry_rva;
+    bool executable=false;
+    for (const Section& section:image.metadata.sections) {
+        const uint32_t span=section.virtual_size>section.raw_size?section.virtual_size:section.raw_size;
+        if ((section.characteristics&0x20000000u) && rva>=section.virtual_address &&
+            rva-section.virtual_address<span) {
+            executable=true;
+            break;
+        }
+    }
+    if (!executable) throw std::runtime_error("Punto de entrada no ejecutable");
+    EntryPoint out;
+    out.rva=rva;
+    out.first_byte=read_virtual_byte(image,rva);
+    if (rva+1<image.memory.size()) out.second_byte=read_virtual_byte(image,rva+1);
+    return out;
+}
 }

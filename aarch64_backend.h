@@ -46,7 +46,7 @@ inline uint32_t cmp_reg_w(uint8_t rn,uint8_t rm) {
     return 0x6B00001Fu | (uint32_t(rm)<<16) | (uint32_t(rn)<<5);
 }
 inline uint32_t ands_reg_w(uint8_t rd,uint8_t rn,uint8_t rm) {
-    if(rd>30 || rn>30 || rm>30) throw std::runtime_error("ANDS AArch64 inválido");
+    if(rd>31 || rn>30 || rm>30) throw std::runtime_error("ANDS AArch64 inválido");
     return 0x6A000000u | (uint32_t(rm)<<16) | (uint32_t(rn)<<5) | rd;
 }
 inline uint32_t tst_reg_w(uint8_t rn,uint8_t rm) {

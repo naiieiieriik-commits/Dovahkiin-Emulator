@@ -630,7 +630,7 @@ uint64_t qpf=uint64_t(win_space.read32(0x71000000))|(uint64_t(win_space.read32(0
 bool winApiOk=win_cpu.halted&&qpf==10000000ull&&qpc>=1250000ull&&qpc<1250010ull&&win_space.read32(0x71000014)==4096&&win_space.read32(0x71000024)==1&&win_cpu.r[EDI]==0&&win_cpu.r[ECX]==0x4A65000Au&&win_cpu.r[EAX]==125&&ft==116444736001250000ull;
  // LoadLibraryA / GetProcAddress / indirect CALL regression.
  std::vector<pe32::ApiBinding> dynamic_apis={{pe32::ApiId::LoadLibraryA,0x7FFE0800u,4,"LoadLibraryA"},{pe32::ApiId::GetProcAddress,0x7FFE0810u,8,"GetProcAddress"},{pe32::ApiId::FreeLibrary,0x7FFE0820u,4,"FreeLibrary"}};
- pe32::GuestAddressSpace dynamic_space;dynamic_space.map(0x60015000,std::vector<uint8_t>(0x1000,0));dynamic_space.map(0x70000000,std::vector<uint8_t>(0x10000,0));
+ pe32::GuestAddressSpace dynamic_space;dynamic_space.map(0x60015100,std::vector<uint8_t>(0x100,0));dynamic_space.map(0x70000000,std::vector<uint8_t>(0x10000,0));
  const std::string dyn_dll="KERNEL32.dll",dyn_proc="GetTickCount";
  for(size_t k=0;k<dyn_dll.size();k++)dynamic_space.write8(0x60015100u+uint32_t(k),uint8_t(dyn_dll[k]));dynamic_space.write8(0x60015100u+uint32_t(dyn_dll.size()),0);
  for(size_t k=0;k<dyn_proc.size();k++)dynamic_space.write8(0x60015120u+uint32_t(k),uint8_t(dyn_proc[k]));dynamic_space.write8(0x60015120u+uint32_t(dyn_proc.size()),0);

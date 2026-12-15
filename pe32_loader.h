@@ -177,11 +177,51 @@ static std::vector<ImportSymbol> parse_imports(const LoadedImage& image) {
     if (!terminated) throw std::runtime_error("Directorio de importaciones sin descriptor nulo");
     return result;
 }
+enum class ApiId { GetTickCount, GetCurrentProcessId, GetCurrentThreadId, GetLastError, SetLastError, ExitProcess };
+struct ApiBinding {
+    ApiId id;
+    uint32_t address=0;
+    uint8_t argument_bytes=0;
+    std::string name;
+};
+static std::string lower_ascii(std::string value) {
+    for (char& ch:value) if (ch>='A' && ch<='Z') ch=char(ch-'A'+'a');
+    return value;
+}
+static std::vector<ApiBinding> bind_imports(LoadedImage& image,uint32_t stub_base=0x7FFE0000u) {
+    const auto imports=parse_imports(image);
+    std::vector<ApiBinding> bindings;
+    for (const ImportSymbol& symbol:imports) {
+        if (symbol.by_ordinal) throw std::runtime_error("Importación por ordinal aún no compatible");
+        const std::string library=lower_ascii(symbol.library);
+        if (library!="kernel32.dll" && library!="kernelbase.dll")
+            throw std::runtime_error("Biblioteca Windows aún no compatible: "+symbol.library);
+        ApiBinding binding;
+        binding.name=symbol.name;
+        if (symbol.name=="GetTickCount") binding.id=ApiId::GetTickCount;
+        else if (symbol.name=="GetCurrentProcessId") binding.id=ApiId::GetCurrentProcessId;
+        else if (symbol.name=="GetCurrentThreadId") binding.id=ApiId::GetCurrentThreadId;
+        else if (symbol.name=="GetLastError") binding.id=ApiId::GetLastError;
+        else if (symbol.name=="SetLastError") {binding.id=ApiId::SetLastError;binding.argument_bytes=4;}
+        else if (symbol.name=="ExitProcess") {binding.id=ApiId::ExitProcess;binding.argument_bytes=4;}
+        else throw std::runtime_error("API Windows aún no implementada: "+symbol.name);
+        if (bindings.size()>(UINT32_MAX-stub_base-16u)/16u)
+            throw std::runtime_error("Espacio de direcciones de stubs agotado");
+        binding.address=stub_base+uint32_t(bindings.size())*16u;
+        if (symbol.iat_rva>image.memory.size() || image.memory.size()-symbol.iat_rva<4)
+            throw std::runtime_error("IAT fuera de imagen PE32");
+        for(int i=0;i<4;i++) image.memory[symbol.iat_rva+i]=uint8_t(binding.address>>(i*8));
+        bindings.push_back(binding);
+    }
+    return bindings;
+}
 static void apply_relocations(LoadedImage& image,uint32_t actual_base) {
     const uint32_t preferred=image.metadata.image_base;
     if (actual_base==preferred) return;
     if (!image.metadata.reloc_rva || !image.metadata.reloc_size)
         throw std::runtime_error("La imagen PE32 necesita reubicación pero no tiene tabla");
+    if (uint64_t(actual_base)+image.metadata.size_of_image>uint64_t(UINT32_MAX)+1)
+        throw std::runtime_error("Base de reubicación fuera del espacio x86-32");
     const int64_t delta=int64_t(actual_base)-int64_t(preferred);
     uint32_t offset=0;
     bool terminated=false;

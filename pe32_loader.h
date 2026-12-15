@@ -14,6 +14,7 @@ struct Section {
 };
 struct Image {
     uint32_t image_base=0, entry_rva=0, size_of_image=0, size_of_headers=0;
+    uint32_t import_rva=0, import_size=0, reloc_rva=0, reloc_size=0;
     uint16_t section_count=0;
     std::vector<Section> sections;
 };
@@ -40,6 +41,24 @@ static Image parse(const std::vector<uint8_t>& b) {
     Image out; out.section_count=count;
     out.entry_rva=u32(b,opt+16); out.image_base=u32(b,opt+28);
     out.size_of_image=u32(b,opt+56); out.size_of_headers=u32(b,opt+60);
+    const uint32_t directory_count=u32(b,opt+92);
+    if (directory_count>0) {
+        if (opt_size<96 || directory_count>(opt_size-96)/8)
+            throw std::runtime_error("Directorios PE32 fuera de la cabecera opcional");
+        if (directory_count>1) {
+            out.import_rva=u32(b,opt+104); out.import_size=u32(b,opt+108);
+        }
+        if (directory_count>5) {
+            out.reloc_rva=u32(b,opt+136); out.reloc_size=u32(b,opt+140);
+        }
+    }
+    auto valid_directory=[&](uint32_t rva,uint32_t size,const char* label) {
+        if ((rva==0)!=(size==0)) throw std::runtime_error(std::string("Directorio PE32 incompleto: ")+label);
+        if (size && (rva>=out.size_of_image || size>out.size_of_image-rva))
+            throw std::runtime_error(std::string("Directorio PE32 fuera de imagen: ")+label);
+    };
+    valid_directory(out.import_rva,out.import_size,"importaciones");
+    valid_directory(out.reloc_rva,out.reloc_size,"reubicaciones");
     if (!out.size_of_image || !out.size_of_headers || out.size_of_headers>b.size() ||
         out.size_of_headers>out.size_of_image || out.entry_rva>=out.size_of_image)
         throw std::runtime_error("Tamaños o punto de entrada PE32 no válidos");
@@ -97,6 +116,99 @@ static LoadedImage map_image(const std::vector<uint8_t>& file) {
     return loaded;
 }
 
+
+struct ImportSymbol {
+    std::string library;
+    std::string name;
+    uint16_t ordinal=0;
+    uint32_t iat_rva=0;
+    bool by_ordinal=false;
+};
+static uint32_t image_u32(const LoadedImage& image,uint32_t rva) {
+    if (rva>image.memory.size() || image.memory.size()-rva<4)
+        throw std::runtime_error("Lectura RVA de 32 bits fuera de imagen");
+    return u32(image.memory,rva);
+}
+static std::string image_string(const LoadedImage& image,uint32_t rva) {
+    if (rva>=image.memory.size()) throw std::runtime_error("Cadena PE32 fuera de imagen");
+    std::string out;
+    for (uint32_t p=rva;p<image.memory.size() && out.size()<260;p++) {
+        uint8_t ch=image.memory[p];
+        if (!ch) return out;
+        out.push_back(char(ch));
+    }
+    throw std::runtime_error("Cadena PE32 sin terminador o demasiado larga");
+}
+static std::vector<ImportSymbol> parse_imports(const LoadedImage& image) {
+    std::vector<ImportSymbol> result;
+    const uint32_t dir=image.metadata.import_rva,size=image.metadata.import_size;
+    if (!dir || !size) return result;
+    if (size<20) throw std::runtime_error("Directorio de importaciones demasiado pequeño");
+    bool terminated=false;
+    for (uint32_t off=0;off<=size-20;off+=20) {
+        uint32_t desc=dir+off;
+        uint32_t original=image_u32(image,desc),name_rva=image_u32(image,desc+12),first=image_u32(image,desc+16);
+        if (!original && !name_rva && !first && !image_u32(image,desc+4) && !image_u32(image,desc+8)) {
+            terminated=true;break;
+        }
+        if (!name_rva || !first) throw std::runtime_error("Descriptor de importación PE32 inválido");
+        std::string library=image_string(image,name_rva);
+        uint32_t lookup=original?original:first;
+        bool thunk_terminated=false;
+        for (uint32_t index=0;index<65536;index++) {
+            if (lookup>UINT32_MAX-index*4u || first>UINT32_MAX-index*4u)
+                throw std::runtime_error("Tabla thunk PE32 desbordada");
+            uint32_t value=image_u32(image,lookup+index*4u);
+            if (!value) { thunk_terminated=true;break; }
+            ImportSymbol symbol;symbol.library=library;symbol.iat_rva=first+index*4u;
+            if (value&0x80000000u) {
+                symbol.by_ordinal=true;symbol.ordinal=uint16_t(value&0xFFFFu);
+            } else {
+                if (value>UINT32_MAX-2) throw std::runtime_error("RVA de importación inválido");
+                (void)u16(image.memory,value);
+                symbol.name=image_string(image,value+2);
+            }
+            if (symbol.iat_rva>image.memory.size() || image.memory.size()-symbol.iat_rva<4)
+                throw std::runtime_error("IAT fuera de imagen PE32");
+            result.push_back(symbol);
+        }
+        if (!thunk_terminated) throw std::runtime_error("Tabla thunk sin terminador");
+    }
+    if (!terminated) throw std::runtime_error("Directorio de importaciones sin descriptor nulo");
+    return result;
+}
+static void apply_relocations(LoadedImage& image,uint32_t actual_base) {
+    const uint32_t preferred=image.metadata.image_base;
+    if (actual_base==preferred) return;
+    if (!image.metadata.reloc_rva || !image.metadata.reloc_size)
+        throw std::runtime_error("La imagen PE32 necesita reubicación pero no tiene tabla");
+    const int64_t delta=int64_t(actual_base)-int64_t(preferred);
+    uint32_t offset=0;
+    bool terminated=false;
+    while (offset<image.metadata.reloc_size) {
+        if (image.metadata.reloc_size-offset<8)
+            throw std::runtime_error("Bloque de reubicación PE32 truncado");
+        uint32_t block=image.metadata.reloc_rva+offset;
+        uint32_t page=image_u32(image,block),block_size=image_u32(image,block+4);
+        if (block_size<8 || (block_size&1u) || block_size>image.metadata.reloc_size-offset)
+            throw std::runtime_error("Tamaño de bloque de reubicación PE32 inválido");
+        if (page==0 && block_size==8) {terminated=true;offset+=block_size;break;}
+        for (uint32_t p=8;p<block_size;p+=2) {
+            uint16_t item=u16(image.memory,block+p);
+            uint16_t type=item>>12,within=item&0x0FFFu;
+            if (type==0) continue;
+            if (type!=3) throw std::runtime_error("Tipo de reubicación PE32 no compatible");
+            if (page>UINT32_MAX-within) throw std::runtime_error("RVA de reubicación desbordado");
+            uint32_t target=page+within;
+            uint32_t value=image_u32(image,target);
+            uint32_t adjusted=uint32_t(int64_t(value)+delta);
+            for(int i=0;i<4;i++) image.memory[target+i]=uint8_t(adjusted>>(i*8));
+        }
+        offset+=block_size;
+    }
+    (void)terminated;
+    image.metadata.image_base=actual_base;
+}
 struct EntryPoint {
     uint32_t rva=0;
     uint32_t virtual_address=0;

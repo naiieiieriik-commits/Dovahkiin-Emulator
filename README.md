@@ -1,8 +1,8 @@
-# Dovahkiin Emulator v6.4
+# Dovahkiin Emulator v6.5
 
 Proyecto Android experimental para construir un entorno propio de compatibilidad con ejecutables Windows x86 de 32 bits. El objetivo de referencia es The Elder Scrolls IV: Oblivion clásico.
 
-## Estado de v6.4
+## Estado de v6.5
 - Núcleo intérprete x86-32 con subconjunto de instrucciones, registros, flags, pila y memoria huésped aislada.
 - Lector y mapeador PE32 con validación de secciones, punto de entrada, reubicaciones e importaciones.
 - Selector Android para elegir EXE/DLL directamente.
@@ -29,14 +29,21 @@ El análisis por sí solo no ejecuta el EXE. La prueba de arranque intenta ejecu
 - No existe renderizador Direct3D 9 ni traducción completa de DirectX a OpenGL/Vulkan. Aunque el punto de entrada de un PE llegue a ejecutarse, eso no significa que el juego haya mostrado imagen o sea jugable.
 - El JIT no ejecuta PE arbitrarios; solo bloques de prueba generados por el traductor.
 - El lector de discos admite ISO-9660/Joliet estándar; no instala automáticamente paquetes InstallShield ni extrae el contenido interno de CAB/MSI. Si el disco contiene un instalador y no Oblivion.exe, todavía hará falta implementar el formato de instalación o extraerlo con una herramienta compatible.
-- El inventario de carpeta solo enumera archivos y conserva permiso SAF; todavía no conecta lecturas/escrituras del VFS nativo con DocumentProvider ni copia/instala automáticamente el juego.
+- El VFS nativo ya puede solicitar lectura bajo demanda de archivos existentes mediante SAF, incluidos archivos en subcarpetas y rutas Windows absolutas cuando se resuelven sin ambigüedad dentro del árbol elegido. El acceso sigue siendo de solo lectura; no copia ni instala automáticamente el juego.
 - Los FPS actuales corresponden a la interfaz y a la demo OpenGL, no a un juego Windows.
 
 **No considerar Oblivion ejecutable** hasta que el EXE real pase el análisis, sus DLL se resuelvan, el punto de entrada pueda ejecutarse y se complete la capa gráfica/audio/entrada necesaria.
 
 
-## v6.4 — puente SAF al VFS de lectura
+## v6.5 — puente SAF al VFS de lectura
 - El índice de carpeta guarda rutas relativas y sus URI SAF.
 - Las llamadas huésped `CreateFileA`, `ReadFile`, `SetFilePointer`, `GetFileSize` y `GetFileSizeEx` pueden abrir archivos existentes en modo solo lectura.
 - Los datos se solicitan por bloques de hasta 1 MiB mediante `ContentResolver`; no se copia la carpeta del juego ni se carga un BSA completo en RAM.
 - Escrituras sobre archivos SAF externos, instalación automática, DirectX y compatibilidad real con Oblivion siguen pendientes.
+
+
+## v6.5 — resolución de rutas Windows
+- `CreateFileA` y `GetFileAttributesA` aceptan rutas relativas y rutas absolutas Windows con letra de unidad o raíz.
+- Android compara la ruta con el índice SAF y permite resolver un sufijo único, por ejemplo `C:\\Program Files\\Oblivion\\Data\\foo.bsa` contra `Data/foo.bsa` dentro de la carpeta seleccionada.
+- Si hay más de una coincidencia posible, no elige arbitrariamente: la ruta se considera no resuelta.
+- `..` sigue bloqueado para impedir salir de la carpeta seleccionada. Lectura externa únicamente.

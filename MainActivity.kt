@@ -36,7 +36,9 @@ import kotlin.math.sin
 class MainActivity : Activity(), Choreographer.FrameCallback {
     private external fun nativeSelfTest(): String
     private external fun nativeInspectPe(data: ByteArray): String
+    private external fun nativeTryRunPe(data: ByteArray): String
     private var peReportView: TextView? = null
+    private var selectedPeBytes: ByteArray? = null
 
     companion object {
         init { System.loadLibrary("dovahkiin") }
@@ -223,6 +225,28 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             text = "Selecciona un EXE de Windows x86-32 para revisar sus secciones y dependencias."
         }
 
+        val peRunButton = Button(this).apply {
+            text = "Intentar arranque x86-32 limitado"
+            isEnabled = false
+            setOnClickListener {
+                val bytes = selectedPeBytes
+                if (bytes == null) {
+                    peReportView?.text = "Primero selecciona un EXE."
+                } else {
+                    isEnabled = false
+                    peReportView?.text = "Ejecutando prueba aislada con límite de instrucciones..."
+                    Thread {
+                        val output = try { nativeTryRunPe(bytes) }
+                        catch (e: Exception) { "Error en prueba de arranque: ${e.message ?: "desconocido"}" }
+                        runOnUiThread {
+                            peReportView?.text = output
+                            isEnabled = true
+                        }
+                    }.start()
+                }
+            }
+        }
+
         val copyButton = Button(this).apply {
             text = "Copiar resultado"
             setOnClickListener {
@@ -256,6 +280,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         layout.addView(testButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(peTitle)
         layout.addView(peButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        layout.addView(peRunButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(peReportView)
         layout.addView(copyButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(result)
@@ -283,7 +308,13 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                         if (total > 128 * 1024 * 1024) throw IllegalStateException("El archivo supera el límite de 128 MB.")
                         bytes.write(buffer, 0, count)
                     }
-                    nativeInspectPe(bytes.toByteArray())
+                    val dataBytes = bytes.toByteArray()
+                    selectedPeBytes = dataBytes
+                    runOnUiThread {
+                        // Se habilita después de conservar el archivo seleccionado.
+                        peReportView?.text = "Archivo recibido. Analizando PE32..."
+                    }
+                    nativeInspectPe(dataBytes)
                 }
             } catch (e: Exception) {
                 "Error al analizar el archivo: ${e.message ?: "desconocido"}"

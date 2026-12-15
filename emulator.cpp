@@ -386,7 +386,7 @@ static bool dispatch_api(Cpu& c) {
             }
             case pe32::ApiId::DeleteFileA: {
                 try {
-                    std::string path=guest_string(c,arg0);
+                    std::string path=canonical_virtual_path(guest_string(c,arg0));
                     bool opened=false;for(const auto& item:c.file_handles)if(item.second.path==path){opened=true;break;}
                     if(opened) {c.r[EAX]=0;c.last_error=5;} else if(c.virtual_files.erase(path)==0) {c.r[EAX]=0;c.last_error=2;}
                     else {c.r[EAX]=1;c.last_error=0;}

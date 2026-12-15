@@ -475,7 +475,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             // dentro de la carpeta que el usuario seleccionó, sin salir de ese árbol.
             val suffix = "/$normalized"
             val matches = gameFileUris.entries.filter { (key, _) ->
-                normalized.isNotEmpty() && key.endsWith(suffix)
+                normalized.isNotEmpty() && (key.endsWith(suffix) || normalized.endsWith("/$key"))
             }
             return if (matches.size == 1) matches[0].value else null
         }

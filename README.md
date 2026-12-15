@@ -1,4 +1,4 @@
-# Dovahkiin Emulator v6.0
+# Dovahkiin Emulator v6.1
 
 Proyecto Android experimental para construir un entorno propio de compatibilidad con ejecutables Windows x86 de 32 bits. El objetivo de referencia es The Elder Scrolls IV: Oblivion clásico.
 
@@ -7,6 +7,7 @@ Proyecto Android experimental para construir un entorno propio de compatibilidad
 - Lector y mapeador PE32 con validación de secciones, punto de entrada, reubicaciones e importaciones.
 - Nuevo selector Android de archivos para elegir EXE/DLL desde el almacenamiento mediante el selector del sistema.
 - Nuevo análisis real del archivo elegido: arquitectura, ImageBase, punto de entrada, secciones, DLL y símbolos importados; separa las APIs reconocidas por el catálogo de dependencias pendientes.
+- Nuevo intento de arranque PE32 dentro de memoria huésped aislada, con pila virtual, APIs simuladas y presupuesto máximo de 250.000 instrucciones. Informa la instrucción o dependencia que impide continuar; no ejecuta código nativo Android.
 - Sistema de archivos virtual aislado y catálogo inicial de APIs Kernel32/KernelBase.
 - Traductor x86-32 a AArch64 y JIT experimental restringido a bloques de prueba.
 - Demostración gráfica OpenGL ES 2.0, monitor de FPS/RAM/CPU, controles de calidad y frecuencia de pantalla, audio de prueba y detección básica de mando.
@@ -17,12 +18,12 @@ Proyecto Android experimental para construir un entorno propio de compatibilidad
 3. Selecciona un ejecutable Windows x86-32 (por ejemplo, Oblivion.exe si ya está extraído).
 4. Lee el informe de arquitectura, DLL y funciones importadas.
 
-El análisis no ejecuta el EXE: identifica con precisión qué dependencias faltan para decidir qué capa implementar después.
+El análisis por sí solo no ejecuta el EXE. La prueba de arranque intenta ejecutar el punto de entrada solo dentro del intérprete huésped y se detiene si falta una DLL/API, una instrucción o se agota el presupuesto.
 
 ## Limitaciones actuales
 - Todavía no se ejecuta un juego comercial completo.
 - Las APIs Windows son simuladas y parciales; DLL como User32, Advapi32, MSVCRT, D3D9, DInput8, DSOUND y otras no están implementadas como entornos funcionales.
-- No existe renderizador Direct3D 9 ni traducción completa de DirectX a OpenGL/Vulkan.
+- No existe renderizador Direct3D 9 ni traducción completa de DirectX a OpenGL/Vulkan. Aunque el punto de entrada de un PE llegue a ejecutarse, eso no significa que el juego haya mostrado imagen o sea jugable.
 - El JIT no ejecuta PE arbitrarios; solo bloques de prueba generados por el traductor.
 - El sistema de archivos huésped todavía no está conectado a una carpeta de juego elegida por el usuario.
 - Los FPS actuales corresponden a la interfaz y a la demo OpenGL, no a un juego Windows.

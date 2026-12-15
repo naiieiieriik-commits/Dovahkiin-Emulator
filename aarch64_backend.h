@@ -166,7 +166,7 @@ inline Block translate_subset(const std::vector<uint8_t>& x86) {
                 case 0x39: case 0x3B: out.words.push_back(cmp_reg_w(dst,src)); break;
                 default:
                     out.words.push_back(eor_w(dst,dst,src));
-                    out.words.push_back(tst_reg_w(dst));
+                    out.words.push_back(tst_reg_w(dst,dst));
                     break;
             }
         } else if(op>=0x40 && op<=0x4F) {

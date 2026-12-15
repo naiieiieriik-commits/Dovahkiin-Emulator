@@ -2,7 +2,7 @@
 
 Proyecto Android experimental para construir un entorno propio de compatibilidad con ejecutables Windows x86 de 32 bits. El objetivo de referencia es The Elder Scrolls IV: Oblivion clásico.
 
-## Estado de v6.0
+## Estado de v6.1
 - Núcleo intérprete x86-32 con subconjunto de instrucciones, registros, flags, pila y memoria huésped aislada.
 - Lector y mapeador PE32 con validación de secciones, punto de entrada, reubicaciones e importaciones.
 - Nuevo selector Android de archivos para elegir EXE/DLL desde el almacenamiento mediante el selector del sistema.
@@ -17,6 +17,7 @@ Proyecto Android experimental para construir un entorno propio de compatibilidad
 2. Pulsa **Seleccionar archivo EXE / DLL**.
 3. Selecciona un ejecutable Windows x86-32 (por ejemplo, Oblivion.exe si ya está extraído).
 4. Lee el informe de arquitectura, DLL y funciones importadas.
+5. Si las dependencias importadas están cubiertas, pulsa **Intentar arranque x86-32 limitado** para probar el punto de entrada dentro del entorno aislado.
 
 El análisis por sí solo no ejecuta el EXE. La prueba de arranque intenta ejecutar el punto de entrada solo dentro del intérprete huésped y se detiene si falta una DLL/API, una instrucción o se agota el presupuesto.
 

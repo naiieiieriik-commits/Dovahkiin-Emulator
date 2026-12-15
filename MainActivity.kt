@@ -214,14 +214,14 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         }
         var track: AudioTrack? = null
         try {
-            track = AudioTrack(
+            val activeTrack = AudioTrack(
                 AudioManager.STREAM_MUSIC, sampleRate, AudioFormat.CHANNEL_OUT_MONO,
                 AudioFormat.ENCODING_PCM_16BIT, samples.size * 2, AudioTrack.MODE_STATIC
             )
-            val written = track.write(samples, 0, samples.size)
+            track = activeTrack
+            val written = activeTrack.write(samples, 0, samples.size)
             if (written <= 0) throw IllegalStateException("No se pudo escribir audio")
-            track.play()
-            val activeTrack = track
+            activeTrack.play()
             Handler(Looper.getMainLooper()).postDelayed({
                 try { if (activeTrack.playState == AudioTrack.PLAYSTATE_PLAYING) activeTrack.stop() } catch (_: Exception) {}
                 activeTrack.release()

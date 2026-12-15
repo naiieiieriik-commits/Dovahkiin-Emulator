@@ -100,6 +100,61 @@ struct EntryPoint {
     uint8_t first_byte=0;
     uint8_t second_byte=0;
 };
+
+// Espacio de direcciones del huésped: regiones acotadas y sin solapamientos.
+class GuestAddressSpace {
+    struct Region {
+        uint32_t base;
+        std::vector<uint8_t> bytes;
+    };
+    std::vector<Region> regions;
+    std::pair<const Region*,size_t> locate(uint32_t address,size_t length) const {
+        const uint64_t end=uint64_t(address)+length;
+        if (end>uint64_t(UINT32_MAX)+1)
+            throw std::runtime_error("Acceso huésped desborda el espacio x86-32");
+        for (const Region& region:regions) {
+            const uint64_t start=region.base;
+            const uint64_t limit=start+region.bytes.size();
+            if (uint64_t(address)>=start && end<=limit)
+                return {&region,size_t(uint64_t(address)-start)};
+        }
+        throw std::runtime_error("Acceso a memoria huésped no mapeada");
+    }
+public:
+    void map(uint32_t base,const std::vector<uint8_t>& bytes) {
+        if (bytes.empty()) throw std::runtime_error("No se puede mapear una región vacía");
+        const uint64_t end=uint64_t(base)+bytes.size();
+        if (end>uint64_t(UINT32_MAX)+1)
+            throw std::runtime_error("Región fuera del espacio x86-32");
+        for (const Region& region:regions) {
+            const uint64_t a=base,b=end,c=region.base,d=c+region.bytes.size();
+            if (a<d && c<b) throw std::runtime_error("Regiones huésped superpuestas");
+        }
+        regions.push_back({base,bytes});
+    }
+    void map_image(const LoadedImage& image) {
+        map(image.metadata.image_base,image.memory);
+    }
+    uint8_t read8(uint32_t address) const {
+        auto found=locate(address,1);
+        return found.first->bytes[found.second];
+    }
+    uint32_t read32(uint32_t address) const {
+        auto found=locate(address,4);
+        const auto& b=found.first->bytes; size_t p=found.second;
+        return uint32_t(b[p])|(uint32_t(b[p+1])<<8)|(uint32_t(b[p+2])<<16)|(uint32_t(b[p+3])<<24);
+    }
+    void write8(uint32_t address,uint8_t value) {
+        auto found=locate(address,1);
+        regions[size_t(found.first-regions.data())].bytes[found.second]=value;
+    }
+    void write32(uint32_t address,uint32_t value) {
+        auto found=locate(address,4);
+        size_t index=size_t(found.first-regions.data()),p=found.second;
+        for (int i=0;i<4;i++) regions[index].bytes[p+i]=uint8_t(value>>(i*8));
+    }
+    size_t region_count() const { return regions.size(); }
+};
 static uint32_t va_to_rva(const LoadedImage& image, uint32_t virtual_address) {
     if (virtual_address < image.metadata.image_base)
         throw std::runtime_error("Dirección virtual inferior a ImageBase");

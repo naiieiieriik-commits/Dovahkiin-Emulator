@@ -162,6 +162,38 @@ static bool dispatch_api(Cpu& c) {
                 c.r[EAX]=c.file_handles.erase(id)?1u:0u;c.last_error=c.r[EAX]?0u:6u;
                 break;
             }
+            case pe32::ApiId::SetFilePointer: {
+                uint32_t id=arg(0),high_ptr=arg(2),method=arg(3);
+                auto handle=c.file_handles.find(id);
+                if(handle==c.file_handles.end() || high_ptr || method>2) {c.r[EAX]=UINT32_MAX;c.last_error=87;break;}
+                auto file=c.virtual_files.find(handle->second.path);
+                if(file==c.virtual_files.end()) {c.r[EAX]=UINT32_MAX;c.last_error=6;break;}
+                int64_t base=method==0?0:(method==1?handle->second.position:int64_t(file->second.size()));
+                int64_t target=base+int64_t(int32_t(arg(1)));
+                if(target<0 || target>16*1024*1024) {c.r[EAX]=UINT32_MAX;c.last_error=87;break;}
+                c.r[EAX]=handle->second.position;handle->second.position=uint32_t(target);c.last_error=0;
+                break;
+            }
+            case pe32::ApiId::GetFileSize: {
+                uint32_t id=arg(0),high_ptr=arg(1);
+                auto handle=c.file_handles.find(id);
+                if(handle==c.file_handles.end()) {c.r[EAX]=UINT32_MAX;c.last_error=6;break;}
+                auto file=c.virtual_files.find(handle->second.path);
+                if(file==c.virtual_files.end()) {c.r[EAX]=UINT32_MAX;c.last_error=6;break;}
+                uint64_t size=file->second.size();
+                try {if(high_ptr)c.guest->write32(high_ptr,uint32_t(size>>32));c.r[EAX]=uint32_t(size);c.last_error=0;}
+                catch(...) {c.r[EAX]=UINT32_MAX;c.last_error=998;}
+                break;
+            }
+            case pe32::ApiId::DeleteFileA: {
+                try {
+                    std::string path=guest_string(c,arg0);
+                    bool opened=false;for(const auto& item:c.file_handles)if(item.second.path==path){opened=true;break;}
+                    if(opened || c.virtual_files.erase(path)==0) {c.r[EAX]=0;c.last_error=2;}
+                    else {c.r[EAX]=1;c.last_error=0;}
+                } catch(...) {c.r[EAX]=0;c.last_error=87;}
+                break;
+            }
         }
         if (api.argument_bytes) {
             if (api.argument_bytes>UINT32_MAX-c.r[ESP]) throw std::runtime_error("Limpieza de argumentos API desbordada");

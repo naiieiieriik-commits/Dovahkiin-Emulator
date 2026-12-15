@@ -43,6 +43,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
     private lateinit var stats: TextView
     private lateinit var graphicsView: EmulatorGraphicsView
     private lateinit var controllerInfo: TextView
+    private lateinit var graphicsStats: TextView
     private var running = false
     private var frames = 0
     private var lastCpuTime = 0L
@@ -75,6 +76,16 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         val saved = getSharedPreferences(PREFS, MODE_PRIVATE).getString(QUALITY, "Normal") ?: "Normal"
         val initial = presets.indexOfFirst { it.name == saved }.let { if (it < 0) 1 else it }
         graphicsView = EmulatorGraphicsView(this)
+        graphicsStats = TextView(this).apply {
+            textSize = 14f
+            setPadding(0, 4, 0, 12)
+            text = "FPS OpenGL: calculando..."
+        }
+        graphicsView.setPerformanceListener { fps, frameMs ->
+            runOnUiThread {
+                graphicsStats.text = String.format(Locale.US, "FPS del renderizador OpenGL: %.1f · tiempo medio de cuadro: %.2f ms", fps, frameMs)
+            }
+        }
         graphicsView.setQualityPreset(presets[initial].name)
         val qualityInfo = TextView(this).apply { textSize = 14f; setPadding(0, 8, 0, 10) }
         fun updateQuality(index: Int) {
@@ -96,7 +107,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             }
         }
         val qualityNote = TextView(this).apply {
-            text = "Estos ajustes ya modifican la demostración OpenGL; todavía no controlan los gráficos de juegos Windows."
+            text = "La calidad cambia la resolución del búfer OpenGL; todavía no controla los gráficos de juegos Windows."
             textSize = 13f
             setPadding(0, 0, 0, 14)
         }
@@ -190,6 +201,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         layout.addView(graphicsTitle)
         layout.addView(graphicsNote)
         layout.addView(graphicsView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(240)))
+        layout.addView(graphicsStats)
         layout.addView(displayTitle)
         layout.addView(displaySpinner, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(displayInfo)

@@ -11,15 +11,14 @@ import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 
 class EmulatorGraphicsView(context: Context) : GLSurfaceView(context) {
+    private val cubeRenderer = CubeRenderer()
+
     init {
         setEGLContextClientVersion(2)
-        cubeRenderer = CubeRenderer()
         setRenderer(cubeRenderer)
         renderMode = RENDERMODE_CONTINUOUSLY
         preserveEGLContextOnPause = true
     }
-
-    private val cubeRenderer: CubeRenderer
     fun setQualityPreset(name: String) {
         val speed = when (name) { "Alto" -> 1.0f; "Normal" -> 0.7f; else -> 0.4f }
         queueEvent { cubeRenderer.rotationStep = speed }
@@ -105,18 +104,18 @@ class EmulatorGraphicsView(context: Context) : GLSurfaceView(context) {
             }
 
         private fun cubeVertices(): FloatArray {
-            val p = arrayOf(
-                floatArrayOf(-1f,-1f, 1f), floatArrayOf(1f,-1f, 1f), floatArrayOf(1f,1f, 1f), floatArrayOf(-1f,1f, 1f),
-                floatArrayOf(1f,-1f,-1f), floatArrayOf(-1f,-1f,-1f), floatArrayOf(-1f,1f,-1f), floatArrayOf(1f,1f,-1f),
-                floatArrayOf(-1f,-1f,-1f), floatArrayOf(-1f,-1f,1f), floatArrayOf(-1f,1f,1f), floatArrayOf(-1f,1f,-1f),
-                floatArrayOf(1f,-1f,1f), floatArrayOf(1f,-1f,-1f), floatArrayOf(1f,1f,-1f), floatArrayOf(1f,1f,1f),
-                floatArrayOf(-1f,1f,1f), floatArrayOf(1f,1f,1f), floatArrayOf(1f,1f,-1f), floatArrayOf(-1f,1f,-1f),
-                floatArrayOf(-1f,-1f,-1f), floatArrayOf(1f,-1f,-1f), floatArrayOf(1f,-1f,1f), floatArrayOf(-1f,-1f,1f)
+            val faces = arrayOf(
+                arrayOf(floatArrayOf(-1f,-1f,1f), floatArrayOf(1f,-1f,1f), floatArrayOf(1f,1f,1f), floatArrayOf(-1f,1f,1f)),
+                arrayOf(floatArrayOf(1f,-1f,-1f), floatArrayOf(-1f,-1f,-1f), floatArrayOf(-1f,1f,-1f), floatArrayOf(1f,1f,-1f)),
+                arrayOf(floatArrayOf(-1f,-1f,-1f), floatArrayOf(-1f,-1f,1f), floatArrayOf(-1f,1f,1f), floatArrayOf(-1f,1f,-1f)),
+                arrayOf(floatArrayOf(1f,-1f,1f), floatArrayOf(1f,-1f,-1f), floatArrayOf(1f,1f,-1f), floatArrayOf(1f,1f,1f)),
+                arrayOf(floatArrayOf(-1f,1f,1f), floatArrayOf(1f,1f,1f), floatArrayOf(1f,1f,-1f), floatArrayOf(-1f,1f,-1f)),
+                arrayOf(floatArrayOf(-1f,-1f,-1f), floatArrayOf(1f,-1f,-1f), floatArrayOf(1f,-1f,1f), floatArrayOf(-1f,-1f,1f))
             )
             val order = intArrayOf(0,1,2,0,2,3)
             val out = FloatArray(108)
             var at = 0
-            for (face in p) for (index in order) for (v in face[index]) out[at++] = v
+            for (face in faces) for (index in order) for (component in face[index]) out[at++] = component
             return out
         }
 

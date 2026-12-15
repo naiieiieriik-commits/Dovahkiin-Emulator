@@ -41,11 +41,16 @@ inline bool jit_self_test() {
         const Block block=translate_subset(sample);
         const std::vector<uint8_t> eq={0xB8,0,0,0,0,0x3D,0,0,0,0,0x74,5,0xB8,1,0,0,0,0xF4};
         const std::vector<uint8_t> ne={0xB8,0,0,0,0,0x3D,1,0,0,0,0x75,5,0xB8,1,0,0,0,0xF4};
+        const std::vector<uint8_t> near_eq={0xB8,0,0,0,0,0x3D,0,0,0,0,0x0F,0x84,5,0,0,0,0xB8,1,0,0,0,0xF4};
+        const std::vector<uint8_t> near_ne={0xB8,0,0,0,0,0x3D,1,0,0,0,0x0F,0x85,5,0,0,0,0xB8,1,0,0,0,0xF4};
         const Block eq_block=translate_subset(eq),ne_block=translate_subset(ne);
-        uint32_t result=0,eq_result=99,ne_result=99;
+        const Block near_eq_block=translate_subset(near_eq),near_ne_block=translate_subset(near_ne);
+        uint32_t result=0,eq_result=99,ne_result=99,near_eq_result=99,near_ne_result=99;
         return execute_block_u32(block,result) && result==50 &&
             execute_block_u32(eq_block,eq_result) && eq_result==0 &&
-            execute_block_u32(ne_block,ne_result) && ne_result==0;
+            execute_block_u32(ne_block,ne_result) && ne_result==0 &&
+            execute_block_u32(near_eq_block,near_eq_result) && near_eq_result==0 &&
+            execute_block_u32(near_ne_block,near_ne_result) && near_ne_result==0;
     } catch(...) {
         return false;
     }

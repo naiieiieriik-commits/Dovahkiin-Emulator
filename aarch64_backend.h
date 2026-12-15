@@ -49,6 +49,10 @@ inline uint32_t ands_reg_w(uint8_t rn,uint8_t rm) {
     if(rn>30 || rm>30) throw std::runtime_error("TEST AArch64 inválido");
     return 0x6A00001Fu | (uint32_t(rm)<<16) | (uint32_t(rn)<<5);
 }
+inline uint32_t tst_reg_w(uint8_t rn) {
+    if(rn>30) throw std::runtime_error("TST AArch64 inválido");
+    return 0x6A00001Fu | (uint32_t(rn)<<5) | 31u;
+}
 inline uint32_t eor_w(uint8_t rd,uint8_t rn,uint8_t rm) {
     if(rd>30 || rn>30 || rm>30) throw std::runtime_error("EOR AArch64 inválido");
     return 0x4A000000u | (uint32_t(rm)<<16) | (uint32_t(rn)<<5) | rd;
@@ -154,14 +158,20 @@ inline Block translate_subset(const std::vector<uint8_t>& x86) {
                 case 0x89: case 0x8B: out.words.push_back(mov_reg_w(dst,src)); break;
                 case 0x01: case 0x03: out.words.push_back(adds_reg_w(dst,dst,src)); break;
                 case 0x29: case 0x2B: out.words.push_back(subs_reg_w(dst,dst,src)); break;
-                case 0x21: case 0x23: out.words.push_back(and_reg_w(dst,dst,src)); break;
-                case 0x09: case 0x0B: out.words.push_back(orr_reg_w(dst,dst,src)); break;
+                case 0x21: case 0x23: out.words.push_back(ands_reg_w(dst,src)); break;
+                case 0x09: case 0x0B:
+                    out.words.push_back(orr_reg_w(dst,dst,src));
+                    out.words.push_back(tst_reg_w(dst));
+                    break;
                 case 0x39: case 0x3B: out.words.push_back(cmp_reg_w(dst,src)); break;
-                default: out.words.push_back(eor_w(dst,dst,src)); break;
+                default:
+                    out.words.push_back(eor_w(dst,dst,src));
+                    out.words.push_back(tst_reg_w(dst));
+                    break;
             }
         } else if(op>=0x40 && op<=0x4F) {
             const uint8_t reg=uint8_t(op&7);
-            out.words.push_back(op<0x48?add_imm12_w(reg,reg,1):sub_imm12_w(reg,reg,1));
+            out.words.push_back(op<0x48?(0x31000400u|(uint32_t(reg)<<5)|reg):(0x71000400u|(uint32_t(reg)<<5)|reg));
         } else if(op==0x74 || op==0x75) {
             if(ip>=x86.size()) throw std::runtime_error("Salto corto x86 truncado");
             const uint8_t raw=x86[ip++];
@@ -231,8 +241,9 @@ inline bool register_ops_test() {
     Block b=translate_subset(sample);
     const std::vector<uint32_t> expected={
         mov_reg_w(0,3), adds_reg_w(0,0,1), subs_reg_w(0,0,3),
-        and_reg_w(0,0,1), orr_reg_w(0,0,3), eor_w(0,0,1),
-        add_imm12_w(3,3,1), sub_imm12_w(2,2,1), 0xD65F03C0u
+        ands_reg_w(0,1), orr_reg_w(0,0,3), tst_reg_w(0),
+        eor_w(0,0,1), tst_reg_w(0),
+        0x31000463u, 0x71000442u, 0xD65F03C0u
     };
     return b.guest_bytes==sample.size() && b.words==expected;
 }

@@ -326,7 +326,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                                     report.text = "Extrayendo " + chosen.path + "..."
                                     Thread {
                                         val message = try {
-                                            val bytes = Iso9660Reader(contentResolver, uri).use { it.readFile(chosen) }
+                                            val bytes = Iso9660Reader(contentResolver, uri).use { reader -> reader.scan(); reader.readFile(chosen) }
                                             if (!chosen.path.substringAfterLast('.', "").equals("exe", true)) {
                                                 "Archivo leído: " + chosen.path + " (" + bytes.size + " bytes). Selecciona un EXE para analizar PE32."
                                             } else {

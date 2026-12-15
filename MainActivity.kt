@@ -65,7 +65,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             gravity = Gravity.TOP
             setPadding(28, 36, 28, 28)
         }
-        val title = TextView(this).apply { text = "Dovahkiin Emulator v5.0"; textSize = 24f }
+        val title = TextView(this).apply { text = "Dovahkiin Emulator v5.1"; textSize = 24f }
         val sub = TextView(this).apply {
             text = "Núcleo x86-32 · PE32 · APIs Windows iniciales · traductor AArch64 experimental"
             textSize = 16f

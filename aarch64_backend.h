@@ -37,6 +37,10 @@ inline uint32_t cmp_reg_w(uint8_t rn,uint8_t rm) {
     if(rn>30 || rm>30) throw std::runtime_error("CMP registro AArch64 inválido");
     return 0x6B00001Fu | (uint32_t(rm)<<16) | (uint32_t(rn)<<5);
 }
+inline uint32_t ands_reg_w(uint8_t rn,uint8_t rm) {
+    if(rn>30 || rm>30) throw std::runtime_error("TEST AArch64 inválido");
+    return 0x6A00001Fu | (uint32_t(rm)<<16) | (uint32_t(rn)<<5);
+}
 inline uint32_t eor_w(uint8_t rd,uint8_t rn,uint8_t rm) {
     if(rd>30 || rn>30 || rm>30) throw std::runtime_error("EOR AArch64 inválido");
     return 0x4A000000u | (uint32_t(rm)<<16) | (uint32_t(rn)<<5) | rd;
@@ -98,6 +102,30 @@ inline Block translate_subset(const std::vector<uint8_t>& x86) {
         } else if(op==0x3D) {
             load_imm32(out,16,read32());
             out.words.push_back(cmp_reg_w(0,16));
+        } else if(op==0xC7) {
+            if(ip>=x86.size()) throw std::runtime_error("MOV inmediato ModRM truncado");
+            const uint8_t modrm=x86[ip++];
+            if((modrm&0xF8)!=0xC0) throw std::runtime_error("MOV C7 fuera del subconjunto AArch64");
+            load_imm32(out,uint8_t(modrm&7),read32());
+        } else if(op==0x81 || op==0x83) {
+            if(ip>=x86.size()) throw std::runtime_error("CMP inmediato ModRM truncado");
+            const uint8_t modrm=x86[ip++];
+            if((modrm&0xF8)!=0xF8) throw std::runtime_error("Grupo inmediato fuera del subconjunto AArch64");
+            uint32_t immediate=0;
+            if(op==0x81) immediate=read32();
+            else {
+                if(ip>=x86.size()) throw std::runtime_error("CMP imm8 truncado");
+                const uint8_t raw=x86[ip++];
+                immediate=uint32_t(int32_t(raw<128?raw:int(raw)-256));
+            }
+            load_imm32(out,16,immediate);
+            out.words.push_back(cmp_reg_w(uint8_t(modrm&7),16));
+        } else if(op==0x85) {
+            if(ip>=x86.size()) throw std::runtime_error("TEST ModRM truncado");
+            const uint8_t modrm=x86[ip++];
+            if((modrm&0xC0)!=0xC0) throw std::runtime_error("TEST de memoria fuera del subconjunto AArch64");
+            const uint8_t rm=uint8_t(modrm&7),reg=uint8_t((modrm>>3)&7);
+            out.words.push_back(ands_reg_w(rm,reg));
         } else if(op==0x89 || op==0x8B || op==0x01 || op==0x03 ||
                   op==0x29 || op==0x2B || op==0x21 || op==0x23 ||
                   op==0x09 || op==0x0B || op==0x31 || op==0x33 ||
@@ -191,6 +219,21 @@ inline bool register_ops_test() {
         mov_reg_w(0,3), add_reg_w(0,0,1), sub_reg_w(0,0,3),
         and_reg_w(0,0,1), orr_reg_w(0,0,3), eor_w(0,0,1),
         add_imm12_w(3,3,1), sub_imm12_w(2,2,1), 0xD65F03C0u
+    };
+    return b.guest_bytes==sample.size() && b.words==expected;
+}
+inline bool immediate_test() {
+    const std::vector<uint8_t> sample={
+        0xC7,0xC0,0x2A,0,0,0,       // MOV EAX,42
+        0x81,0xF8,0x2A,0,0,0,       // CMP EAX,42
+        0x85,0xC0,                  // TEST EAX,EAX
+        0x83,0xF8,0x2A,             // CMP EAX,+42
+        0xF4
+    };
+    Block b=translate_subset(sample);
+    const std::vector<uint32_t> expected={
+        movz_w(0,42), movz_w(16,42), cmp_reg_w(0,16),
+        ands_reg_w(0,0), movz_w(16,42), cmp_reg_w(0,16), 0xD65F03C0u
     };
     return b.guest_bytes==sample.size() && b.words==expected;
 }

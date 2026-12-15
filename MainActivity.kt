@@ -12,10 +12,10 @@ class MainActivity: Activity(){
  companion object{init{System.loadLibrary("dovahkiin")}}
  override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState)
  val layout=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.TOP;setPadding(28,36,28,28)}
- val title=TextView(this).apply{text="Dovahkiin Emulator v0.8";textSize=24f}
- val sub=TextView(this).apply{text="Pruebas de direccionamiento y operaciones x86-32";textSize=16f;setPadding(0,12,0,20)}
+ val title=TextView(this).apply{text="Dovahkiin Emulator v0.9";textSize=24f}
+ val sub=TextView(this).apply{text="Pruebas ampliadas de memoria, SIB y saltos x86-32";textSize=16f;setPadding(0,12,0,20)}
  val button=Button(this).apply{text="Ejecutar pruebas x86"}
- val result=TextView(this).apply{textSize=16f;setPadding(0,20,0,0);text="Pulsa el botón para probar memoria, operaciones lógicas y saltos."}
+ val result=TextView(this).apply{textSize=16f;setPadding(0,20,0,0);text="Pulsa el botón para probar SIB, inmediatos de 8 bits y saltos relativos de 32 bits."}
  button.setOnClickListener{button.isEnabled=false;result.text=try{nativeSelfTest()}catch(e:Exception){"Error en prueba nativa"};button.isEnabled=true}
  layout.addView(title);layout.addView(sub);layout.addView(button,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));layout.addView(result)
  setContentView(ScrollView(this).apply{addView(layout)})

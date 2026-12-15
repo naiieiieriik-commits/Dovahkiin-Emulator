@@ -760,6 +760,35 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
  }
 }
 
+extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_nativeTestGameFileBridge(JNIEnv* env,jobject thiz,jstring input_path) {
+ try {
+  if(!input_path) throw std::runtime_error("No se recibió una ruta de archivo.");
+  const char* raw=env->GetStringUTFChars(input_path,nullptr);
+  if(!raw) throw std::runtime_error("No se pudo convertir la ruta.");
+  std::string path(raw);
+  env->ReleaseStringUTFChars(input_path,raw);
+  Cpu cpu; cpu.jni_env=env; cpu.activity=thiz;
+  jlong size=java_game_file_size(cpu,path);
+  if(size<0) throw std::runtime_error("SAF no encontró el archivo o no pudo consultar su tamaño: "+path);
+  std::vector<uint8_t> bytes;
+  uint32_t requested=uint32_t(std::min<jlong>(size,32));
+  if(requested && !java_game_file_read(cpu,path,0,requested,bytes))
+   throw std::runtime_error("JNI pudo consultar el archivo, pero falló la lectura de datos.");
+  if(bytes.size()!=requested) throw std::runtime_error("Lectura incompleta: se esperaban "+std::to_string(requested)+" bytes y llegaron "+std::to_string(bytes.size())+".");
+  const char* hex="0123456789ABCDEF";
+  std::string preview;
+  for(uint8_t value:bytes) { if(!preview.empty()) preview+=' '; preview+=hex[value>>4]; preview+=hex[value&15]; }
+  std::ostringstream out;
+  out<<"PUENTE JNI + SAF: CORRECTO\\nRuta: "<<path<<"\\nTamaño: "<<size<<" bytes\\nLectura inicial: "<<bytes.size()<<" bytes";
+  if(!preview.empty()) out<<"\\nHex: "<<preview;
+  else out<<"\\nArchivo vacío: lectura confirmada.";
+  out<<"\\nEsta prueba confirma acceso de lectura Android/SAF desde JNI; no ejecuta el EXE ni valida compatibilidad Windows.";
+  return env->NewStringUTF(out.str().c_str());
+ } catch(const std::exception& e) {
+  return env->NewStringUTF((std::string("PUENTE JNI + SAF: FALLO\\n")+e.what()).c_str());
+ }
+}
+
 extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_nativeSelfTest(JNIEnv*env,jobject){
 try{Cpu c;c.r[ESP]=STACK_TOP;const uint8_t p[]={0xB8,0x78,0x56,0x34,0x12,0xA3,0,0x10,0,0,0x8B,0x1D,0,0x10,0,0,0x81,0xE3,0xFF,0,0,0,0x81,0xCB,0,1,0,0,0x81,0xF3,1,0,0,0,0x81,0xFB,0x77,1,0,0,0x74,1,0xF4,0x90,0xF4};for(size_t i=0;i<sizeof(p);i++)c.mem[i]=p[i];uint32_t n=run(c,100);uint32_t mv=rd(c.mem,0x1000);Cpu sib;sib.r[ESP]=STACK_TOP;const uint8_t q[]={0xB8,0,0x20,0,0,0xB9,2,0,0,0,0xBA,0x78,0x56,0x34,0x12,0x89,0x14,0x88,0x8B,0x1C,0x88,0xF4};for(size_t i=0;i<sizeof(q);i++)sib.mem[i]=q[i];uint32_t sn=run(sib,100);Cpu branch;branch.r[ESP]=STACK_TOP;const uint8_t z[]={0xB8,1,0,0,0,0x83,0xC0,0xFF,0x0F,0x84,1,0,0,0,0x90,0xF4};for(size_t i=0;i<sizeof(z);i++)branch.mem[i]=z[i];uint32_t bn=run(branch,100);uint32_t sv=rd(sib.mem,0x2008);Cpu flags;flags.r[ESP]=STACK_TOP;const uint8_t fp[]={0xB8,0xFF,0xFF,0xFF,0xFF,0x05,1,0,0,0,0x72,1,0xF4,0xF4};for(size_t i=0;i<sizeof(fp);i++)flags.mem[i]=fp[i];uint32_t fn=run(flags,100);Cpu bytes;bytes.r[ESP]=STACK_TOP;const uint8_t bp[]={0xB8,0x11,0x22,0x33,0x44,0xA2,0,0x10,0,0,0xA0,0,0x10,0,0,0xC6,0x05,1,0x10,0,0,0x7F,0xF4};for(size_t i=0;i<sizeof(bp);i++)bytes.mem[i]=bp[i];uint32_t byten=run(bytes,100);bool byteok=bytes.halted&&bytes.mem[0x1000]==0x11&&bytes.mem[0x1001]==0x7F&&(bytes.r[EAX]&0xFF)==0x11;
 std::vector<uint8_t> pe(0x400,0); pe[0]='M';pe[1]='Z';

@@ -1,8 +1,8 @@
-# Dovahkiin Emulator v6.6
+# Dovahkiin Emulator v6.7
 
 Proyecto Android experimental para construir un entorno propio de compatibilidad con ejecutables Windows x86 de 32 bits. El objetivo de referencia es The Elder Scrolls IV: Oblivion clásico.
 
-## Estado de v6.6
+## Estado de v6.7
 - Núcleo intérprete x86-32 con subconjunto de instrucciones, registros, flags, pila y memoria huésped aislada.
 - Lector y mapeador PE32 con validación de secciones, punto de entrada, reubicaciones e importaciones.
 - Selector Android para elegir EXE/DLL directamente.
@@ -35,21 +35,28 @@ El análisis por sí solo no ejecuta el EXE. La prueba de arranque intenta ejecu
 **No considerar Oblivion ejecutable** hasta que el EXE real pase el análisis, sus DLL se resuelvan, el punto de entrada pueda ejecutarse y se complete la capa gráfica/audio/entrada necesaria.
 
 
-## v6.6 — puente SAF al VFS de lectura
+## v6.7 — puente SAF al VFS de lectura
 - El índice de carpeta guarda rutas relativas y sus URI SAF.
 - Las llamadas huésped `CreateFileA`, `ReadFile`, `SetFilePointer`, `GetFileSize` y `GetFileSizeEx` pueden abrir archivos existentes en modo solo lectura.
 - Los datos se solicitan por bloques de hasta 1 MiB mediante `ContentResolver`; no se copia la carpeta del juego ni se carga un BSA completo en RAM.
 - Escrituras sobre archivos SAF externos, instalación automática, DirectX y compatibilidad real con Oblivion siguen pendientes.
 
 
-## v6.6 — resolución de rutas Windows
+## v6.7 — resolución de rutas Windows
 - `CreateFileA` y `GetFileAttributesA` aceptan rutas relativas y rutas absolutas Windows con letra de unidad o raíz.
 - Android compara la ruta con el índice SAF y permite resolver un sufijo único, por ejemplo `C:\\Program Files\\Oblivion\\Data\\foo.bsa` contra `Data/foo.bsa` dentro de la carpeta seleccionada.
 - Si hay más de una coincidencia posible, no elige arbitrariamente: la ruta se considera no resuelta.
 - `..` sigue bloqueado para impedir salir de la carpeta seleccionada. Lectura externa únicamente.
 
 
-## v6.6 — diagnóstico directo del puente JNI + SAF
+## v6.7 — diagnóstico directo del puente JNI + SAF
 - Añade el botón **Probar puente de archivos SAF**. Después de seleccionar la carpeta del juego, toma una ruta indexada y ejecuta una prueba nativa que consulta el tamaño y lee hasta 32 bytes a través de JNI y Android SAF.
 - El resultado muestra ruta, tamaño y bytes iniciales en hexadecimal. Permite distinguir un índice SAF creado de una lectura real desde el código nativo.
 - La prueba solo valida lectura de archivos; no ejecuta Oblivion ni confirma soporte de sus APIs o gráficos.
+
+
+## v6.7 — diagnóstico del traductor y firma ISO
+
+- El informe separa `self_test`, `extended_test`, `register_ops_test`, `immediate_test` y `branch_test` para identificar exactamente qué prueba del traductor AArch64 falla.
+- El diagnóstico SAF lee también 7 bytes en el desplazamiento `0x8000` y comprueba el descriptor primario ISO-9660 (`01 CD001 01`). La ausencia de esa firma no demuestra por sí sola que el archivo esté dañado: podría usar otro formato o estructura.
+- Estas pruebas no ejecutan Oblivion ni implementan Windows/DirectX.

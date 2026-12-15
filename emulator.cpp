@@ -1,5 +1,6 @@
 #include <jni.h>
 #include <cstdint>
+#include <algorithm>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -57,7 +58,7 @@ static std::string guest_string(Cpu& c,uint32_t address) {
 }
 static bool safe_virtual_path(const std::string& path) {
     return !path.empty() && path.size()<=240 && path.find(':')==std::string::npos &&
-           path.find("..") == std::string::npos && path[0]!='/' && path[0]!='\\\\';
+           path.find("..") == std::string::npos && path[0]!='/' && path[0]!='\\';
 }
 static bool dispatch_api(Cpu& c) {
     if (!c.api_bindings) return false;

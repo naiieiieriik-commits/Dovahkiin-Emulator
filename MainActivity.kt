@@ -51,11 +51,11 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
     private var lastCpuTime = 0L
     private var lastStatsTime = 0L
 
-    private data class QualityPreset(val name: String, val renderScale: Float, val textureScale: Float, val targetFps: Int, val effects: Boolean)
+    private data class QualityPreset(val name: String, val renderScale: Float, val targetFps: Int)
     private val presets = listOf(
-        QualityPreset("Alto", 1.0f, 1.0f, 60, true),
-        QualityPreset("Normal", 0.85f, 0.75f, 45, true),
-        QualityPreset("Bajo", 0.65f, 0.5f, 30, false)
+        QualityPreset("Alto", 1.0f, 60),
+        QualityPreset("Normal", 0.85f, 45),
+        QualityPreset("Bajo", 0.65f, 30)
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -101,9 +101,8 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         fun updateQuality(index: Int) {
             val preset = presets[index.coerceIn(presets.indices)]
             qualityInfo.text = String.format(
-                Locale.US, "%s · objetivo orientativo %d FPS · escala lógica %.0f%% · efectos %s",
-                preset.name, preset.targetFps, preset.renderScale * 100,
-                if (preset.effects) "activados" else "reducidos"
+                Locale.US, "%s · resolución del búfer: %.0f%% · referencia: %d FPS (sin límite forzado)",
+                preset.name, preset.renderScale * 100, preset.targetFps
             )
             graphicsView.setQualityPreset(preset.name)
             getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(QUALITY, preset.name).apply()

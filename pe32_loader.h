@@ -45,15 +45,23 @@ static Image parse(const std::vector<uint8_t>& b) {
     size_t table=opt+opt_size;
     if (table>b.size() || size_t(count)>(b.size()-table)/40) throw std::runtime_error("Tabla de secciones truncada");
     bool entry_in_executable=false;
+    std::vector<std::pair<uint32_t,uint32_t>> virtual_ranges;
     for (uint16_t i=0;i<count;i++) {
         size_t p=table+size_t(i)*40; Section s;
         for(int k=0;k<8 && b[p+k];k++) s.name.push_back(char(b[p+k]));
         s.virtual_size=u32(b,p+8); s.virtual_address=u32(b,p+12);
         s.raw_size=u32(b,p+16); s.raw_offset=u32(b,p+20); s.characteristics=u32(b,p+36);
         uint32_t span=s.virtual_size>s.raw_size?s.virtual_size:s.raw_size;
-        if (span && (s.virtual_address>out.size_of_image || span>out.size_of_image-s.virtual_address))
-            throw std::runtime_error("Sección excede SizeOfImage");
-        if (s.raw_size && (s.raw_offset>b.size() || s.raw_size>b.size()-s.raw_offset))
+        if (span && (s.virtual_address<out.size_of_headers || s.virtual_address>out.size_of_image || span>out.size_of_image-s.virtual_address))
+            throw std::runtime_error("Sección fuera del área virtual permitida");
+        if (span) {
+            uint32_t end=s.virtual_address+span;
+            for (const auto& range:virtual_ranges)
+                if (s.virtual_address<range.second && range.first<end)
+                    throw std::runtime_error("Secciones virtuales superpuestas");
+            virtual_ranges.push_back({s.virtual_address,end});
+        }
+        if (s.raw_size && (s.raw_offset<out.size_of_headers || s.raw_offset>b.size() || s.raw_size>b.size()-s.raw_offset))
             throw std::runtime_error("Datos de sección fuera del archivo");
         if ((s.characteristics&0x20000000u) && out.entry_rva>=s.virtual_address &&
             out.entry_rva-s.virtual_address<span) entry_in_executable=true;

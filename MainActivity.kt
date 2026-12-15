@@ -449,12 +449,12 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         }
         walk(rootId, "", 0)
         val result = StringBuilder()
-        result.append("Carpeta del juego indexada (solo lectura).\\n")
-        result.append("Directorios: $directories · Archivos: $files · Tamaño conocido: ${totalBytes / (1024 * 1024)} MB\\n")
-        result.append("Archivos relevantes: ${found.size}" + if (capped) " o más" else "" + "\\n")
-        if (found.isEmpty()) result.append("No se encontraron EXE/DLL/BSA/ESP/ESM/INI. Comprueba que elegiste la carpeta correcta.\\n")
-        else found.forEach { result.append(it).append('\\n') }
-        result.append("\\nEl permiso de lectura quedó guardado para futuras sesiones. Este inventario todavía no conecta los archivos al VFS nativo ni instala el juego.")
+        result.append("Carpeta del juego indexada (solo lectura).\n")
+        result.append("Directorios: $directories · Archivos: $files · Tamaño conocido: ${totalBytes / (1024 * 1024)} MB\n")
+        result.append("Archivos relevantes: ${found.size}" + if (capped) " o más" else "" + "\n")
+        if (found.isEmpty()) result.append("No se encontraron EXE/DLL/BSA/ESP/ESM/INI. Comprueba que elegiste la carpeta correcta.\n")
+        else found.forEach { result.append(it).append('\n') }
+        result.append("\nEl permiso de lectura quedó guardado para futuras sesiones. Este inventario todavía no conecta los archivos al VFS nativo ni instala el juego.")
         return result.toString()
     }
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()

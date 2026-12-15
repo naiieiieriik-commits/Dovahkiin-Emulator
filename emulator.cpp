@@ -57,7 +57,7 @@ static std::string guest_string(Cpu& c,uint32_t address) {
     throw std::runtime_error("Ruta huésped demasiado larga");
 }
 static void guest_write_string(Cpu& c,uint32_t address,const std::string& value,uint32_t capacity) {
-    if(!c.guest || !address || !capacity) throw std::runtime_error("Buffer de cadena inválido");
+    if(!c.guest || !address || !capacity || uint64_t(address)+capacity>uint64_t(UINT32_MAX)+1) throw std::runtime_error("Buffer de cadena inválido");
     uint32_t count=uint32_t(std::min<size_t>(value.size(),size_t(capacity-1)));
     for(uint32_t i=0;i<count;i++) c.guest->write8(address+i,uint8_t(value[i]));
     c.guest->write8(address+count,0);
@@ -120,7 +120,7 @@ static bool dispatch_api(Cpu& c) {
                     if(!buffer || !size) {c.r[EAX]=0;c.last_error=122;break;}
                     guest_write_string(c,buffer,c.module_path,size);
                     uint32_t length=uint32_t(c.module_path.size());
-                    c.r[EAX]=std::min(length,size-1);
+                    c.r[EAX]=length>=size?size:length;
                     c.last_error=length>=size?122u:0u;
                 } catch(...) {c.r[EAX]=0;c.last_error=998;}
                 break;
@@ -328,7 +328,7 @@ static bool dispatch_api(Cpu& c) {
             case pe32::ApiId::GetFileSizeEx: {
                 uint32_t id=arg(0),output=arg(1);
                 auto handle=c.file_handles.find(id);
-                if(handle==c.file_handles.end() || !c.guest || !output) {c.r[EAX]=0;c.last_error=handle==c.file_handles.end()?6u:87u;break;}
+                if(handle==c.file_handles.end() || !c.guest || !output || output>UINT32_MAX-4u) {c.r[EAX]=0;c.last_error=handle==c.file_handles.end()?6u:87u;break;}
                 auto file=c.virtual_files.find(handle->second.path);
                 if(file==c.virtual_files.end()) {c.r[EAX]=0;c.last_error=2;break;}
                 try {
@@ -349,7 +349,7 @@ static bool dispatch_api(Cpu& c) {
                     if(!buffer || !size || size<required) {c.r[EAX]=required;c.last_error=122;break;}
                     guest_write_string(c,buffer,full,size);
                     size_t slash=full.find_last_of("\\/");
-                    if(part) c.guest->write32(part,buffer+uint32_t(slash==std::string::npos?0:slash+1));
+                    if(part) {uint32_t offset=uint32_t(slash==std::string::npos?0:slash+1);if(buffer>UINT32_MAX-offset) throw std::runtime_error("Puntero de nombre de archivo desbordado");c.guest->write32(part,buffer+offset);}
                     c.r[EAX]=required-1;c.last_error=0;
                 } catch(...) {c.r[EAX]=0;c.last_error=998;}
                 break;

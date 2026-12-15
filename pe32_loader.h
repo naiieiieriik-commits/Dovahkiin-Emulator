@@ -43,6 +43,9 @@ static Image parse(const std::vector<uint8_t>& b) {
     if (!out.size_of_image || !out.size_of_headers || out.size_of_headers>b.size() ||
         out.size_of_headers>out.size_of_image || out.entry_rva>=out.size_of_image)
         throw std::runtime_error("Tamaños o punto de entrada PE32 no válidos");
+    const uint64_t image_end=uint64_t(out.image_base)+out.size_of_image;
+    if (image_end>uint64_t(UINT32_MAX)+1)
+        throw std::runtime_error("ImageBase + SizeOfImage desborda el espacio x86-32");
     size_t table=opt+opt_size;
     if (table>b.size() || size_t(count)>(b.size()-table)/40) throw std::runtime_error("Tabla de secciones truncada");
     bool entry_in_executable=false;

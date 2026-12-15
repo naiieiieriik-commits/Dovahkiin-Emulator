@@ -13,12 +13,20 @@ import javax.microedition.khronos.opengles.GL10
 class EmulatorGraphicsView(context: Context) : GLSurfaceView(context) {
     init {
         setEGLContextClientVersion(2)
-        setRenderer(CubeRenderer())
+        cubeRenderer = CubeRenderer()
+        setRenderer(cubeRenderer)
         renderMode = RENDERMODE_CONTINUOUSLY
         preserveEGLContextOnPause = true
     }
 
-    private class CubeRenderer : Renderer {
+    private val cubeRenderer: CubeRenderer
+    fun setQualityPreset(name: String) {
+        val speed = when (name) { "Alto" -> 1.0f; "Normal" -> 0.7f; else -> 0.4f }
+        queueEvent { cubeRenderer.rotationStep = speed }
+    }
+
+    private class CubeRenderer : GLSurfaceView.Renderer {
+        @Volatile var rotationStep = 0.7f
         private var program = 0
         private var positionHandle = 0
         private var colorHandle = 0
@@ -77,7 +85,7 @@ class EmulatorGraphicsView(context: Context) : GLSurfaceView(context) {
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 36)
             GLES20.glDisableVertexAttribArray(positionHandle)
             GLES20.glDisableVertexAttribArray(colorHandle)
-            angle = (angle + 0.7f) % 360f
+            angle = (angle + rotationStep) % 360f
         }
 
         private fun compileShader(type: Int, source: String): Int {

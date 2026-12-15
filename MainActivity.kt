@@ -8,6 +8,7 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Bundle
+import android.os.Build
 import android.os.Debug
 import android.os.Handler
 import android.os.Looper
@@ -44,6 +45,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
     private lateinit var graphicsView: EmulatorGraphicsView
     private lateinit var controllerInfo: TextView
     private lateinit var graphicsStats: TextView
+    private lateinit var gpuInfo: TextView
     private var running = false
     private var frames = 0
     private var lastCpuTime = 0L
@@ -81,6 +83,14 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             setPadding(0, 4, 0, 12)
             text = "FPS OpenGL: calculando..."
         }
+        gpuInfo = TextView(this).apply {
+            textSize = 13f
+            setPadding(0, 0, 0, 14)
+            text = "GPU / OpenGL: consultando..."
+        }
+        graphicsView.setGpuInfoListener { info ->
+            runOnUiThread { gpuInfo.text = info }
+        }
         graphicsView.setPerformanceListener { fps, frameMs ->
             runOnUiThread {
                 graphicsStats.text = String.format(Locale.US, "FPS del renderizador OpenGL: %.1f · tiempo medio de cuadro: %.2f ms", fps, frameMs)
@@ -117,6 +127,11 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             text = "Cubo 3D giratorio para comprobar la GPU y la superficie gráfica Android."
             textSize = 13f
             setPadding(0, 4, 0, 8)
+        }
+        val deviceInfo = TextView(this).apply {
+            textSize = 13f
+            setPadding(0, 0, 0, 14)
+            text = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ABI: ${Build.SUPPORTED_ABIS.joinToString()} · CPU lógicos: ${Runtime.getRuntime().availableProcessors()} · Hardware: ${Build.HARDWARE}"
         }
         val displayTitle = TextView(this).apply { text = "Frecuencia de pantalla"; textSize = 19f }
         val displaySpinner = Spinner(this)
@@ -202,6 +217,8 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         layout.addView(graphicsNote)
         layout.addView(graphicsView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(240)))
         layout.addView(graphicsStats)
+        layout.addView(gpuInfo)
+        layout.addView(deviceInfo)
         layout.addView(displayTitle)
         layout.addView(displaySpinner, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(displayInfo)

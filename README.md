@@ -1,8 +1,8 @@
-# Dovahkiin Emulator v5.5
+# Dovahkiin Emulator v5.6
 
 Proyecto Android experimental para construir, por etapas, un entorno propio de compatibilidad con ejecutables Windows x86 de 32 bits.
 
-## Estado de v5.5
+## Estado de v5.6
 
 - Intérprete x86-32 con subconjunto de instrucciones, registros, flags, pila y memoria huésped aislada.
 - Lector y mapeador PE32, reubicaciones e importaciones de un catálogo inicial de APIs Windows simuladas.
@@ -28,9 +28,15 @@ GitHub Actions compila el APK debug en cada push a `main` o mediante ejecución 
 El objetivo sigue siendo Oblivion clásico, pero no se debe considerar ejecutable hasta superar pruebas reales de carga y compatibilidad.
 
 
-## Ampliación del traductor v5.5
+## Ampliación del traductor v5.6
 - MOV r32, imm32 mediante C7 /0 (solo destino registro).
 - CMP r/m32, imm32 mediante 81 /7 y CMP r/m32, sign-extended imm8 mediante 83 /7 (solo registros).
 - TEST r/m32, r32 mediante 85 (solo registros), actualizando NZCV mediante ANDS.
 - Las formas de memoria aún no soportadas se rechazan explícitamente.
 - Autoprueba de traducción inmediata integrada.
+
+
+## Ampliación del traductor v5.6
+- ADD/SUB/CMP inmediatos con opcodes 81/83, solo operandos registro y extensiones /0, /5 y /7.
+- Las operaciones ADD/SUB de registro y acumulador ahora emiten instrucciones AArch64 que actualizan NZCV, para que JZ/JNZ puedan usar el resultado de esas operaciones.
+- Se rechazan explícitamente los grupos inmediatos y operandos de memoria todavía no soportados.

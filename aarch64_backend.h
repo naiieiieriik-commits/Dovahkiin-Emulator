@@ -45,13 +45,13 @@ inline uint32_t cmp_reg_w(uint8_t rn,uint8_t rm) {
     if(rn>30 || rm>30) throw std::runtime_error("CMP registro AArch64 inválido");
     return 0x6B00001Fu | (uint32_t(rm)<<16) | (uint32_t(rn)<<5);
 }
-inline uint32_t ands_reg_w(uint8_t rn,uint8_t rm) {
-    if(rn>30 || rm>30) throw std::runtime_error("TEST AArch64 inválido");
-    return 0x6A00001Fu | (uint32_t(rm)<<16) | (uint32_t(rn)<<5);
+inline uint32_t ands_reg_w(uint8_t rd,uint8_t rn,uint8_t rm) {
+    if(rd>30 || rn>30 || rm>30) throw std::runtime_error("ANDS AArch64 inválido");
+    return 0x6A000000u | (uint32_t(rm)<<16) | (uint32_t(rn)<<5) | rd;
 }
-inline uint32_t tst_reg_w(uint8_t rn) {
-    if(rn>30) throw std::runtime_error("TST AArch64 inválido");
-    return 0x6A00001Fu | (uint32_t(rn)<<5) | 31u;
+inline uint32_t tst_reg_w(uint8_t rn,uint8_t rm) {
+    if(rn>30 || rm>30) throw std::runtime_error("TST AArch64 inválido");
+    return 0x6A00001Fu | (uint32_t(rm)<<16) | (uint32_t(rn)<<5);
 }
 inline uint32_t eor_w(uint8_t rd,uint8_t rn,uint8_t rm) {
     if(rd>30 || rn>30 || rm>30) throw std::runtime_error("EOR AArch64 inválido");
@@ -143,7 +143,7 @@ inline Block translate_subset(const std::vector<uint8_t>& x86) {
             const uint8_t modrm=x86[ip++];
             if((modrm&0xC0)!=0xC0) throw std::runtime_error("TEST de memoria fuera del subconjunto AArch64");
             const uint8_t rm=uint8_t(modrm&7),reg=uint8_t((modrm>>3)&7);
-            out.words.push_back(ands_reg_w(rm,reg));
+            out.words.push_back(ands_reg_w(31,rm,reg));
         } else if(op==0x89 || op==0x8B || op==0x01 || op==0x03 ||
                   op==0x29 || op==0x2B || op==0x21 || op==0x23 ||
                   op==0x09 || op==0x0B || op==0x31 || op==0x33 ||
@@ -158,10 +158,10 @@ inline Block translate_subset(const std::vector<uint8_t>& x86) {
                 case 0x89: case 0x8B: out.words.push_back(mov_reg_w(dst,src)); break;
                 case 0x01: case 0x03: out.words.push_back(adds_reg_w(dst,dst,src)); break;
                 case 0x29: case 0x2B: out.words.push_back(subs_reg_w(dst,dst,src)); break;
-                case 0x21: case 0x23: out.words.push_back(ands_reg_w(dst,src)); break;
+                case 0x21: case 0x23: out.words.push_back(ands_reg_w(dst,dst,src)); break;
                 case 0x09: case 0x0B:
                     out.words.push_back(orr_reg_w(dst,dst,src));
-                    out.words.push_back(tst_reg_w(dst));
+                    out.words.push_back(tst_reg_w(dst,dst));
                     break;
                 case 0x39: case 0x3B: out.words.push_back(cmp_reg_w(dst,src)); break;
                 default:
@@ -241,8 +241,8 @@ inline bool register_ops_test() {
     Block b=translate_subset(sample);
     const std::vector<uint32_t> expected={
         mov_reg_w(0,3), adds_reg_w(0,0,1), subs_reg_w(0,0,3),
-        ands_reg_w(0,1), orr_reg_w(0,0,3), tst_reg_w(0),
-        eor_w(0,0,1), tst_reg_w(0),
+        ands_reg_w(0,0,1), orr_reg_w(0,0,3), tst_reg_w(0,0),
+        eor_w(0,0,1), tst_reg_w(0,0),
         0x31000463u, 0x71000442u, 0xD65F03C0u
     };
     return b.guest_bytes==sample.size() && b.words==expected;
@@ -261,7 +261,7 @@ inline bool immediate_test() {
         movz_w(0,42), movz_w(16,8), adds_reg_w(0,0,16),
         movz_w(16,5), subs_reg_w(0,0,16),
         movz_w(16,45), cmp_reg_w(0,16),
-        ands_reg_w(0,0), 0xD65F03C0u
+        ands_reg_w(31,0,0), 0xD65F03C0u
     };
     return b.guest_bytes==sample.size() && b.words==expected;
 }

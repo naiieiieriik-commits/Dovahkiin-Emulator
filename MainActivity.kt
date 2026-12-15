@@ -467,10 +467,24 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
     }
     // Native x86 file APIs request only the blocks they need through SAF.
     @Synchronized
+    private fun resolveGameFileUri(relativePath: String): android.net.Uri? {
+        val normalized = relativePath.replace('\\', '/').trimStart('/').lowercase(Locale.ROOT)
+        synchronized(gameFileUris) {
+            gameFileUris[normalized]?.let { return it }
+            // Windows puede enviar la ruta absoluta de instalación; buscar un sufijo único
+            // dentro de la carpeta que el usuario seleccionó, sin salir de ese árbol.
+            val suffix = "/$normalized"
+            val matches = gameFileUris.entries.filter { (key, _) ->
+                normalized.isNotEmpty() && key.endsWith(suffix)
+            }
+            return if (matches.size == 1) matches[0].value else null
+        }
+    }
+
     fun nativeGameFileSize(relativePath: String): Long {
         return try {
             ensureGameFileIndex()
-            val uri = gameFileUris[relativePath.replace('\\', '/').lowercase(Locale.ROOT)] ?: return -1L
+            val uri = resolveGameFileUri(relativePath) ?: return -1L
             contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_SIZE), null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst()) {
                     val col = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
@@ -485,7 +499,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         if (offset < 0L || requested < 0 || requested > 1024 * 1024) return null
         return try {
             ensureGameFileIndex()
-            val uri = gameFileUris[relativePath.replace('\\', '/').lowercase(Locale.ROOT)] ?: return null
+            val uri = resolveGameFileUri(relativePath) ?: return null
             val stream = contentResolver.openInputStream(uri) ?: return null
             stream.use { input ->
                 var remaining = offset

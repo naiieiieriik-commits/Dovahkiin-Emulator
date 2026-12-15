@@ -80,7 +80,7 @@ Java_com_dovahkiin_emulator_MainActivity_nativeSelfTest(JNIEnv* env, jobject) {
         };
         for (size_t i=0;i<sizeof(program);i++) c.mem[i]=program[i];
         // CALL at offset 26: return to 31; target offset 36
-        c.mem[27]=5; c.mem[28]=0; c.mem[29]=0; c.mem[30]=0;
+        c.mem[28]=1; c.mem[29]=0; c.mem[30]=0; c.mem[31]=0;
         uint32_t steps = run(c, 100);
         // Memory read/write check at guest address 0x1000
         write32(c.mem, 0x1000, 0x12345678);

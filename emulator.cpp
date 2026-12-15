@@ -119,8 +119,7 @@ static bool make_dynamic_api(const std::string& name,uint32_t address,pe32::ApiB
 }
 static bool dispatch_api(Cpu& c) {
     if (!c.api_bindings) return false;
-    for (const auto& api:*c.api_bindings) {
-        if (api.address!=c.eip) continue;
+    for (size_t api_index=0;api_index<c.api_bindings->size();++api_index) {\n        const pe32::ApiBinding api=(*c.api_bindings)[api_index];\n        if (api.address!=c.eip) continue;
         c.eip=pop(c);
         uint32_t arg0=api.argument_bytes?read_cpu32(c,c.r[ESP]):0;
         auto arg=[&](uint32_t index)->uint32_t {

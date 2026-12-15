@@ -6,7 +6,8 @@ Proyecto Android experimental para construir un entorno propio de compatibilidad
 - Núcleo intérprete x86-32 con subconjunto de instrucciones, registros, flags, pila y memoria huésped aislada.
 - Lector y mapeador PE32 con validación de secciones, punto de entrada, reubicaciones e importaciones.
 - Selector Android para elegir EXE/DLL directamente.
-- Selector persistente de carpeta del juego mediante el selector SAF de Android; inventaría de forma recursiva EXE/DLL/BSA/ESP/ESM/INI y conserva el permiso de lectura para futuras sesiones.\n- Lector ISO-9660/Joliet de solo lectura: recorre directorios del disco sin copiar el ISO completo, localiza EXE/DLL/CAB/MSI/INI/BSA y permite extraer archivos individuales de hasta 128 MB para analizarlos. No admite imágenes UDF-only ni archivos ISO multi-extent.
+- Selector persistente de carpeta del juego mediante el selector SAF de Android; inventaría de forma recursiva EXE/DLL/BSA/ESP/ESM/INI y conserva el permiso de lectura para futuras sesiones.
+- Lector ISO-9660/Joliet de solo lectura: recorre directorios del disco sin copiar el ISO completo, localiza EXE/DLL/CAB/MSI/INI/BSA y permite extraer archivos individuales de hasta 128 MB para analizarlos. No admite imágenes UDF-only ni archivos ISO multi-extent.
 - Nuevo análisis real del archivo elegido: arquitectura, ImageBase, punto de entrada, secciones, DLL y símbolos importados; separa las APIs reconocidas por el catálogo de dependencias pendientes.
 - Nuevo intento de arranque PE32 dentro de memoria huésped aislada, con pila virtual, APIs simuladas y presupuesto máximo de 250.000 instrucciones. Informa la instrucción o dependencia que impide continuar; no ejecuta código nativo Android.
 - Sistema de archivos virtual aislado y catálogo inicial de APIs Kernel32/KernelBase.

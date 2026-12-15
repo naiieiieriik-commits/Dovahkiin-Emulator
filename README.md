@@ -1,8 +1,8 @@
-# Dovahkiin Emulator v5.7
+# Dovahkiin Emulator v5.8
 
 Proyecto Android experimental para construir, por etapas, un entorno propio de compatibilidad con ejecutables Windows x86 de 32 bits.
 
-## Estado de v5.7
+## Estado de v5.8
 
 - Intérprete x86-32 con subconjunto de instrucciones, registros, flags, pila y memoria huésped aislada.
 - Lector y mapeador PE32, reubicaciones e importaciones de un catálogo inicial de APIs Windows simuladas.
@@ -28,7 +28,7 @@ GitHub Actions compila el APK debug en cada push a `main` o mediante ejecución 
 El objetivo sigue siendo Oblivion clásico, pero no se debe considerar ejecutable hasta superar pruebas reales de carga y compatibilidad.
 
 
-## Ampliación del traductor v5.7
+## Ampliación del traductor v5.8
 - MOV r32, imm32 mediante C7 /0 (solo destino registro).
 - CMP r/m32, imm32 mediante 81 /7 y CMP r/m32, sign-extended imm8 mediante 83 /7 (solo registros).
 - TEST r/m32, r32 mediante 85 (solo registros), actualizando NZCV mediante ANDS.
@@ -36,12 +36,19 @@ El objetivo sigue siendo Oblivion clásico, pero no se debe considerar ejecutabl
 - Autoprueba de traducción inmediata integrada.
 
 
-## Ampliación del traductor v5.7
+## Ampliación del traductor v5.8
 - ADD/SUB/CMP inmediatos con opcodes 81/83, solo operandos registro y extensiones /0, /5 y /7.
 - Las operaciones ADD/SUB de registro y acumulador ahora emiten instrucciones AArch64 que actualizan NZCV, para que JZ/JNZ puedan usar el resultado de esas operaciones.
 - Se rechazan explícitamente los grupos inmediatos y operandos de memoria todavía no soportados.
 
 
-## Corrección de validación JIT v5.7
+## Corrección de validación JIT v5.8
 - En ABI distintas de AArch64, la autoprueba JIT devuelve falso y el informe indica `NO EJECUTADO`; ya no simula un éxito.
 - En ARM64, la prueba JIT sigue siendo obligatoria para que el bloque de autopruebas se marque como correcto.
+
+
+## Traductor ARM64 v5.8
+- AND de registro actualiza Z/N mediante ANDS.
+- OR y XOR de registro actualizan Z/N mediante TST posterior al resultado.
+- INC/DEC usan ADDS/SUBS inmediato para actualizar NZCV, haciendo fiables los saltos JZ/JNZ posteriores.
+- Se mantienen fuera del subconjunto instrucciones de memoria y condiciones x86 no implementadas.

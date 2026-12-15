@@ -114,6 +114,24 @@ static bool make_dynamic_api(const std::string& name,uint32_t address,pe32::ApiB
  else if(name=="CloseHandle"){out.id=pe32::ApiId::CloseHandle;out.argument_bytes=4;}
  else if(name=="GetFileAttributesA"){out.id=pe32::ApiId::GetFileAttributesA;out.argument_bytes=4;}
  else if(name=="GetFileSize"){out.id=pe32::ApiId::GetFileSize;out.argument_bytes=8;}
+ else if(name=="DeleteFileA"){out.id=pe32::ApiId::DeleteFileA;out.argument_bytes=4;}
+ else if(name=="SetFilePointer"){out.id=pe32::ApiId::SetFilePointer;out.argument_bytes=16;}
+ else if(name=="SetEndOfFile"){out.id=pe32::ApiId::SetEndOfFile;out.argument_bytes=4;}
+ else if(name=="FlushFileBuffers"){out.id=pe32::ApiId::FlushFileBuffers;out.argument_bytes=4;}
+ else if(name=="GetFileType"){out.id=pe32::ApiId::GetFileType;out.argument_bytes=4;}
+ else if(name=="GetFileSizeEx"){out.id=pe32::ApiId::GetFileSizeEx;out.argument_bytes=8;}
+ else if(name=="GetFullPathNameA"){out.id=pe32::ApiId::GetFullPathNameA;out.argument_bytes=16;}
+ else if(name=="GetCurrentDirectoryA"){out.id=pe32::ApiId::GetCurrentDirectoryA;out.argument_bytes=8;}
+ else if(name=="SetCurrentDirectoryA"){out.id=pe32::ApiId::SetCurrentDirectoryA;out.argument_bytes=4;}
+ else if(name=="GetEnvironmentVariableA"){out.id=pe32::ApiId::GetEnvironmentVariableA;out.argument_bytes=12;}
+ else if(name=="SetEnvironmentVariableA"){out.id=pe32::ApiId::SetEnvironmentVariableA;out.argument_bytes=8;}
+ else if(name=="GetCommandLineA")out.id=pe32::ApiId::GetCommandLineA;
+ else if(name=="GetModuleFileNameA"){out.id=pe32::ApiId::GetModuleFileNameA;out.argument_bytes=12;}
+ else if(name=="GetModuleHandleA"){out.id=pe32::ApiId::GetModuleHandleA;out.argument_bytes=4;}
+ else if(name=="GetProcessHeap")out.id=pe32::ApiId::GetProcessHeap;
+ else if(name=="LoadLibraryA"){out.id=pe32::ApiId::LoadLibraryA;out.argument_bytes=4;}
+ else if(name=="GetProcAddress"){out.id=pe32::ApiId::GetProcAddress;out.argument_bytes=8;}
+ else if(name=="FreeLibrary"){out.id=pe32::ApiId::FreeLibrary;out.argument_bytes=4;}
  else return false;
  return true;
 }

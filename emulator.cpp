@@ -10,7 +10,7 @@
 enum Reg { EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI };
 struct GuestFileHandle { std::string path; uint32_t position=0; bool readable=false,writable=false; };
 static constexpr uint32_t MEM_SIZE=65536, STACK_TOP=0xF000;
-struct Cpu { uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false, halted=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game"; };
+struct Cpu { uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false, halted=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game"; uint32_t module_base=0x400000u; bool process_data_ready=false; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
 static uint8_t f8(Cpu&c){if(c.guest){uint8_t v=c.guest->read8(c.eip);if(c.eip==UINT32_MAX)throw std::runtime_error("EIP desbordado");++c.eip;return v;}if(c.eip>=MEM_SIZE)throw std::runtime_error("EIP fuera de memoria");return c.mem[c.eip++];}
 static uint32_t rd(const std::vector<uint8_t>&m,uint32_t a){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Lectura fuera de memoria");return uint32_t(m[a])|(uint32_t(m[a+1])<<8)|(uint32_t(m[a+2])<<16)|(uint32_t(m[a+3])<<24);}
 static void wr(std::vector<uint8_t>&m,uint32_t a,uint32_t v){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Escritura fuera de memoria");for(int i=0;i<4;i++)m[a+i]=uint8_t(v>>(i*8));}
@@ -81,8 +81,49 @@ static bool dispatch_api(Cpu& c) {
                 throw std::runtime_error("Argumento API fuera de rango");
             return read_cpu32(c,c.r[ESP]+index*4u);
         };
+        auto ensure_process_data=[&]() {
+            if(!c.guest) throw std::runtime_error("Datos de proceso sin memoria huésped");
+            if(!c.process_data_ready) {
+                c.guest->map(0x7FFD0000u,std::vector<uint8_t>(0x1000,0));
+                guest_write_string(c,0x7FFD0000u,c.command_line,512);
+                guest_write_string(c,0x7FFD0200u,c.module_path,512);
+                c.process_data_ready=true;
+            }
+        };
         switch(api.id) {
             case pe32::ApiId::GetTickCount:c.r[EAX]=(c.tick_counter+=16);break;
+            case pe32::ApiId::GetCommandLineA: {
+                try {ensure_process_data();c.r[EAX]=0x7FFD0000u;c.last_error=0;}
+                catch(...) {c.r[EAX]=0;c.last_error=8;}
+                break;
+            }
+            case pe32::ApiId::GetModuleFileNameA: {
+                try {
+                    uint32_t module=arg(0),buffer=arg(1),size=arg(2);
+                    if(module && module!=c.module_base) {c.r[EAX]=0;c.last_error=6;break;}
+                    if(!buffer || !size) {c.r[EAX]=0;c.last_error=122;break;}
+                    guest_write_string(c,buffer,c.module_path,size);
+                    uint32_t length=uint32_t(c.module_path.size());
+                    c.r[EAX]=std::min(length,size-1);
+                    c.last_error=length>=size?122u:0u;
+                } catch(...) {c.r[EAX]=0;c.last_error=998;}
+                break;
+            }
+            case pe32::ApiId::GetModuleHandleA: {
+                try {
+                    uint32_t name_ptr=arg0;
+                    if(!name_ptr) {c.r[EAX]=c.module_base;c.last_error=0;break;}
+                    std::string name=env_key(guest_string(c,name_ptr));
+                    size_t slash=name.find_last_of("\\/");
+                    if(slash!=std::string::npos) name=name.substr(slash+1);
+                    std::string module=env_key(c.module_path);
+                    size_t module_slash=module.find_last_of("\\/");
+                    if(module_slash!=std::string::npos) module=module.substr(module_slash+1);
+                    c.r[EAX]=name==module?c.module_base:0u;c.last_error=name==module?0u:126u;
+                } catch(...) {c.r[EAX]=0;c.last_error=87;}
+                break;
+            }
+            
             case pe32::ApiId::GetCurrentDirectoryA: {
                 uint32_t size=arg(0),buffer=arg(1),required=uint32_t(c.current_directory.size()+1);
                 if(!c.guest || !buffer || size<required) {c.r[EAX]=required;c.last_error=122;break;}

@@ -177,7 +177,7 @@ static std::vector<ImportSymbol> parse_imports(const LoadedImage& image) {
     if (!terminated) throw std::runtime_error("Directorio de importaciones sin descriptor nulo");
     return result;
 }
-enum class ApiId { GetTickCount, GetCurrentProcessId, GetCurrentThreadId, GetLastError, SetLastError, ExitProcess, VirtualAlloc, VirtualFree, CreateFileA, ReadFile, WriteFile, CloseHandle, SetFilePointer, GetFileSize, DeleteFileA, GetFileAttributesA, SetEndOfFile, FlushFileBuffers, GetProcessHeap, HeapAlloc, HeapFree, HeapSize, GetCurrentDirectoryA, SetCurrentDirectoryA, GetEnvironmentVariableA, SetEnvironmentVariableA, GetCommandLineA, GetModuleFileNameA, GetModuleHandleA, GetFileType, GetFileSizeEx, GetFullPathNameA };
+enum class ApiId { GetTickCount, GetCurrentProcessId, GetCurrentThreadId, GetLastError, SetLastError, ExitProcess, VirtualAlloc, VirtualFree, CreateFileA, ReadFile, WriteFile, CloseHandle, SetFilePointer, GetFileSize, DeleteFileA, GetFileAttributesA, SetEndOfFile, FlushFileBuffers, GetProcessHeap, HeapAlloc, HeapFree, HeapSize, GetCurrentDirectoryA, SetCurrentDirectoryA, GetEnvironmentVariableA, SetEnvironmentVariableA, GetCommandLineA, GetModuleFileNameA, GetModuleHandleA, GetFileType, GetFileSizeEx, GetFullPathNameA, Sleep, QueryPerformanceCounter, QueryPerformanceFrequency, GetTickCount64, GetSystemTimeAsFileTime, IsDebuggerPresent, GetCurrentProcess, GetCurrentThread, GetSystemInfo, GetVersion };
 struct ApiBinding {
     ApiId id;
     uint32_t address=0;
@@ -230,6 +230,16 @@ static std::vector<ApiBinding> bind_imports(LoadedImage& image,uint32_t stub_bas
         else if (symbol.name=="GetFileType") {binding.id=ApiId::GetFileType;binding.argument_bytes=4;}
         else if (symbol.name=="GetFileSizeEx") {binding.id=ApiId::GetFileSizeEx;binding.argument_bytes=8;}
         else if (symbol.name=="GetFullPathNameA") {binding.id=ApiId::GetFullPathNameA;binding.argument_bytes=16;}
+        else if (symbol.name=="Sleep") {binding.id=ApiId::Sleep;binding.argument_bytes=4;}
+        else if (symbol.name=="QueryPerformanceCounter") {binding.id=ApiId::QueryPerformanceCounter;binding.argument_bytes=4;}
+        else if (symbol.name=="QueryPerformanceFrequency") {binding.id=ApiId::QueryPerformanceFrequency;binding.argument_bytes=4;}
+        else if (symbol.name=="GetTickCount64") binding.id=ApiId::GetTickCount64;
+        else if (symbol.name=="GetSystemTimeAsFileTime") {binding.id=ApiId::GetSystemTimeAsFileTime;binding.argument_bytes=4;}
+        else if (symbol.name=="IsDebuggerPresent") binding.id=ApiId::IsDebuggerPresent;
+        else if (symbol.name=="GetCurrentProcess") binding.id=ApiId::GetCurrentProcess;
+        else if (symbol.name=="GetCurrentThread") binding.id=ApiId::GetCurrentThread;
+        else if (symbol.name=="GetSystemInfo") {binding.id=ApiId::GetSystemInfo;binding.argument_bytes=4;}
+        else if (symbol.name=="GetVersion") binding.id=ApiId::GetVersion;
         else throw std::runtime_error("API Windows aún no implementada: "+symbol.name);
         if (bindings.size()>(UINT32_MAX-stub_base-16u)/16u)
             throw std::runtime_error("Espacio de direcciones de stubs agotado");

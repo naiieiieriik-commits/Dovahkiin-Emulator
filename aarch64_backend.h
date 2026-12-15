@@ -197,10 +197,15 @@ inline bool register_ops_test() {
 inline bool branch_test() {
     const std::vector<uint8_t> jz={0xB8,0,0,0,0,0x3D,0,0,0,0,0x74,5,0xB8,1,0,0,0,0xF4};
     const std::vector<uint8_t> jnz={0xB8,0,0,0,0,0x3D,1,0,0,0,0x75,5,0xB8,1,0,0,0,0xF4};
+    const std::vector<uint8_t> near_eq={0xB8,0,0,0,0,0x3D,0,0,0,0,0x0F,0x84,5,0,0,0,0xB8,1,0,0,0,0xF4};
+    const std::vector<uint8_t> near_ne={0xB8,0,0,0,0,0x3D,1,0,0,0,0x0F,0x85,5,0,0,0,0xB8,1,0,0,0,0xF4};
     Block a=translate_subset(jz),b=translate_subset(jnz);
-    return a.words.size()==6 && b.words.size()==6 &&
+    Block na=translate_subset(near_eq),nb=translate_subset(near_ne);
+    return a.words.size()==6 && b.words.size()==6 && na.words.size()==6 && nb.words.size()==6 &&
         a.words[3]==(0x54000000u|(2u<<5)) &&
-        b.words[3]==(0x54000000u|(2u<<5)|1u);
+        b.words[3]==(0x54000000u|(2u<<5)|1u) &&
+        na.words[3]==(0x54000000u|(2u<<5)) &&
+        nb.words[3]==(0x54000000u|(2u<<5)|1u);
 }
 
 }

@@ -362,15 +362,17 @@ case pe32::ApiId::GetSystemInfo:{uint32_t output=arg0;if(!c.guest||!output||outp
                         c.r[EAX]=0xFFFFFFFFu;c.last_error=87;break;
                     }
                     auto it=c.virtual_files.find(path);
-                    if(it==c.virtual_files.end() && read && !write && disposition==3) {
+                    const bool existed=(it!=c.virtual_files.end());
+                    if(!existed && read && !write && disposition==3) {
                         jlong size=java_game_file_size(c,path);
                         if(size<0) {c.r[EAX]=0xFFFFFFFFu;c.last_error=2;break;}
                         GuestFileHandle handle;handle.path=path;handle.readable=true;handle.external=true;handle.external_size=static_cast<uint64_t>(size);
                         uint32_t id=c.next_handle++;if(id<0x100u) {c.r[EAX]=0xFFFFFFFFu;c.last_error=8;break;}
                         c.file_handles.emplace(id,handle);c.r[EAX]=id;c.last_error=0;break;
                     }
-                    if(it==c.virtual_files.end()) it=c.virtual_files.emplace(path,std::vector<uint8_t>{}).first;
-                    if(disposition==1 && it!=c.virtual_files.end() && !it->second.empty()) {c.r[EAX]=0xFFFFFFFFu;c.last_error=80;break;}
+                    // CREATE_NEW must fail even when an existing virtual file is empty.
+                    if(disposition==1 && existed) {c.r[EAX]=0xFFFFFFFFu;c.last_error=80;break;}
+                    if(!existed) it=c.virtual_files.emplace(path,std::vector<uint8_t>{}).first;
                     if(disposition==2 || disposition==5) it->second.clear();
                     GuestFileHandle handle;handle.path=path;handle.readable=read;handle.writable=write;
                     uint32_t id=c.next_handle++;if(id<0x100u) {c.r[EAX]=0xFFFFFFFFu;c.last_error=8;break;}

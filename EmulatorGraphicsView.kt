@@ -22,8 +22,6 @@ class EmulatorGraphicsView(context: Context) : GLSurfaceView(context) {
     }
     fun setQualityPreset(name: String) {
         renderScale = when (name) { "Alto" -> 1.0f; "Normal" -> 0.85f; else -> 0.65f }
-        val speed = when (name) { "Alto" -> 1.0f; "Normal" -> 0.7f; else -> 0.4f }
-        queueEvent { cubeRenderer.rotationStep = speed }
         post { applySurfaceScale() }
     }
 

@@ -20,9 +20,12 @@ class MainActivity: Activity(), Choreographer.FrameCallback {
  private external fun nativeSelfTest():String
  companion object{init{System.loadLibrary("dovahkiin")}
   private const val PREFS="dovahkiin_graphics"
-  private const val QUALITY="quality"}
+  private const val QUALITY="quality"
+  private const val DISPLAY_HZ="display_hz"}
  private lateinit var stats:TextView
  private lateinit var qualityInfo:TextView
+ private lateinit var displayInfo:TextView
+ private var selectedDisplayHz=0
  private var running=false
  private var frames=0
  private var lastCpuTime=0L
@@ -58,14 +61,46 @@ class MainActivity: Activity(), Choreographer.FrameCallback {
    override fun onNothingSelected(parent:android.widget.AdapterView<*>?){}
    override fun onItemSelected(parent:android.widget.AdapterView<*>?,view:android.view.View?,position:Int,id:Long){updateQuality(position)}
   }
-  val qualityNote=TextView(this).apply{text="La selección queda guardada. Los ajustes se aplicarán al renderizador cuando esté integrado; todavía no cambian los gráficos de juegos." ;textSize=13f;setPadding(0,0,0,20)}
+  val qualityNote=TextView(this).apply{text="La selección queda guardada. Los ajustes se aplicarán al renderizador cuando esté integrado; todavía no cambian los gráficos de juegos.";textSize=13f;setPadding(0,0,0,18)}
+  val displayTitle=TextView(this).apply{text="Frecuencia de pantalla";textSize=19f}
+  val displaySpinner=Spinner(this)
+  val supportedHz=windowManager.defaultDisplay.supportedModes
+   .filter{it.physicalWidth==windowManager.defaultDisplay.mode.physicalWidth && it.physicalHeight==windowManager.defaultDisplay.mode.physicalHeight}
+   .map{it.refreshRate.toInt()}.filter{it>=50}.distinct().sorted()
+  val displayChoices=listOf("Automático")+supportedHz.map{"${it} Hz"}
+  displaySpinner.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,displayChoices)
+  val savedHz=getSharedPreferences(PREFS,MODE_PRIVATE).getInt(DISPLAY_HZ,0)
+  val savedIndex=if(savedHz==0)0 else displayChoices.indexOf("${savedHz} Hz").let{if(it<0)0 else it}
+  displaySpinner.setSelection(savedIndex)
+  selectedDisplayHz=if(savedIndex==0)0 else supportedHz.getOrElse(savedIndex-1){0}
+  displayInfo=TextView(this).apply{textSize=14f;setPadding(0,8,0,18)}
+  fun applyDisplayChoice(index:Int){
+   val hz=if(index==0)0 else supportedHz.getOrElse(index-1){0}
+   selectedDisplayHz=hz
+   getSharedPreferences(PREFS,MODE_PRIVATE).edit().putInt(DISPLAY_HZ,hz).apply()
+   val current=windowManager.defaultDisplay
+   val target=if(hz==0)null else current.supportedModes
+    .filter{it.physicalWidth==current.mode.physicalWidth && it.physicalHeight==current.mode.physicalHeight}
+    .minByOrNull{kotlin.math.abs(it.refreshRate-hz.toFloat())}
+   val params=window.attributes
+   params.preferredDisplayModeId=target?.modeId ?: 0
+   window.attributes=params
+   val actual=current.refreshRate
+   displayInfo.text=if(hz==0)String.format(Locale.US,"Automático · pantalla detectada: %.0f Hz",actual)
+    else String.format(Locale.US,"Solicitado: %d Hz · pantalla actual: %.0f Hz",hz,actual)
+  }
+  displaySpinner.onItemSelectedListener=object:android.widget.AdapterView.OnItemSelectedListener{
+   override fun onNothingSelected(parent:android.widget.AdapterView<*>?){}
+   override fun onItemSelected(parent:android.widget.AdapterView<*>?,view:android.view.View?,position:Int,id:Long){applyDisplayChoice(position)}
+  }
+  val displayNote=TextView(this).apply{text="Solo aparecen frecuencias compatibles con la resolución actual del teléfono. Hz de pantalla y FPS del emulador son valores diferentes.";textSize=13f;setPadding(0,0,0,20)}
   stats=TextView(this).apply{textSize=17f;setPadding(0,8,0,20);text="FPS: calculando...\nRAM: calculando...\nCPU: calculando..."}
   val button=Button(this).apply{text="Ejecutar pruebas x86"}
   val result=TextView(this).apply{textSize=16f;setPadding(0,20,0,0);text="Pruebas del procesador x86-32 y del espacio de memoria virtual huésped."}
   button.setOnClickListener{button.isEnabled=false;result.text=try{nativeSelfTest()}catch(e:Exception){"Error en prueba nativa"};button.isEnabled=true}
   layout.addView(title);layout.addView(sub);layout.addView(qualityTitle)
   layout.addView(qualitySpinner,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))
-  layout.addView(qualityInfo);layout.addView(qualityNote);layout.addView(stats)
+  layout.addView(qualityInfo);layout.addView(qualityNote);layout.addView(displayTitle);layout.addView(displaySpinner,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));layout.addView(displayInfo);layout.addView(displayNote);layout.addView(stats)
   layout.addView(button,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT))
   layout.addView(result)
   setContentView(ScrollView(this).apply{addView(layout)})

@@ -177,7 +177,7 @@ static std::vector<ImportSymbol> parse_imports(const LoadedImage& image) {
     if (!terminated) throw std::runtime_error("Directorio de importaciones sin descriptor nulo");
     return result;
 }
-enum class ApiId { GetTickCount, GetCurrentProcessId, GetCurrentThreadId, GetLastError, SetLastError, ExitProcess, VirtualAlloc, VirtualFree, CreateFileA, ReadFile, WriteFile, CloseHandle };
+enum class ApiId { GetTickCount, GetCurrentProcessId, GetCurrentThreadId, GetLastError, SetLastError, ExitProcess, VirtualAlloc, VirtualFree, CreateFileA, ReadFile, WriteFile, CloseHandle, SetFilePointer, GetFileSize, DeleteFileA };
 struct ApiBinding {
     ApiId id;
     uint32_t address=0;
@@ -210,6 +210,9 @@ static std::vector<ApiBinding> bind_imports(LoadedImage& image,uint32_t stub_bas
         else if (symbol.name=="ReadFile") {binding.id=ApiId::ReadFile;binding.argument_bytes=20;}
         else if (symbol.name=="WriteFile") {binding.id=ApiId::WriteFile;binding.argument_bytes=20;}
         else if (symbol.name=="CloseHandle") {binding.id=ApiId::CloseHandle;binding.argument_bytes=4;}
+        else if (symbol.name=="SetFilePointer") {binding.id=ApiId::SetFilePointer;binding.argument_bytes=16;}
+        else if (symbol.name=="GetFileSize") {binding.id=ApiId::GetFileSize;binding.argument_bytes=8;}
+        else if (symbol.name=="DeleteFileA") {binding.id=ApiId::DeleteFileA;binding.argument_bytes=4;}
         else throw std::runtime_error("API Windows aún no implementada: "+symbol.name);
         if (bindings.size()>(UINT32_MAX-stub_base-16u)/16u)
             throw std::runtime_error("Espacio de direcciones de stubs agotado");

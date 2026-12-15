@@ -362,15 +362,15 @@ case pe32::ApiId::GetSystemInfo:{uint32_t output=arg0;if(!c.guest||!output||outp
                         c.r[EAX]=0xFFFFFFFFu;c.last_error=87;break;
                     }
                     auto it=c.virtual_files.find(path);
-                    if(it==c.virtual_files.end()) {
-                        if(!read || write || disposition!=3) {c.r[EAX]=0xFFFFFFFFu;c.last_error=2;break;}
+                    if(it==c.virtual_files.end() && read && !write && disposition==3) {
                         jlong size=java_game_file_size(c,path);
                         if(size<0) {c.r[EAX]=0xFFFFFFFFu;c.last_error=2;break;}
                         GuestFileHandle handle;handle.path=path;handle.readable=true;handle.external=true;handle.external_size=static_cast<uint64_t>(size);
                         uint32_t id=c.next_handle++;if(id<0x100u) {c.r[EAX]=0xFFFFFFFFu;c.last_error=8;break;}
                         c.file_handles.emplace(id,handle);c.r[EAX]=id;c.last_error=0;break;
                     }
-                    if(disposition==1) {c.r[EAX]=0xFFFFFFFFu;c.last_error=80;break;}
+                    if(it==c.virtual_files.end()) it=c.virtual_files.emplace(path,std::vector<uint8_t>{}).first;
+                    if(disposition==1 && it!=c.virtual_files.end() && !it->second.empty()) {c.r[EAX]=0xFFFFFFFFu;c.last_error=80;break;}
                     if(disposition==2 || disposition==5) it->second.clear();
                     GuestFileHandle handle;handle.path=path;handle.readable=read;handle.writable=write;
                     uint32_t id=c.next_handle++;if(id<0x100u) {c.r[EAX]=0xFFFFFFFFu;c.last_error=8;break;}
@@ -390,7 +390,7 @@ case pe32::ApiId::GetSystemInfo:{uint32_t output=arg0;if(!c.guest||!output||outp
                 auto file=c.virtual_files.find(it->second.path);
                 if(it->second.external) {
                     if(api.id==pe32::ApiId::WriteFile || !it->second.readable) {c.r[EAX]=0;c.last_error=5;break;}
-                    uint32_t amount=uint32_t(std::min<uint64_t>(count,it->second.position<it->second.external_size?it->second.external_size-it->second.position:0));
+                    uint32_t amount=uint32_t(std::min<uint64_t>(std::min<uint32_t>(count,1024u*1024u),it->second.position<it->second.external_size?it->second.external_size-it->second.position:0));
                     std::vector<uint8_t> chunk;
                     if(!java_game_file_read(c,it->second.path,it->second.position,amount,chunk)) {c.r[EAX]=0;c.last_error=998;break;}
                     try { for(size_t i=0;i<chunk.size();i++) c.guest->write8(buffer+uint32_t(i),chunk[i]);
@@ -504,8 +504,9 @@ case pe32::ApiId::GetSystemInfo:{uint32_t output=arg0;if(!c.guest||!output||outp
                 try {
                     std::string path=canonical_virtual_path(guest_string(c,arg0));
                     auto file=c.virtual_files.find(path);
-                    c.r[EAX]=file==c.virtual_files.end()?UINT32_MAX:0x80u;
-                    c.last_error=file==c.virtual_files.end()?2u:0u;
+                    if(file!=c.virtual_files.end()) {c.r[EAX]=0x80u;c.last_error=0;}
+                    else if(java_game_file_size(c,path)>=0) {c.r[EAX]=0x80u;c.last_error=0;}
+                    else {c.r[EAX]=UINT32_MAX;c.last_error=2;}
                 } catch(...) {c.r[EAX]=UINT32_MAX;c.last_error=87;}
                 break;
             }

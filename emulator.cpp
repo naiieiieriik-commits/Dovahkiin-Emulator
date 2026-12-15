@@ -10,9 +10,9 @@
 #include "aarch64_backend.h"
 #include "aarch64_jit.h"
 enum Reg { EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI };
-struct GuestFileHandle { std::string path; uint32_t position=0; bool readable=false,writable=false; };
+struct GuestFileHandle { std::string path; uint32_t position=0; uint64_t external_size=0; bool readable=false,writable=false,external=false; };
 static constexpr uint32_t MEM_SIZE=65536, STACK_TOP=0xF000;
-struct Cpu { uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false,df=false, halted=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,virtual_time_ms=0,qpc_reads=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game"; uint32_t module_base=0x400000u; bool process_data_ready=false; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
+struct Cpu { JNIEnv* jni_env=nullptr; jobject activity=nullptr; uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false,df=false, halted=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,virtual_time_ms=0,qpc_reads=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game"; uint32_t module_base=0x400000u; bool process_data_ready=false; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
 static uint8_t f8(Cpu&c){if(c.guest){uint8_t v=c.guest->read8(c.eip);if(c.eip==UINT32_MAX)throw std::runtime_error("EIP desbordado");++c.eip;return v;}if(c.eip>=MEM_SIZE)throw std::runtime_error("EIP fuera de memoria");return c.mem[c.eip++];}
 static uint32_t rd(const std::vector<uint8_t>&m,uint32_t a){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Lectura fuera de memoria");return uint32_t(m[a])|(uint32_t(m[a+1])<<8)|(uint32_t(m[a+2])<<16)|(uint32_t(m[a+3])<<24);}
 static void wr(std::vector<uint8_t>&m,uint32_t a,uint32_t v){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Escritura fuera de memoria");for(int i=0;i<4;i++)m[a+i]=uint8_t(v>>(i*8));}
@@ -136,6 +136,33 @@ static bool make_dynamic_api(const std::string& name,uint32_t address,pe32::ApiB
  else if(name=="FreeLibrary"){out.id=pe32::ApiId::FreeLibrary;out.argument_bytes=4;}
  else return false;
  return true;
+}
+static jlong java_game_file_size(Cpu& c,const std::string& path) {
+    if(!c.jni_env || !c.activity) return -1;
+    jclass cls=c.jni_env->GetObjectClass(c.activity); if(!cls) return -1;
+    jmethodID method=c.jni_env->GetMethodID(cls,"nativeGameFileSize","(Ljava/lang/String;)J");
+    if(!method) { c.jni_env->ExceptionClear(); c.jni_env->DeleteLocalRef(cls); return -1; }
+    jstring name=c.jni_env->NewStringUTF(path.c_str());
+    jlong size=c.jni_env->CallLongMethod(c.activity,method,name);
+    if(c.jni_env->ExceptionCheck()) { c.jni_env->ExceptionClear(); size=-1; }
+    c.jni_env->DeleteLocalRef(name); c.jni_env->DeleteLocalRef(cls); return size;
+}
+static bool java_game_file_read(Cpu& c,const std::string& path,uint32_t offset,uint32_t count,std::vector<uint8_t>& output) {
+    if(!c.jni_env || !c.activity || count>1024u*1024u) return false;
+    jclass cls=c.jni_env->GetObjectClass(c.activity); if(!cls) return false;
+    jmethodID method=c.jni_env->GetMethodID(cls,"nativeReadGameFile","(Ljava/lang/String;JI)[B");
+    if(!method) { c.jni_env->ExceptionClear(); c.jni_env->DeleteLocalRef(cls); return false; }
+    jstring name=c.jni_env->NewStringUTF(path.c_str());
+    jbyteArray bytes=static_cast<jbyteArray>(c.jni_env->CallObjectMethod(c.activity,method,name,static_cast<jlong>(offset),static_cast<jint>(count)));
+    bool ok=!c.jni_env->ExceptionCheck() && bytes;
+    if(c.jni_env->ExceptionCheck()) c.jni_env->ExceptionClear();
+    if(ok) {
+        jsize length=c.jni_env->GetArrayLength(bytes); output.resize(static_cast<size_t>(length));
+        if(length) c.jni_env->GetByteArrayRegion(bytes,0,length,reinterpret_cast<jbyte*>(output.data()));
+        ok=!c.jni_env->ExceptionCheck(); if(c.jni_env->ExceptionCheck()) c.jni_env->ExceptionClear();
+        c.jni_env->DeleteLocalRef(bytes);
+    }
+    c.jni_env->DeleteLocalRef(name); c.jni_env->DeleteLocalRef(cls); return ok;
 }
 static bool dispatch_api(Cpu& c) {
     if (!c.api_bindings) return false;
@@ -335,9 +362,15 @@ case pe32::ApiId::GetSystemInfo:{uint32_t output=arg0;if(!c.guest||!output||outp
                         c.r[EAX]=0xFFFFFFFFu;c.last_error=87;break;
                     }
                     auto it=c.virtual_files.find(path);
-                    if(disposition==1 && it!=c.virtual_files.end()) {c.r[EAX]=0xFFFFFFFFu;c.last_error=80;break;}
-                    if((disposition==3 || disposition==5) && it==c.virtual_files.end()) {c.r[EAX]=0xFFFFFFFFu;c.last_error=2;break;}
-                    if(it==c.virtual_files.end()) it=c.virtual_files.emplace(path,std::vector<uint8_t>{}).first;
+                    if(it==c.virtual_files.end()) {
+                        if(!read || write || disposition!=3) {c.r[EAX]=0xFFFFFFFFu;c.last_error=2;break;}
+                        jlong size=java_game_file_size(c,path);
+                        if(size<0) {c.r[EAX]=0xFFFFFFFFu;c.last_error=2;break;}
+                        GuestFileHandle handle;handle.path=path;handle.readable=true;handle.external=true;handle.external_size=static_cast<uint64_t>(size);
+                        uint32_t id=c.next_handle++;if(id<0x100u) {c.r[EAX]=0xFFFFFFFFu;c.last_error=8;break;}
+                        c.file_handles.emplace(id,handle);c.r[EAX]=id;c.last_error=0;break;
+                    }
+                    if(disposition==1) {c.r[EAX]=0xFFFFFFFFu;c.last_error=80;break;}
                     if(disposition==2 || disposition==5) it->second.clear();
                     GuestFileHandle handle;handle.path=path;handle.readable=read;handle.writable=write;
                     uint32_t id=c.next_handle++;if(id<0x100u) {c.r[EAX]=0xFFFFFFFFu;c.last_error=8;break;}
@@ -355,6 +388,17 @@ case pe32::ApiId::GetSystemInfo:{uint32_t output=arg0;if(!c.guest||!output||outp
                     c.r[EAX]=0;c.last_error=6;break;
                 }
                 auto file=c.virtual_files.find(it->second.path);
+                if(it->second.external) {
+                    if(api.id==pe32::ApiId::WriteFile || !it->second.readable) {c.r[EAX]=0;c.last_error=5;break;}
+                    uint32_t amount=uint32_t(std::min<uint64_t>(count,it->second.position<it->second.external_size?it->second.external_size-it->second.position:0));
+                    std::vector<uint8_t> chunk;
+                    if(!java_game_file_read(c,it->second.path,it->second.position,amount,chunk)) {c.r[EAX]=0;c.last_error=998;break;}
+                    try { for(size_t i=0;i<chunk.size();i++) c.guest->write8(buffer+uint32_t(i),chunk[i]);
+                        it->second.position+=uint32_t(chunk.size());if(transferred)c.guest->write32(transferred,uint32_t(chunk.size()));
+                        c.r[EAX]=1;c.last_error=0;
+                    } catch(...) {c.r[EAX]=0;c.last_error=998;}
+                    break;
+                }
                 if(file==c.virtual_files.end()) {c.r[EAX]=0;c.last_error=6;break;}
                 if(api.id==pe32::ApiId::ReadFile) {
                     if(!it->second.readable) {c.r[EAX]=0;c.last_error=5;break;}
@@ -387,6 +431,12 @@ case pe32::ApiId::GetSystemInfo:{uint32_t output=arg0;if(!c.guest||!output||outp
                 auto handle=c.file_handles.find(id);
                 if(handle==c.file_handles.end() || high_ptr || method>2) {c.r[EAX]=UINT32_MAX;c.last_error=87;break;}
                 auto file=c.virtual_files.find(handle->second.path);
+                if(handle->second.external) {
+                    int64_t base=method==0?0:(method==1?handle->second.position:int64_t(handle->second.external_size));
+                    int64_t target=base+int64_t(int32_t(arg(1)));
+                    if(target<0 || uint64_t(target)>handle->second.external_size) {c.r[EAX]=UINT32_MAX;c.last_error=87;break;}
+                    handle->second.position=uint32_t(target);c.r[EAX]=handle->second.position;c.last_error=0;break;
+                }
                 if(file==c.virtual_files.end()) {c.r[EAX]=UINT32_MAX;c.last_error=6;break;}
                 int64_t base=method==0?0:(method==1?handle->second.position:int64_t(file->second.size()));
                 int64_t target=base+int64_t(int32_t(arg(1)));
@@ -399,6 +449,12 @@ case pe32::ApiId::GetSystemInfo:{uint32_t output=arg0;if(!c.guest||!output||outp
                 auto handle=c.file_handles.find(id);
                 if(handle==c.file_handles.end()) {c.r[EAX]=UINT32_MAX;c.last_error=6;break;}
                 auto file=c.virtual_files.find(handle->second.path);
+                if(handle->second.external) {
+                    uint64_t size=handle->second.external_size;
+                    try {if(high_ptr)c.guest->write32(high_ptr,uint32_t(size>>32));c.r[EAX]=uint32_t(size);c.last_error=0;}
+                    catch(...) {c.r[EAX]=UINT32_MAX;c.last_error=998;}
+                    break;
+                }
                 if(file==c.virtual_files.end()) {c.r[EAX]=UINT32_MAX;c.last_error=6;break;}
                 uint64_t size=file->second.size();
                 try {if(high_ptr)c.guest->write32(high_ptr,uint32_t(size>>32));c.r[EAX]=uint32_t(size);c.last_error=0;}
@@ -415,6 +471,11 @@ case pe32::ApiId::GetSystemInfo:{uint32_t output=arg0;if(!c.guest||!output||outp
                 auto handle=c.file_handles.find(id);
                 if(handle==c.file_handles.end() || !c.guest || !output || output>UINT32_MAX-4u) {c.r[EAX]=0;c.last_error=handle==c.file_handles.end()?6u:87u;break;}
                 auto file=c.virtual_files.find(handle->second.path);
+                if(handle->second.external) {
+                    try {uint64_t size=handle->second.external_size;c.guest->write32(output,uint32_t(size));c.guest->write32(output+4,uint32_t(size>>32));c.r[EAX]=1;c.last_error=0;}
+                    catch(...) {c.r[EAX]=0;c.last_error=998;}
+                    break;
+                }
                 if(file==c.virtual_files.end()) {c.r[EAX]=0;c.last_error=2;break;}
                 try {
                     uint64_t size=file->second.size();
@@ -549,7 +610,7 @@ else{std::ostringstream s;s<<"Opcode no compatible: 0x"<<std::hex<<int(op);throw
 return n;}
 
 
-extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_nativeTryRunPe(JNIEnv* env,jobject,jbyteArray input) {
+extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_nativeTryRunPe(JNIEnv* env,jobject thiz,jbyteArray input) {
  try {
   if(!input) throw std::runtime_error("No hay ejecutable seleccionado.");
   const jsize length=env->GetArrayLength(input);
@@ -565,6 +626,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
   guest.map(0x70000000u,std::vector<uint8_t>(0x00100000u,0));
   guest.map(0x7FFE0000u,std::vector<uint8_t>(0x00010000u,0));
   Cpu cpu;
+  cpu.jni_env=env;cpu.activity=thiz;
   cpu.guest=&guest;
   cpu.api_bindings=&bindings;
   cpu.stack_low=0x70000000u;
@@ -796,4 +858,4 @@ constexpr bool arm64JitRequired=true;
 #else
 constexpr bool arm64JitRequired=false;
 #endif
-bool logicok=c.r[EBX]==0x179&&!c.zf&&c.halted&&c.r[EAX]==0x12345678&&mv==0x12345678&&sib.r[EBX]==0x12345678&&sv==0x12345678&&branch.r[EAX]==0&&branch.zf&&branch.halted&&flags.r[EAX]==0&&flags.cf&&flags.zf&&flags.halted;bool ok=pushaok&&bytearithok&&bytecarryok&&adcsbbok&&leaok&&divok&&idivok&&divzerook&&mulok&&imulok&&ext2ok&&c.r[EBX]==0x179&&!c.zf&&c.halted&&c.r[EAX]==0x12345678&&mv==0x12345678&&sib.r[EBX]==0x12345678&&sv==0x12345678&&branch.r[EAX]==0&&branch.zf&&branch.halted&&flags.r[EAX]==0&&flags.cf&&flags.zf&&flags.halted&&peok&&mapok&&badpe&&entryok&&peexecok&&vaok&&relocok&&importok&&apiok&&apiStateOk&&exitApiOk&&virtualMemOk&&fileApiOk&&fileExtraApiOk&&heapApiOk&&processApiOk&&moduleApiOk&&fileMetaApiOk&&pathApiOk&&guestmemok&&guestguardok&&guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok&&byteok&&stackok&&stackguard&&stackpopguard&&extraok&&shiftok&&stringok&&extraopsok&&cpuidok&&imulImmediateOk&&f7UnaryOk&&winApiOk&&dynamicApiOk&&dynamicCatalogOk&&arm64TranslateOk&&(!arm64JitRequired||arm64JitOk);std::ostringstream o;o<<(ok?"PRUEBAS x86-32 v6.1: CORRECTAS\n":"PRUEBAS x86-32 v6.1: FALLO\n")<<"Memoria base+índice*escala (SIB): "<<(sib.r[EBX]==0x12345678?"OK":"FALLO")<<"\nInmediato sign-extend 8-bit (83): "<<(branch.r[EAX]==0?"OK":"FALLO")<<"\nJZ relativo 32-bit (0F 84): "<<(branch.halted?"OK":"FALLO")<<"\nAND / OR / XOR / CMP: "<<(logicok?"OK":"FALLO")<<"\n"<<std::dec<<"Lector PE32: "<<(peok?"cabeceras y sección .text OK":"FALLO")<<"\nResolución del punto de entrada PE32: "<<(entryok?"RVA 0x1000 y bytes OK":"FALLO")<<"\nReubicación PE32 HIGHLOW: "<<(relocok?"OK":"FALLO")<<"\nTabla de importaciones PE32: "<<(importok?"KERNEL32!GetTickCount OK":"FALLO")<<"\nEnlace IAT y llamada Kernel32: "<<(apiok?"GetTickCount OK":"FALLO")<<"\nGetLastError / SetLastError: "<<(apiStateOk?"OK":"FALLO")<<"\nExitProcess: "<<(exitApiOk?"OK":"FALLO")<<"\nVirtualAlloc / VirtualFree: "<<(virtualMemOk?"OK":"FALLO")<<"\nCreateFileA / ReadFile / WriteFile / CloseHandle / SetFilePointer / GetFileSize / DeleteFileA (VFS aislado): "<<(fileApiOk?"OK":"FALLO")<<"\nGetFileAttributesA / SetEndOfFile / FlushFileBuffers: "<<(fileExtraApiOk?"OK":"FALLO")<<"\nHeap APIs GetProcessHeap / HeapAlloc / HeapSize / HeapFree: "<<(heapApiOk?"OK":"FALLO")<<"\nDirectorios y entorno Kernel32: "<<(processApiOk?"OK":"FALLO")<<"\nLínea de comandos y módulos Kernel32: "<<(moduleApiOk?"OK":"FALLO")<<"\nMetadatos y rutas de archivos Kernel32: "<<(fileMetaApiOk?"OK":"FALLO")<<"\nNormalización de rutas y bloqueo traversal: "<<(pathApiOk?"OK":"FALLO")<<"\nRechazo de memoria no mapeada / desbordamiento: "<<(guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok?"OK":"FALLO")<<"\nRechazo de archivo inválido: "<<(badpe?"OK":"FALLO")<<"\nInstrucciones: "<<(n+sn+bn)<<"\nMOVZX / MOVSX / SETcc / CMOVcc: "<<(ext2ok?"OK":"FALLO")<<"\nEjecución PE32 en memoria virtual huésped: "<<(peexecok?"OK":"FALLO")<<"\nPUSHAD / POPAD: "<<(pushaok?"OK":"FALLO")<<"\nAritmética byte / registros altos: "<<(bytearithok?"OK":"FALLO")<<"\nADC / SBB byte: "<<(bytecarryok?"OK":"FALLO")<<"\nADC / SBB con acarreo y préstamo: "<<(adcsbbok?"OK":"FALLO")<<"\nCadenas x86 MOVS / STOS / REP / DF: "<<(stringok?"OK":"FALLO")<<"\nXADD / CMPXCHG / BSF / BSWAP: "<<(extraopsok?"OK":"FALLO")<<"\nCPUID huésped: "<<(cpuidok?"OK":"FALLO")<<"\nIMUL inmediato 6B / 69: "<<(imulImmediateOk?"OK":"FALLO")<<"\nTEST / NOT / NEG grupo F7: "<<(f7UnaryOk?"OK":"FALLO")<<"\nAPIs Windows reloj / sistema / procesos: "<<(winApiOk?"OK":"FALLO")<<"\nLoadLibraryA / GetProcAddress / llamada dinámica: "<<(dynamicApiOk?"OK":"FALLO")<<"\nCatálogo ampliado de APIs dinámicas Windows: "<<(dynamicCatalogOk?"OK":"FALLO")<<"\nTraductor x86-32 a AArch64 (MOV/ALU/CMP/TEST/JZ/JNZ/INC/DEC): "<<(arm64TranslateOk?"OK":"FALLO")<<"\nEjecución JIT nativa AArch64 (aritmética y saltos condicionales): "<<(arm64JitRequired?(arm64JitOk?"OK":"FALLO"):"NO EJECUTADO (ABI no ARM64)")<<"\nAviso: JIT limitado a bloques de prueba; no ejecuta Windows ni Oblivion.";return env->NewStringUTF(o.str().c_str());}catch(const std::exception&e){return env->NewStringUTF((std::string("Fallo de prueba: ")+e.what()).c_str());}}
+bool logicok=c.r[EBX]==0x179&&!c.zf&&c.halted&&c.r[EAX]==0x12345678&&mv==0x12345678&&sib.r[EBX]==0x12345678&&sv==0x12345678&&branch.r[EAX]==0&&branch.zf&&branch.halted&&flags.r[EAX]==0&&flags.cf&&flags.zf&&flags.halted;bool ok=pushaok&&bytearithok&&bytecarryok&&adcsbbok&&leaok&&divok&&idivok&&divzerook&&mulok&&imulok&&ext2ok&&c.r[EBX]==0x179&&!c.zf&&c.halted&&c.r[EAX]==0x12345678&&mv==0x12345678&&sib.r[EBX]==0x12345678&&sv==0x12345678&&branch.r[EAX]==0&&branch.zf&&branch.halted&&flags.r[EAX]==0&&flags.cf&&flags.zf&&flags.halted&&peok&&mapok&&badpe&&entryok&&peexecok&&vaok&&relocok&&importok&&apiok&&apiStateOk&&exitApiOk&&virtualMemOk&&fileApiOk&&fileExtraApiOk&&heapApiOk&&processApiOk&&moduleApiOk&&fileMetaApiOk&&pathApiOk&&guestmemok&&guestguardok&&guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok&&byteok&&stackok&&stackguard&&stackpopguard&&extraok&&shiftok&&stringok&&extraopsok&&cpuidok&&imulImmediateOk&&f7UnaryOk&&winApiOk&&dynamicApiOk&&dynamicCatalogOk&&arm64TranslateOk&&(!arm64JitRequired||arm64JitOk);std::ostringstream o;o<<(ok?"PRUEBAS x86-32 v6.4: CORRECTAS\n":"PRUEBAS x86-32 v6.1: FALLO\n")<<"Memoria base+índice*escala (SIB): "<<(sib.r[EBX]==0x12345678?"OK":"FALLO")<<"\nInmediato sign-extend 8-bit (83): "<<(branch.r[EAX]==0?"OK":"FALLO")<<"\nJZ relativo 32-bit (0F 84): "<<(branch.halted?"OK":"FALLO")<<"\nAND / OR / XOR / CMP: "<<(logicok?"OK":"FALLO")<<"\n"<<std::dec<<"Lector PE32: "<<(peok?"cabeceras y sección .text OK":"FALLO")<<"\nResolución del punto de entrada PE32: "<<(entryok?"RVA 0x1000 y bytes OK":"FALLO")<<"\nReubicación PE32 HIGHLOW: "<<(relocok?"OK":"FALLO")<<"\nTabla de importaciones PE32: "<<(importok?"KERNEL32!GetTickCount OK":"FALLO")<<"\nEnlace IAT y llamada Kernel32: "<<(apiok?"GetTickCount OK":"FALLO")<<"\nGetLastError / SetLastError: "<<(apiStateOk?"OK":"FALLO")<<"\nExitProcess: "<<(exitApiOk?"OK":"FALLO")<<"\nVirtualAlloc / VirtualFree: "<<(virtualMemOk?"OK":"FALLO")<<"\nCreateFileA / ReadFile / WriteFile / CloseHandle / SetFilePointer / GetFileSize / DeleteFileA (VFS aislado): "<<(fileApiOk?"OK":"FALLO")<<"\nGetFileAttributesA / SetEndOfFile / FlushFileBuffers: "<<(fileExtraApiOk?"OK":"FALLO")<<"\nHeap APIs GetProcessHeap / HeapAlloc / HeapSize / HeapFree: "<<(heapApiOk?"OK":"FALLO")<<"\nDirectorios y entorno Kernel32: "<<(processApiOk?"OK":"FALLO")<<"\nLínea de comandos y módulos Kernel32: "<<(moduleApiOk?"OK":"FALLO")<<"\nMetadatos y rutas de archivos Kernel32: "<<(fileMetaApiOk?"OK":"FALLO")<<"\nNormalización de rutas y bloqueo traversal: "<<(pathApiOk?"OK":"FALLO")<<"\nRechazo de memoria no mapeada / desbordamiento: "<<(guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok?"OK":"FALLO")<<"\nRechazo de archivo inválido: "<<(badpe?"OK":"FALLO")<<"\nInstrucciones: "<<(n+sn+bn)<<"\nMOVZX / MOVSX / SETcc / CMOVcc: "<<(ext2ok?"OK":"FALLO")<<"\nEjecución PE32 en memoria virtual huésped: "<<(peexecok?"OK":"FALLO")<<"\nPUSHAD / POPAD: "<<(pushaok?"OK":"FALLO")<<"\nAritmética byte / registros altos: "<<(bytearithok?"OK":"FALLO")<<"\nADC / SBB byte: "<<(bytecarryok?"OK":"FALLO")<<"\nADC / SBB con acarreo y préstamo: "<<(adcsbbok?"OK":"FALLO")<<"\nCadenas x86 MOVS / STOS / REP / DF: "<<(stringok?"OK":"FALLO")<<"\nXADD / CMPXCHG / BSF / BSWAP: "<<(extraopsok?"OK":"FALLO")<<"\nCPUID huésped: "<<(cpuidok?"OK":"FALLO")<<"\nIMUL inmediato 6B / 69: "<<(imulImmediateOk?"OK":"FALLO")<<"\nTEST / NOT / NEG grupo F7: "<<(f7UnaryOk?"OK":"FALLO")<<"\nAPIs Windows reloj / sistema / procesos: "<<(winApiOk?"OK":"FALLO")<<"\nLoadLibraryA / GetProcAddress / llamada dinámica: "<<(dynamicApiOk?"OK":"FALLO")<<"\nCatálogo ampliado de APIs dinámicas Windows: "<<(dynamicCatalogOk?"OK":"FALLO")<<"\nTraductor x86-32 a AArch64 (MOV/ALU/CMP/TEST/JZ/JNZ/INC/DEC): "<<(arm64TranslateOk?"OK":"FALLO")<<"\nEjecución JIT nativa AArch64 (aritmética y saltos condicionales): "<<(arm64JitRequired?(arm64JitOk?"OK":"FALLO"):"NO EJECUTADO (ABI no ARM64)")<<"\nAviso: JIT limitado a bloques de prueba; no ejecuta Windows ni Oblivion.";return env->NewStringUTF(o.str().c_str());}catch(const std::exception&e){return env->NewStringUTF((std::string("Fallo de prueba: ")+e.what()).c_str());}}

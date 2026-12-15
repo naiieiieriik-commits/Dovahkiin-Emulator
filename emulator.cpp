@@ -548,6 +548,64 @@ else if(op==0xF4)c.halted=true;
 else{std::ostringstream s;s<<"Opcode no compatible: 0x"<<std::hex<<int(op);throw std::runtime_error(s.str());}}
 return n;}
 
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_nativeTryRunPe(JNIEnv* env,jobject,jbyteArray input) {
+ try {
+  if(!input) throw std::runtime_error("No hay ejecutable seleccionado.");
+  const jsize length=env->GetArrayLength(input);
+  if(length<=0 || length>128*1024*1024) throw std::runtime_error("Tamaño no válido: límite de 128 MB.");
+  std::vector<uint8_t> bytes(static_cast<size_t>(length));
+  env->GetByteArrayRegion(input,0,length,reinterpret_cast<jbyte*>(bytes.data()));
+  if(env->ExceptionCheck()) { env->ExceptionClear(); throw std::runtime_error("No se pudo leer el ejecutable."); }
+  auto image=pe32::map_image(bytes);
+  const auto entry=pe32::resolve_entry_point(image);
+  auto bindings=pe32::bind_imports(image);
+  pe32::GuestAddressSpace guest;
+  guest.map_image(image);
+  guest.map(0x70000000u,std::vector<uint8_t>(0x00100000u,0));
+  guest.map(0x7FFE0000u,std::vector<uint8_t>(0x00010000u,0));
+  Cpu cpu;
+  cpu.guest=&guest;
+  cpu.api_bindings=&bindings;
+  cpu.stack_low=0x70000000u;
+  cpu.stack_high=0x70100000u;
+  cpu.r[ESP]=cpu.stack_high-16u;
+  cpu.eip=entry.virtual_address;
+  cpu.module_base=image.metadata.image_base;
+  cpu.module_path="C:\\Game\\selected.exe";
+  cpu.command_line="\"C:\\Game\\selected.exe\"";
+  cpu.current_directory="C:\\Game";
+  const uint32_t budget=250000u;
+  const uint32_t executed=run(cpu,budget);
+  std::ostringstream out;
+  out<<"PRUEBA DE ARRANQUE PE32\n";
+  out<<"El punto de entrada se ejecutó dentro de la máquina huésped.\n";
+  out<<"Instrucciones/despachos: "<<executed<<" de presupuesto "<<budget<<"\n";
+  out<<"EIP final: 0x"<<std::hex<<cpu.eip<<std::dec<<"\n";
+  out<<"Código de salida: "<<cpu.exit_code<<"\n";
+  out<<"RESULTADO: el ejecutable llegó a una instrucción de parada o ExitProcess dentro del entorno simulado.\n";
+  out<<"Esto no equivale a que el juego haya iniciado gráficamente ni confirma compatibilidad completa.";
+  const std::string report=out.str();
+  return env->NewStringUTF(report.c_str());
+ } catch(const std::exception& e) {
+  const std::string message=e.what();
+  std::ostringstream out;
+  out<<"ARRANQUE NO COMPLETADO\n"<<message<<"\n";
+  if(message.find("Biblioteca Windows aún no compatible")!=std::string::npos ||
+     message.find("API Windows aún no implementada")!=std::string::npos ||
+     message.find("Importación por ordinal")!=std::string::npos)
+    out<<"Falta implementar o enlazar una dependencia Windows requerida por este ejecutable.";
+  else if(message.find("Opcode no compatible")!=std::string::npos)
+    out<<"El intérprete encontró una instrucción x86 que todavía no está implementada.";
+  else if(message.find("Límite de instrucciones")!=std::string::npos)
+    out<<"El ejecutable no terminó dentro del presupuesto seguro de instrucciones.";
+  else
+    out<<"El entorno aislado detuvo la prueba; no se ejecutó código nativo Android.";
+  const std::string report=out.str();
+  return env->NewStringUTF(report.c_str());
+ }
+}
+
 extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_nativeInspectPe(JNIEnv* env,jobject,jbyteArray input) {
  try {
   if(!input) throw std::runtime_error("No se recibió ningún archivo.");

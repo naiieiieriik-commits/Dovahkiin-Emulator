@@ -39,6 +39,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
     private external fun nativeSelfTest(): String
     private external fun nativeInspectPe(data: ByteArray): String
     private external fun nativeTryRunPe(data: ByteArray): String
+    private external fun nativeTestGameFileBridge(relativePath: String): String
     private var peReportView: TextView? = null
     private lateinit var peRunButton: Button
     private var selectedPeBytes: ByteArray? = null
@@ -249,6 +250,27 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             }
         }
 
+        val bridgeTestButton = Button(this).apply {
+            text = "Probar puente de archivos SAF"
+            setOnClickListener {
+                isEnabled = false
+                peReportView?.text = "Probando lectura real de un archivo mediante JNI + SAF..."
+                Thread {
+                    val path = synchronized(gameFileUris) { gameFileUris.keys.sorted().firstOrNull() }
+                    val output = if (path == null) {
+                        "No hay índice de archivos. Primero selecciona la carpeta del juego."
+                    } else {
+                        try { nativeTestGameFileBridge(path) }
+                        catch (e: Exception) { "Falló la prueba JNI/SAF: ${e.message ?: "desconocido"}" }
+                    }
+                    runOnUiThread {
+                        peReportView?.text = output
+                        isEnabled = true
+                    }
+                }.start()
+            }
+        }
+
         peRunButton = Button(this).apply {
             text = "Intentar arranque x86-32 limitado"
             isEnabled = false
@@ -306,6 +328,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         layout.addView(peButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(isoButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(folderButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        layout.addView(bridgeTestButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(peRunButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(peReportView)
         layout.addView(copyButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))

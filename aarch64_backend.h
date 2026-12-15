@@ -36,6 +36,26 @@ inline uint32_t eor_w(uint8_t rd,uint8_t rn,uint8_t rm) {
     if(rd>30 || rn>30 || rm>30) throw std::runtime_error("EOR AArch64 inválido");
     return 0x4A000000u | (uint32_t(rm)<<16) | (uint32_t(rn)<<5) | rd;
 }
+inline uint32_t and_reg_w(uint8_t rd,uint8_t rn,uint8_t rm) {
+    if(rd>30 || rn>30 || rm>30) throw std::runtime_error("AND registro AArch64 inválido");
+    return 0x0A000000u | (uint32_t(rm)<<16) | (uint32_t(rn)<<5) | rd;
+}
+inline uint32_t orr_reg_w(uint8_t rd,uint8_t rn,uint8_t rm) {
+    if(rd>30 || rn>30 || rm>30) throw std::runtime_error("ORR registro AArch64 inválido");
+    return 0x2A000000u | (uint32_t(rm)<<16) | (uint32_t(rn)<<5) | rd;
+}
+inline uint32_t mov_reg_w(uint8_t rd,uint8_t rm) {
+    if(rd>30 || rm>30) throw std::runtime_error("MOV registro AArch64 inválido");
+    return 0x2A0003E0u | (uint32_t(rm)<<16) | rd;
+}
+inline uint32_t add_imm12_w(uint8_t rd,uint8_t rn,uint16_t imm) {
+    if(rd>30 || rn>30 || imm>4095) throw std::runtime_error("ADD inmediato AArch64 inválido");
+    return 0x11000000u | (uint32_t(imm)<<10) | (uint32_t(rn)<<5) | rd;
+}
+inline uint32_t sub_imm12_w(uint8_t rd,uint8_t rn,uint16_t imm) {
+    if(rd>30 || rn>30 || imm>4095) throw std::runtime_error("SUB inmediato AArch64 inválido");
+    return 0x51000000u | (uint32_t(imm)<<10) | (uint32_t(rn)<<5) | rd;
+}
 inline void load_imm32(Block& out,uint8_t rd,uint32_t value) {
     out.words.push_back(movz_w(rd,uint16_t(value)));
     if(value>>16) out.words.push_back(movk_w(rd,uint16_t(value>>16),16));
@@ -56,12 +76,26 @@ inline Block translate_subset(const std::vector<uint8_t>& x86) {
             ip+=4;
             load_imm32(out,16,value);
             out.words.push_back(op==0x05?add_reg_w(0,0,16):sub_reg_w(0,0,16));
-        } else if(op==0x31) {
-            if(ip>=x86.size()) throw std::runtime_error("XOR x86 truncado");
+        } else if(op==0x89 || op==0x8B || op==0x01 || op==0x03 ||
+                  op==0x29 || op==0x2B || op==0x21 || op==0x23 ||
+                  op==0x09 || op==0x0B || op==0x31 || op==0x33) {
+            if(ip>=x86.size()) throw std::runtime_error("Instrucción x86 ModRM truncada");
             uint8_t modrm=x86[ip++];
-            if((modrm&0xC0)!=0xC0) throw std::runtime_error("XOR de memoria fuera del subconjunto AArch64");
-            uint8_t dst=uint8_t(modrm&7),src=uint8_t((modrm>>3)&7);
-            out.words.push_back(eor_w(dst,dst,src));
+            if((modrm&0xC0)!=0xC0) throw std::runtime_error("Operación x86 de memoria fuera del subconjunto AArch64");
+            uint8_t rm=uint8_t(modrm&7),reg=uint8_t((modrm>>3)&7);
+            bool reverse=(op==0x8B||op==0x03||op==0x2B||op==0x23||op==0x0B||op==0x33);
+            uint8_t dst=reverse?reg:rm,src=reverse?rm:reg;
+            switch(op) {
+                case 0x89: case 0x8B: out.words.push_back(mov_reg_w(dst,src)); break;
+                case 0x01: case 0x03: out.words.push_back(add_reg_w(dst,dst,src)); break;
+                case 0x29: case 0x2B: out.words.push_back(sub_reg_w(dst,dst,src)); break;
+                case 0x21: case 0x23: out.words.push_back(and_reg_w(dst,dst,src)); break;
+                case 0x09: case 0x0B: out.words.push_back(orr_reg_w(dst,dst,src)); break;
+                default: out.words.push_back(eor_w(dst,dst,src)); break;
+            }
+        } else if(op>=0x40 && op<=0x4F) {
+            uint8_t reg=uint8_t(op&7);
+            out.words.push_back(op<0x48?add_imm12_w(reg,reg,1):sub_imm12_w(reg,reg,1));
         } else if(op==0x90) {
             out.words.push_back(0xD503201Fu);
         } else if(op==0xF4) {
@@ -91,5 +125,25 @@ inline bool extended_test() {
     if(b.words[2]!=movz_w(16,0) || b.words[3]!=movk_w(16,1,16)) return false;
     if(b.words[4]!=sub_reg_w(0,0,16) || b.words[5]!=eor_w(0,0,3)) return false;
     return b.words[6]==0xD65F03C0u;
+}
+inline bool register_ops_test() {
+    const std::vector<uint8_t> sample={
+        0x89,0xD8,       // MOV EAX, EBX
+        0x01,0xC8,       // ADD EAX, ECX
+        0x29,0xD8,       // SUB EAX, EBX
+        0x21,0xC8,       // AND EAX, ECX
+        0x09,0xD8,       // OR EAX, EBX
+        0x31,0xC8,       // XOR EAX, ECX
+        0x43,            // INC EBX
+        0x4A,            // DEC EDX
+        0xF4
+    };
+    Block b=translate_subset(sample);
+    const std::vector<uint32_t> expected={
+        mov_reg_w(0,3), add_reg_w(0,0,1), sub_reg_w(0,0,3),
+        and_reg_w(0,0,1), orr_reg_w(0,0,3), eor_w(0,0,1),
+        add_imm12_w(3,3,1), sub_imm12_w(2,2,1), 0xD65F03C0u
+    };
+    return b.guest_bytes==sample.size() && b.words==expected;
 }
 }

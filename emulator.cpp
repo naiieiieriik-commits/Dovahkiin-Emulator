@@ -420,7 +420,7 @@ auto write_guest_text=[&](uint32_t at,const std::string& value){for(size_t k=0;k
 write_guest_text(0x6000B000,cwd_value);write_guest_text(0x6000B100,env_key_value);write_guest_text(0x6000B120,env_value);
 std::vector<uint8_t> process_code;auto pp=[&](uint32_t v){process_code.push_back(0x68);emit32(process_code,v);};
 pp(0x6000B000);emit_call(process_code,0x6000C000,0x7FFE0200u);
-pp(64);pp(0x6000B200);emit_call(process_code,0x6000C000,0x7FFE0210u);process_code.push_back(0x89);process_code.push_back(0xC6);
+pp(0x6000B200);pp(64);emit_call(process_code,0x6000C000,0x7FFE0210u);process_code.push_back(0x89);process_code.push_back(0xC6);
 pp(0x6000B120);pp(0x6000B100);emit_call(process_code,0x6000C000,0x7FFE0220u);
 pp(64);pp(0x6000B220);pp(0x6000B100);emit_call(process_code,0x6000C000,0x7FFE0230u);process_code.push_back(0x89);process_code.push_back(0xC3);process_code.push_back(0xF4);
 process_space.map(0x6000C000,process_code);Cpu process_cpu;process_cpu.guest=&process_space;process_cpu.api_bindings=&process_apis;process_cpu.stack_low=0x70000000;process_cpu.stack_high=0x70010000;process_cpu.r[ESP]=0x70010000;process_cpu.eip=0x6000C000;run(process_cpu,64);processApiOk=process_cpu.halted&&process_cpu.r[ESI]==8&&process_cpu.r[EBX]==3&&process_cpu.current_directory==cwd_value&&guest_string(process_cpu,0x6000B200)==cwd_value&&guest_string(process_cpu,0x6000B220)==env_value&&process_cpu.environment["mode"]==env_value;

@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <vector>
 #include <stdexcept>
+#include <utility>
 
 namespace arm64 {
 struct Block {
@@ -31,6 +32,10 @@ inline uint32_t add_reg_w(uint8_t rd,uint8_t rn,uint8_t rm) {
 inline uint32_t sub_reg_w(uint8_t rd,uint8_t rn,uint8_t rm) {
     if(rd>30 || rn>30 || rm>30) throw std::runtime_error("SUB registro AArch64 inválido");
     return 0x4B000000u | (uint32_t(rm)<<16) | (uint32_t(rn)<<5) | rd;
+}
+inline uint32_t cmp_reg_w(uint8_t rn,uint8_t rm) {
+    if(rn>30 || rm>30) throw std::runtime_error("CMP registro AArch64 inválido");
+    return 0x6B00001Fu | (uint32_t(rm)<<16) | (uint32_t(rn)<<5);
 }
 inline uint32_t eor_w(uint8_t rd,uint8_t rn,uint8_t rm) {
     if(rd>30 || rn>30 || rm>30) throw std::runtime_error("EOR AArch64 inválido");
@@ -62,40 +67,71 @@ inline void load_imm32(Block& out,uint8_t rd,uint32_t value) {
 }
 inline Block translate_subset(const std::vector<uint8_t>& x86) {
     Block out;
+    struct Branch { size_t word_index; uint32_t target_guest; uint8_t condition; };
+    std::vector<Branch> branches;
+    std::vector<std::pair<uint32_t,size_t>> instruction_map;
     size_t ip=0;
     bool ended=false;
+    auto read32=[&]() -> uint32_t {
+        if(x86.size()-ip<4) throw std::runtime_error("Inmediato x86 truncado");
+        uint32_t value=uint32_t(x86[ip])|(uint32_t(x86[ip+1])<<8)|
+            (uint32_t(x86[ip+2])<<16)|(uint32_t(x86[ip+3])<<24);
+        ip+=4;
+        return value;
+    };
+    auto add_branch=[&](int64_t displacement,uint8_t condition) {
+        const int64_t target=int64_t(ip)+displacement;
+        if(target<0 || target>UINT32_MAX) throw std::runtime_error("Destino de salto x86 fuera de rango");
+        branches.push_back({out.words.size(),uint32_t(target),condition});
+        out.words.push_back(0x54000000u|condition);
+    };
     while(ip<x86.size() && !ended) {
+        const uint32_t guest_start=uint32_t(ip);
+        instruction_map.push_back({guest_start,out.words.size()});
         uint8_t op=x86[ip++];
         if(op>=0xB8 && op<=0xBF) {
-            if(x86.size()-ip<4) throw std::runtime_error("MOV x86 truncado");
-            uint32_t value=uint32_t(x86[ip])|(uint32_t(x86[ip+1])<<8)|(uint32_t(x86[ip+2])<<16)|(uint32_t(x86[ip+3])<<24);
-            ip+=4;load_imm32(out,uint8_t(op-0xB8),value);
+            load_imm32(out,uint8_t(op-0xB8),read32());
         } else if(op==0x05 || op==0x2D) {
-            if(x86.size()-ip<4) throw std::runtime_error("Aritmética x86 truncada");
-            uint32_t value=uint32_t(x86[ip])|(uint32_t(x86[ip+1])<<8)|(uint32_t(x86[ip+2])<<16)|(uint32_t(x86[ip+3])<<24);
-            ip+=4;
+            const uint32_t value=read32();
             load_imm32(out,16,value);
             out.words.push_back(op==0x05?add_reg_w(0,0,16):sub_reg_w(0,0,16));
+        } else if(op==0x3D) {
+            load_imm32(out,16,read32());
+            out.words.push_back(cmp_reg_w(0,16));
         } else if(op==0x89 || op==0x8B || op==0x01 || op==0x03 ||
                   op==0x29 || op==0x2B || op==0x21 || op==0x23 ||
-                  op==0x09 || op==0x0B || op==0x31 || op==0x33) {
+                  op==0x09 || op==0x0B || op==0x31 || op==0x33 ||
+                  op==0x39 || op==0x3B) {
             if(ip>=x86.size()) throw std::runtime_error("Instrucción x86 ModRM truncada");
-            uint8_t modrm=x86[ip++];
+            const uint8_t modrm=x86[ip++];
             if((modrm&0xC0)!=0xC0) throw std::runtime_error("Operación x86 de memoria fuera del subconjunto AArch64");
-            uint8_t rm=uint8_t(modrm&7),reg=uint8_t((modrm>>3)&7);
-            bool reverse=(op==0x8B||op==0x03||op==0x2B||op==0x23||op==0x0B||op==0x33);
-            uint8_t dst=reverse?reg:rm,src=reverse?rm:reg;
+            const uint8_t rm=uint8_t(modrm&7),reg=uint8_t((modrm>>3)&7);
+            const bool reverse=(op==0x8B||op==0x03||op==0x2B||op==0x23||op==0x0B||op==0x33||op==0x3B);
+            const uint8_t dst=reverse?reg:rm,src=reverse?rm:reg;
             switch(op) {
                 case 0x89: case 0x8B: out.words.push_back(mov_reg_w(dst,src)); break;
                 case 0x01: case 0x03: out.words.push_back(add_reg_w(dst,dst,src)); break;
                 case 0x29: case 0x2B: out.words.push_back(sub_reg_w(dst,dst,src)); break;
                 case 0x21: case 0x23: out.words.push_back(and_reg_w(dst,dst,src)); break;
                 case 0x09: case 0x0B: out.words.push_back(orr_reg_w(dst,dst,src)); break;
+                case 0x39: case 0x3B: out.words.push_back(cmp_reg_w(dst,src)); break;
                 default: out.words.push_back(eor_w(dst,dst,src)); break;
             }
         } else if(op>=0x40 && op<=0x4F) {
-            uint8_t reg=uint8_t(op&7);
+            const uint8_t reg=uint8_t(op&7);
             out.words.push_back(op<0x48?add_imm12_w(reg,reg,1):sub_imm12_w(reg,reg,1));
+        } else if(op==0x74 || op==0x75) {
+            if(ip>=x86.size()) throw std::runtime_error("Salto corto x86 truncado");
+            const uint8_t raw=x86[ip++];
+            const int32_t displacement=raw<128?int32_t(raw):int32_t(raw)-256;
+            add_branch(displacement,op==0x74?0:1);
+        } else if(op==0x0F) {
+            if(ip>=x86.size()) throw std::runtime_error("Opcode extendido x86 truncado");
+            const uint8_t second=x86[ip++];
+            if(second!=0x84 && second!=0x85) throw std::runtime_error("Opcode 0F fuera del traductor AArch64");
+            const uint32_t raw=read32();
+            const int64_t displacement=(raw&0x80000000u)?int64_t(raw)-0x100000000LL:int64_t(raw);
+            add_branch(displacement,second==0x84?0:1);
         } else if(op==0x90) {
             out.words.push_back(0xD503201Fu);
         } else if(op==0xF4) {
@@ -106,6 +142,18 @@ inline Block translate_subset(const std::vector<uint8_t>& x86) {
         }
     }
     if(!ended) throw std::runtime_error("Bloque x86 sin HLT");
+    for(const Branch& branch:branches) {
+        size_t target_word=out.words.size();
+        bool found=false;
+        for(const auto& entry:instruction_map) {
+            if(entry.first==branch.target_guest) { target_word=entry.second;found=true;break; }
+        }
+        if(!found) throw std::runtime_error("Salto x86 no apunta al inicio de una instrucción del bloque");
+        const int64_t delta=int64_t(target_word)-int64_t(branch.word_index);
+        if(delta<-(1<<18)||delta>=(1<<18)) throw std::runtime_error("Salto fuera del rango B.cond AArch64");
+        out.words[branch.word_index]=0x54000000u|
+            ((uint32_t(delta)&0x7FFFFu)<<5)|branch.condition;
+    }
     out.guest_bytes=uint32_t(ip);
     return out;
 }
@@ -146,4 +194,13 @@ inline bool register_ops_test() {
     };
     return b.guest_bytes==sample.size() && b.words==expected;
 }
+inline bool branch_test() {
+    const std::vector<uint8_t> jz={0xB8,0,0,0,0,0x3D,0,0,0,0,0x74,5,0xB8,1,0,0,0,0xF4};
+    const std::vector<uint8_t> jnz={0xB8,0,0,0,0,0x3D,1,0,0,0,0x75,5,0xB8,1,0,0,0,0xF4};
+    Block a=translate_subset(jz),b=translate_subset(jnz);
+    return a.words.size()==6 && b.words.size()==6 &&
+        a.words[3]==(0x54000000u|(2u<<5)) &&
+        b.words[3]==(0x54000000u|(2u<<5)|1u);
+}
+
 }

@@ -113,13 +113,13 @@ static uint32_t rva_to_va(const LoadedImage& image, uint32_t rva) {
         throw std::runtime_error("RVA no se puede convertir a dirección virtual");
     return image.metadata.image_base+rva;
 }
-static uint8_t read_virtual_byte_va(const LoadedImage& image, uint32_t virtual_address) {
-    return read_virtual_byte(image,va_to_rva(image,virtual_address));
-}
 static uint8_t read_virtual_byte(const LoadedImage& image, uint32_t rva) {
     if (rva>=image.memory.size())
         throw std::runtime_error("RVA fuera de la imagen cargada");
     return image.memory[rva];
+}
+static uint8_t read_virtual_byte_va(const LoadedImage& image, uint32_t virtual_address) {
+    return read_virtual_byte(image,va_to_rva(image,virtual_address));
 }
 static EntryPoint resolve_entry_point(const LoadedImage& image) {
     const uint32_t rva=image.metadata.entry_rva;

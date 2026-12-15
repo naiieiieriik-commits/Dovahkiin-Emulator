@@ -119,7 +119,9 @@ static bool make_dynamic_api(const std::string& name,uint32_t address,pe32::ApiB
 }
 static bool dispatch_api(Cpu& c) {
     if (!c.api_bindings) return false;
-    for (size_t api_index=0;api_index<c.api_bindings->size();++api_index) {\n        const pe32::ApiBinding api=(*c.api_bindings)[api_index];\n        if (api.address!=c.eip) continue;
+    for (size_t api_index=0;api_index<c.api_bindings->size();++api_index) {
+        const pe32::ApiBinding api=(*c.api_bindings)[api_index];
+        if (api.address!=c.eip) continue;
         c.eip=pop(c);
         uint32_t arg0=api.argument_bytes?read_cpu32(c,c.r[ESP]):0;
         auto arg=[&](uint32_t index)->uint32_t {
@@ -136,7 +138,8 @@ static bool dispatch_api(Cpu& c) {
                 c.process_data_ready=true;
             }
         };
-        switch(api.id) {\n            case pe32::ApiId::LoadLibraryA: {
+        switch(api.id) {
+            case pe32::ApiId::LoadLibraryA: {
                 try {std::string library=env_key(guest_string(c,arg0));size_t slash=library.find_last_of("\\\\/");
                     if(slash!=std::string::npos)library=library.substr(slash+1);
                     if(library=="kernel32.dll"){c.r[EAX]=0x76000000u;c.last_error=0;}

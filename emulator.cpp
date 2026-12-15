@@ -376,7 +376,9 @@ case pe32::ApiId::GetSystemInfo:{uint32_t output=arg0;if(!c.guest||!output||outp
             }
             case pe32::ApiId::CreateFileA: {
                 try {
-                    std::string path=canonical_virtual_path(guest_string(c,arg(0)));
+                    std::string raw_path=guest_string(c,arg(0));
+                    std::string path;
+                    try { path=canonical_virtual_path(raw_path); } catch(...) { path=canonical_game_path(raw_path); }
                     uint32_t access=arg(1),disposition=arg(4);
                     bool read=(access&0x80000000u)!=0,write=(access&0x40000000u)!=0;
                     if((access&~0xC0000000u)!=0 || (!read&&!write) || disposition<1 || disposition>5) {
@@ -525,7 +527,9 @@ case pe32::ApiId::GetSystemInfo:{uint32_t output=arg0;if(!c.guest||!output||outp
             }
             case pe32::ApiId::GetFileAttributesA: {
                 try {
-                    std::string path=canonical_virtual_path(guest_string(c,arg0));
+                    std::string raw_path=guest_string(c,arg0);
+                    std::string path;
+                    try { path=canonical_virtual_path(raw_path); } catch(...) { path=canonical_game_path(raw_path); }
                     auto file=c.virtual_files.find(path);
                     if(file!=c.virtual_files.end()) {c.r[EAX]=0x80u;c.last_error=0;}
                     else if(java_game_file_size(c,path)>=0) {c.r[EAX]=0x80u;c.last_error=0;}

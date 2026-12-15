@@ -9,10 +9,10 @@ enum Reg { EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI };
 static constexpr uint32_t MEM_SIZE=65536, STACK_TOP=0xF000;
 struct Cpu { uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false, halted=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; };
 static uint8_t f8(Cpu&c){if(c.guest){uint8_t v=c.guest->read8(c.eip);if(c.eip==UINT32_MAX)throw std::runtime_error("EIP desbordado");++c.eip;return v;}if(c.eip>=MEM_SIZE)throw std::runtime_error("EIP fuera de memoria");return c.mem[c.eip++];}
-static uint32_t read_cpu32(Cpu&c,uint32_t a){return c.guest?c.guest->read32(a):rd(c.mem,a);}
-static void write_cpu32(Cpu&c,uint32_t a,uint32_t v){if(c.guest){c.guest->write32(a,v);return;}wr(c.mem,a,v);}
 static uint32_t rd(const std::vector<uint8_t>&m,uint32_t a){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Lectura fuera de memoria");return uint32_t(m[a])|(uint32_t(m[a+1])<<8)|(uint32_t(m[a+2])<<16)|(uint32_t(m[a+3])<<24);}
 static void wr(std::vector<uint8_t>&m,uint32_t a,uint32_t v){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Escritura fuera de memoria");for(int i=0;i<4;i++)m[a+i]=uint8_t(v>>(i*8));}
+static uint32_t read_cpu32(Cpu&c,uint32_t a){return c.guest?c.guest->read32(a):rd(c.mem,a);}
+static void write_cpu32(Cpu&c,uint32_t a,uint32_t v){if(c.guest){c.guest->write32(a,v);return;}wr(c.mem,a,v);}
 static uint32_t f32(Cpu&c){uint32_t v=read_cpu32(c,c.eip);if(c.eip>UINT32_MAX-4)throw std::runtime_error("EIP desbordado");c.eip+=4;return v;}
 static void addflags(Cpu&c,uint32_t a,uint32_t b,uint32_t v){c.zf=v==0;c.sf=(v>>31)!=0;c.cf=v<a;c.of=((~(a^b)&(a^v))>>31)!=0;}
 static void subflags(Cpu&c,uint32_t a,uint32_t b,uint32_t v){c.zf=v==0;c.sf=(v>>31)!=0;c.cf=a<b;c.of=(((a^b)&(a^v))>>31)!=0;}

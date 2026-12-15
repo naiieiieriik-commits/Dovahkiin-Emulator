@@ -14,7 +14,8 @@ static void wr(std::vector<uint8_t>&m,uint32_t a,uint32_t v){if(a>m.size()||m.si
 static uint32_t read_cpu32(Cpu&c,uint32_t a){return c.guest?c.guest->read32(a):rd(c.mem,a);}
 static void write_cpu32(Cpu&c,uint32_t a,uint32_t v){if(c.guest){c.guest->write32(a,v);return;}wr(c.mem,a,v);}
 static uint32_t f32(Cpu&c){uint32_t v=read_cpu32(c,c.eip);if(c.eip>UINT32_MAX-4)throw std::runtime_error("EIP desbordado");c.eip+=4;return v;}
-static bool even_parity(uint8_t v){v^=v>>4;v&=0xF;return ((0x6996u>>v)&1u)==0;}\nstatic void addflags(Cpu&c,uint32_t a,uint32_t b,uint32_t v){c.zf=v==0;c.sf=(v>>31)!=0;c.cf=v<a;c.of=((~(a^b)&(a^v))>>31)!=0;c.pf=even_parity(uint8_t(v));}
+static bool even_parity(uint8_t v){v^=v>>4;v&=0xF;return ((0x6996u>>v)&1u)==0;}
+static void addflags(Cpu&c,uint32_t a,uint32_t b,uint32_t v){c.zf=v==0;c.sf=(v>>31)!=0;c.cf=v<a;c.of=((~(a^b)&(a^v))>>31)!=0;c.pf=even_parity(uint8_t(v));}
 static void subflags(Cpu&c,uint32_t a,uint32_t b,uint32_t v){c.zf=v==0;c.sf=(v>>31)!=0;c.cf=a<b;c.of=(((a^b)&(a^v))>>31)!=0;c.pf=even_parity(uint8_t(v));}
 static void logicflags(Cpu&c,uint32_t v){c.zf=v==0;c.sf=(v>>31)!=0;c.cf=false;c.of=false;c.pf=even_parity(uint8_t(v));}
 struct Opnd{bool reg;uint8_t index;uint32_t addr;};

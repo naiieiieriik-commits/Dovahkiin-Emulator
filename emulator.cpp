@@ -773,16 +773,21 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
   std::vector<uint8_t> bytes;
   uint32_t requested=uint32_t(std::min<jlong>(size,32));
   if(requested && !java_game_file_read(cpu,path,0,requested,bytes))
-   throw std::runtime_error("JNI pudo consultar el archivo, pero falló la lectura de datos.");
-  if(bytes.size()!=requested) throw std::runtime_error("Lectura incompleta: se esperaban "+std::to_string(requested)+" bytes y llegaron "+std::to_string(bytes.size())+".");
+   throw std::runtime_error("JNI pudo consultar el archivo, pero falló la lectura inicial.");
+  if(bytes.size()!=requested) throw std::runtime_error("Lectura inicial incompleta: se esperaban "+std::to_string(requested)+" bytes y llegaron "+std::to_string(bytes.size())+".");
   const char* hex="0123456789ABCDEF";
   std::string preview;
   for(uint8_t value:bytes) { if(!preview.empty()) preview+=' '; preview+=hex[value>>4]; preview+=hex[value&15]; }
+  std::vector<uint8_t> pvd;
+  bool pvdRead=size>=0x8007 && java_game_file_read(cpu,path,0x8000,7,pvd) && pvd.size()==7;
+  bool iso9660=pvdRead && pvd[0]==1 && pvd[1]=='C' && pvd[2]=='D' && pvd[3]=='0' && pvd[4]=='0' && pvd[5]=='1' && pvd[6]==1;
   std::ostringstream out;
   out<<"PUENTE JNI + SAF: CORRECTO\nRuta: "<<path<<"\nTamaño: "<<size<<" bytes\nLectura inicial: "<<bytes.size()<<" bytes";
   if(!preview.empty()) out<<"\nHex: "<<preview;
   else out<<"\nArchivo vacío: lectura confirmada.";
-  out<<"\nEsta prueba confirma acceso de lectura Android/SAF desde JNI; no ejecuta el EXE ni valida compatibilidad Windows.";
+  out<<"\nLectura sector ISO 16 (0x8000): "<<(pvdRead?"OK":"NO DISPONIBLE");
+  out<<"\nFirma ISO-9660 CD001: "<<(iso9660?"DETECTADA":(pvdRead?"NO DETECTADA":"NO COMPROBADA"));
+  out<<"\nEsta prueba confirma lectura SAF por JNI. CD001 detectada confirma descriptor primario ISO-9660; no ejecuta Windows ni Oblivion.";
   return env->NewStringUTF(out.str().c_str());
  } catch(const std::exception& e) {
   return env->NewStringUTF((std::string("PUENTE JNI + SAF: FALLO\n")+e.what()).c_str());

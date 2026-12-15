@@ -88,6 +88,27 @@ static std::string canonical_virtual_path(const std::string& input) {
     if(output.empty() || output.size()>240) throw std::runtime_error("Ruta virtual vacía o demasiado larga");
     return output;
 }
+static std::string canonical_game_path(const std::string& input) {
+    if(input.empty() || input.size()>1024) throw std::runtime_error("Ruta de juego vacía o demasiado larga");
+    std::string normalized=input;
+    for(char& ch:normalized) if(ch=='\\\\') ch='/';
+    // Acepta rutas absolutas Windows (C:/...) y rutas con raíz, pero SAF
+    // solo podrá resolverlas dentro del árbol seleccionado por el usuario.
+    if(normalized.size()>=2 && ((normalized[0]>='A'&&normalized[0]<='Z')||(normalized[0]>='a'&&normalized[0]<='z')) && normalized[1]==':')
+        normalized.erase(0,2);
+    while(!normalized.empty() && normalized.front()=='/') normalized.erase(normalized.begin());
+    std::string output; size_t start=0;
+    while(start<=normalized.size()) {
+        size_t end=normalized.find('/',start);
+        std::string part=normalized.substr(start,end==std::string::npos?std::string::npos:end-start);
+        if(part=="..") throw std::runtime_error("Ruta de juego fuera de la carpeta seleccionada");
+        if(!part.empty() && part!=".") { if(!output.empty()) output+='/'; output+=part; }
+        if(end==std::string::npos) break;
+        start=end+1;
+    }
+    if(output.empty() || output.size()>1024) throw std::runtime_error("Ruta de juego no válida");
+    return output;
+}
 static bool make_dynamic_api(const std::string& name,uint32_t address,pe32::ApiBinding& out) {
  out.address=address;out.name=name;out.argument_bytes=0;
  if(name=="GetTickCount")out.id=pe32::ApiId::GetTickCount;

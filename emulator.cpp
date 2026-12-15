@@ -129,7 +129,11 @@ static bool dispatch_api(Cpu& c) {
             case pe32::ApiId::WriteFile: {
                 uint32_t id=arg(0),buffer=arg(1),count=arg(2),transferred=arg(3);
                 auto it=c.file_handles.find(id);
-                if(it==c.file_handles.end() || !c.guest || count>16u*1024u*1024u) {c.r[EAX]=0;c.last_error=6;break;}
+                if(it==c.file_handles.end() || !c.guest || count>16u*1024u*1024u ||
+                   uint64_t(buffer)+count>uint64_t(UINT32_MAX)+1 ||
+                   (transferred && uint64_t(transferred)+4>uint64_t(UINT32_MAX)+1)) {
+                    c.r[EAX]=0;c.last_error=6;break;
+                }
                 auto file=c.virtual_files.find(it->second.path);
                 if(file==c.virtual_files.end()) {c.r[EAX]=0;c.last_error=6;break;}
                 if(api.id==pe32::ApiId::ReadFile) {

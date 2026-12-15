@@ -5,7 +5,8 @@ Proyecto Android experimental para construir un entorno propio de compatibilidad
 ## Estado de v6.2
 - Núcleo intérprete x86-32 con subconjunto de instrucciones, registros, flags, pila y memoria huésped aislada.
 - Lector y mapeador PE32 con validación de secciones, punto de entrada, reubicaciones e importaciones.
-- Selector Android para elegir EXE/DLL directamente.\n- Lector ISO-9660/Joliet de solo lectura: recorre directorios del disco sin copiar el ISO completo, localiza EXE/DLL/CAB/MSI/INI/BSA y permite extraer archivos individuales de hasta 128 MB para analizarlos. No admite imágenes UDF-only ni archivos ISO multi-extent.
+- Selector Android para elegir EXE/DLL directamente.
+- Lector ISO-9660/Joliet de solo lectura: recorre directorios del disco sin copiar el ISO completo, localiza EXE/DLL/CAB/MSI/INI/BSA y permite extraer archivos individuales de hasta 128 MB para analizarlos. No admite imágenes UDF-only ni archivos ISO multi-extent.
 - Nuevo análisis real del archivo elegido: arquitectura, ImageBase, punto de entrada, secciones, DLL y símbolos importados; separa las APIs reconocidas por el catálogo de dependencias pendientes.
 - Nuevo intento de arranque PE32 dentro de memoria huésped aislada, con pila virtual, APIs simuladas y presupuesto máximo de 250.000 instrucciones. Informa la instrucción o dependencia que impide continuar; no ejecuta código nativo Android.
 - Sistema de archivos virtual aislado y catálogo inicial de APIs Kernel32/KernelBase.
@@ -26,7 +27,8 @@ El análisis por sí solo no ejecuta el EXE. La prueba de arranque intenta ejecu
 - Las APIs Windows son simuladas y parciales; DLL como User32, Advapi32, MSVCRT, D3D9, DInput8, DSOUND y otras no están implementadas como entornos funcionales.
 - No existe renderizador Direct3D 9 ni traducción completa de DirectX a OpenGL/Vulkan. Aunque el punto de entrada de un PE llegue a ejecutarse, eso no significa que el juego haya mostrado imagen o sea jugable.
 - El JIT no ejecuta PE arbitrarios; solo bloques de prueba generados por el traductor.
-- El lector de discos admite ISO-9660/Joliet estándar; no instala automáticamente paquetes InstallShield ni extrae el contenido interno de CAB/MSI. Si el disco contiene un instalador y no Oblivion.exe, todavía hará falta implementar el formato de instalación o extraerlo con una herramienta compatible.\n- El sistema de archivos huésped todavía no está conectado a una carpeta de juego elegida por el usuario.
+- El lector de discos admite ISO-9660/Joliet estándar; no instala automáticamente paquetes InstallShield ni extrae el contenido interno de CAB/MSI. Si el disco contiene un instalador y no Oblivion.exe, todavía hará falta implementar el formato de instalación o extraerlo con una herramienta compatible.
+- El sistema de archivos huésped todavía no está conectado a una carpeta de juego elegida por el usuario.
 - Los FPS actuales corresponden a la interfaz y a la demo OpenGL, no a un juego Windows.
 
 **No considerar Oblivion ejecutable** hasta que el EXE real pase el análisis, sus DLL se resuelvan, el punto de entrada pueda ejecutarse y se complete la capa gráfica/audio/entrada necesaria.

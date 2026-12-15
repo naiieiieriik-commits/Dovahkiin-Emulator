@@ -177,7 +177,7 @@ static std::vector<ImportSymbol> parse_imports(const LoadedImage& image) {
     if (!terminated) throw std::runtime_error("Directorio de importaciones sin descriptor nulo");
     return result;
 }
-enum class ApiId { GetTickCount, GetCurrentProcessId, GetCurrentThreadId, GetLastError, SetLastError, ExitProcess };
+enum class ApiId { GetTickCount, GetCurrentProcessId, GetCurrentThreadId, GetLastError, SetLastError, ExitProcess, VirtualAlloc, VirtualFree };
 struct ApiBinding {
     ApiId id;
     uint32_t address=0;
@@ -204,6 +204,8 @@ static std::vector<ApiBinding> bind_imports(LoadedImage& image,uint32_t stub_bas
         else if (symbol.name=="GetLastError") binding.id=ApiId::GetLastError;
         else if (symbol.name=="SetLastError") {binding.id=ApiId::SetLastError;binding.argument_bytes=4;}
         else if (symbol.name=="ExitProcess") {binding.id=ApiId::ExitProcess;binding.argument_bytes=4;}
+        else if (symbol.name=="VirtualAlloc") {binding.id=ApiId::VirtualAlloc;binding.argument_bytes=16;}
+        else if (symbol.name=="VirtualFree") {binding.id=ApiId::VirtualFree;binding.argument_bytes=12;}
         else throw std::runtime_error("API Windows aún no implementada: "+symbol.name);
         if (bindings.size()>(UINT32_MAX-stub_base-16u)/16u)
             throw std::runtime_error("Espacio de direcciones de stubs agotado");

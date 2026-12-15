@@ -1,8 +1,8 @@
-# Dovahkiin Emulator v6.3
+# Dovahkiin Emulator v6.4
 
 Proyecto Android experimental para construir un entorno propio de compatibilidad con ejecutables Windows x86 de 32 bits. El objetivo de referencia es The Elder Scrolls IV: Oblivion clásico.
 
-## Estado de v6.3
+## Estado de v6.4
 - Núcleo intérprete x86-32 con subconjunto de instrucciones, registros, flags, pila y memoria huésped aislada.
 - Lector y mapeador PE32 con validación de secciones, punto de entrada, reubicaciones e importaciones.
 - Selector Android para elegir EXE/DLL directamente.
@@ -33,3 +33,10 @@ El análisis por sí solo no ejecuta el EXE. La prueba de arranque intenta ejecu
 - Los FPS actuales corresponden a la interfaz y a la demo OpenGL, no a un juego Windows.
 
 **No considerar Oblivion ejecutable** hasta que el EXE real pase el análisis, sus DLL se resuelvan, el punto de entrada pueda ejecutarse y se complete la capa gráfica/audio/entrada necesaria.
+
+
+## v6.4 — puente SAF al VFS de lectura
+- El índice de carpeta guarda rutas relativas y sus URI SAF.
+- Las llamadas huésped `CreateFileA`, `ReadFile`, `SetFilePointer`, `GetFileSize` y `GetFileSizeEx` pueden abrir archivos existentes en modo solo lectura.
+- Los datos se solicitan por bloques de hasta 1 MiB mediante `ContentResolver`; no se copia la carpeta del juego ni se carga un BSA completo en RAM.
+- Escrituras sobre archivos SAF externos, instalación automática, DirectX y compatibilidad real con Oblivion siguen pendientes.

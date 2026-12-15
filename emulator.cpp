@@ -547,6 +547,71 @@ else if(op==0x90){}
 else if(op==0xF4)c.halted=true;
 else{std::ostringstream s;s<<"Opcode no compatible: 0x"<<std::hex<<int(op);throw std::runtime_error(s.str());}}
 return n;}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_nativeInspectPe(JNIEnv* env,jobject,jbyteArray input) {
+ try {
+  if(!input) throw std::runtime_error("No se recibió ningún archivo.");
+  const jsize length=env->GetArrayLength(input);
+  if(length<=0 || length>128*1024*1024) throw std::runtime_error("Tamaño no válido: el límite es 128 MB.");
+  std::vector<uint8_t> bytes(static_cast<size_t>(length));
+  env->GetByteArrayRegion(input,0,length,reinterpret_cast<jbyte*>(bytes.data()));
+  if(env->ExceptionCheck()) { env->ExceptionClear(); throw std::runtime_error("No se pudo leer el archivo seleccionado."); }
+  const pe32::Image meta=pe32::parse(bytes);
+  pe32::LoadedImage image=pe32::map_image(bytes);
+  const pe32::EntryPoint entry=pe32::resolve_entry_point(image);
+  const auto imports=pe32::parse_imports(image);
+  const std::vector<std::string> supported={
+   "GetTickCount","GetCurrentProcessId","GetCurrentThreadId","GetLastError","SetLastError","ExitProcess",
+   "VirtualAlloc","VirtualFree","CreateFileA","ReadFile","WriteFile","CloseHandle","SetFilePointer","GetFileSize",
+   "DeleteFileA","GetFileAttributesA","SetEndOfFile","FlushFileBuffers","GetProcessHeap","HeapAlloc","HeapFree",
+   "HeapSize","GetCurrentDirectoryA","SetCurrentDirectoryA","GetEnvironmentVariableA","SetEnvironmentVariableA",
+   "GetCommandLineA","GetModuleFileNameA","GetModuleHandleA","GetFileType","GetFileSizeEx","GetFullPathNameA",
+   "Sleep","QueryPerformanceCounter","QueryPerformanceFrequency","GetTickCount64","GetSystemTimeAsFileTime",
+   "IsDebuggerPresent","GetCurrentProcess","GetCurrentThread","GetSystemInfo","GetVersion",
+   "LoadLibraryA","GetProcAddress","FreeLibrary"
+  };
+  auto lower=[](std::string value){for(char& c:value)if(c>='A'&&c<='Z')c=char(c-'A'+'a');return value;};
+  std::vector<std::string> missing;
+  std::vector<std::string> libraries;
+  size_t supported_count=0,ordinal_count=0;
+  for(const auto& symbol:imports){
+   const std::string lib=lower(symbol.library);
+   if(std::find(libraries.begin(),libraries.end(),symbol.library)==libraries.end()) libraries.push_back(symbol.library);
+   bool ok=(lib=="kernel32.dll"||lib=="kernelbase.dll")&&!symbol.by_ordinal&&
+       std::find(supported.begin(),supported.end(),symbol.name)!=supported.end();
+   if(ok) ++supported_count;
+   else {
+    if(symbol.by_ordinal) ++ordinal_count;
+    std::string item=symbol.library+"!"+(symbol.by_ordinal?("ordinal "+std::to_string(symbol.ordinal)):symbol.name);
+    if(std::find(missing.begin(),missing.end(),item)==missing.end()) missing.push_back(item);
+   }
+  }
+  std::ostringstream out;
+  out<<"ANÁLISIS PE32 COMPLETADO\n";
+  out<<"Arquitectura: x86 de 32 bits (I386)\n";
+  out<<"ImageBase: 0x"<<std::hex<<meta.image_base<<" · Entry RVA: 0x"<<meta.entry_rva
+     <<" · Entry VA: 0x"<<entry.virtual_address<<std::dec<<"\n";
+  out<<"Secciones: "<<meta.section_count<<" · Imagen virtual: "<<(meta.size_of_image/1024)<<" KB\n";
+  out<<"DLL importadas: "<<libraries.size()<<" · símbolos importados: "<<imports.size()<<"\n";
+  out<<"Símbolos reconocidos por el catálogo actual: "<<supported_count<<"\n";
+  out<<"Símbolos/DLL aún no compatibles: "<<missing.size()<<" · importaciones por ordinal: "<<ordinal_count<<"\n";
+  out<<"DLL detectadas:\n";
+  for(const auto& lib:libraries) out<<" • "<<lib<<"\n";
+  if(!missing.empty()){
+   out<<"PRIMERAS DEPENDENCIAS PENDIENTES:\n";
+   const size_t shown=std::min<size_t>(missing.size(),60);
+   for(size_t i=0;i<shown;i++) out<<" • "<<missing[i]<<"\n";
+   if(missing.size()>shown) out<<" • ... y "<<(missing.size()-shown)<<" más\n";
+  }
+  out<<"RESULTADO: archivo PE32 válido y punto de entrada localizado; todavía no se ejecutó.\n";
+  out<<"El análisis no carga DLL reales ni implementa DirectX/Windows. Es una comprobación de compatibilidad previa.";
+  const std::string report=out.str();
+  return env->NewStringUTF(report.c_str());
+ } catch(const std::exception& e) {
+  return env->NewStringUTF((std::string("NO SE PUDO ANALIZAR: ")+e.what()).c_str());
+ }
+}
+
 extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_nativeSelfTest(JNIEnv*env,jobject){
 try{Cpu c;c.r[ESP]=STACK_TOP;const uint8_t p[]={0xB8,0x78,0x56,0x34,0x12,0xA3,0,0x10,0,0,0x8B,0x1D,0,0x10,0,0,0x81,0xE3,0xFF,0,0,0,0x81,0xCB,0,1,0,0,0x81,0xF3,1,0,0,0,0x81,0xFB,0x77,1,0,0,0x74,1,0xF4,0x90,0xF4};for(size_t i=0;i<sizeof(p);i++)c.mem[i]=p[i];uint32_t n=run(c,100);uint32_t mv=rd(c.mem,0x1000);Cpu sib;sib.r[ESP]=STACK_TOP;const uint8_t q[]={0xB8,0,0x20,0,0,0xB9,2,0,0,0,0xBA,0x78,0x56,0x34,0x12,0x89,0x14,0x88,0x8B,0x1C,0x88,0xF4};for(size_t i=0;i<sizeof(q);i++)sib.mem[i]=q[i];uint32_t sn=run(sib,100);Cpu branch;branch.r[ESP]=STACK_TOP;const uint8_t z[]={0xB8,1,0,0,0,0x83,0xC0,0xFF,0x0F,0x84,1,0,0,0,0x90,0xF4};for(size_t i=0;i<sizeof(z);i++)branch.mem[i]=z[i];uint32_t bn=run(branch,100);uint32_t sv=rd(sib.mem,0x2008);Cpu flags;flags.r[ESP]=STACK_TOP;const uint8_t fp[]={0xB8,0xFF,0xFF,0xFF,0xFF,0x05,1,0,0,0,0x72,1,0xF4,0xF4};for(size_t i=0;i<sizeof(fp);i++)flags.mem[i]=fp[i];uint32_t fn=run(flags,100);Cpu bytes;bytes.r[ESP]=STACK_TOP;const uint8_t bp[]={0xB8,0x11,0x22,0x33,0x44,0xA2,0,0x10,0,0,0xA0,0,0x10,0,0,0xC6,0x05,1,0x10,0,0,0x7F,0xF4};for(size_t i=0;i<sizeof(bp);i++)bytes.mem[i]=bp[i];uint32_t byten=run(bytes,100);bool byteok=bytes.halted&&bytes.mem[0x1000]==0x11&&bytes.mem[0x1001]==0x7F&&(bytes.r[EAX]&0xFF)==0x11;
 std::vector<uint8_t> pe(0x400,0); pe[0]='M';pe[1]='Z';

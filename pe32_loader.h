@@ -287,6 +287,12 @@ public:
         }
         regions.push_back({base,bytes});
     }
+    void unmap(uint32_t base) {
+        for (auto it=regions.begin();it!=regions.end();++it) {
+            if (it->base==base) { regions.erase(it); return; }
+        }
+        throw std::runtime_error("Región huésped no encontrada para liberar");
+    }
     void map_image(const LoadedImage& image) {
         map(image.metadata.image_base,image.memory);
     }

@@ -40,7 +40,7 @@ jobs:
           cp MainActivity.kt "$APP_DIR/src/main/java/com/dovahkiin/emulator/MainActivity.kt"
           cp emulator.cpp "$APP_DIR/src/main/cpp/emulator.cpp"
           cp pe32_loader.h "$APP_DIR/src/main/cpp/pe32_loader.h"
-          sed -i 's/versionCode = 7/versionCode = 44/; s/versionName = "0.7"/versionName = "4.4"/' "$APP_DIR/build.gradle.kts"
+          sed -i 's/versionCode = 7/versionCode = 45/; s/versionName = "0.7"/versionName = "4.5"/' "$APP_DIR/build.gradle.kts"
       - name: Align Java and Kotlin JVM targets
         run: |
           cat > /tmp/dovahkiin-jvm-target.gradle <<'EOF'
@@ -54,6 +54,6 @@ jobs:
         run: gradle -I /tmp/dovahkiin-jvm-target.gradle -p "$PROJECT_DIR" assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: dovahkiin-emulator-v4.4-debug
+          name: dovahkiin-emulator-v4.5-debug
           path: /tmp/dovahkiin-source/**/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error

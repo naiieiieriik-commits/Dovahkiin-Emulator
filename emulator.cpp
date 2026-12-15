@@ -86,6 +86,37 @@ static std::string canonical_virtual_path(const std::string& input) {
     if(output.empty() || output.size()>240) throw std::runtime_error("Ruta virtual vacía o demasiado larga");
     return output;
 }
+static bool make_dynamic_api(const std::string& name,uint32_t address,pe32::ApiBinding& out) {
+ out.address=address;out.name=name;out.argument_bytes=0;
+ if(name=="GetTickCount")out.id=pe32::ApiId::GetTickCount;
+ else if(name=="Sleep"){out.id=pe32::ApiId::Sleep;out.argument_bytes=4;}
+ else if(name=="GetTickCount64")out.id=pe32::ApiId::GetTickCount64;
+ else if(name=="QueryPerformanceCounter"){out.id=pe32::ApiId::QueryPerformanceCounter;out.argument_bytes=4;}
+ else if(name=="QueryPerformanceFrequency"){out.id=pe32::ApiId::QueryPerformanceFrequency;out.argument_bytes=4;}
+ else if(name=="GetLastError")out.id=pe32::ApiId::GetLastError;
+ else if(name=="SetLastError"){out.id=pe32::ApiId::SetLastError;out.argument_bytes=4;}
+ else if(name=="GetSystemTimeAsFileTime"){out.id=pe32::ApiId::GetSystemTimeAsFileTime;out.argument_bytes=4;}
+ else if(name=="IsDebuggerPresent")out.id=pe32::ApiId::IsDebuggerPresent;
+ else if(name=="GetSystemInfo"){out.id=pe32::ApiId::GetSystemInfo;out.argument_bytes=4;}
+ else if(name=="GetVersion")out.id=pe32::ApiId::GetVersion;
+ else if(name=="GetCurrentProcessId")out.id=pe32::ApiId::GetCurrentProcessId;
+ else if(name=="GetCurrentThreadId")out.id=pe32::ApiId::GetCurrentThreadId;
+ else if(name=="GetModuleHandleA"){out.id=pe32::ApiId::GetModuleHandleA;out.argument_bytes=4;}
+ else if(name=="VirtualAlloc"){out.id=pe32::ApiId::VirtualAlloc;out.argument_bytes=16;}
+ else if(name=="VirtualFree"){out.id=pe32::ApiId::VirtualFree;out.argument_bytes=12;}
+ else if(name=="GetProcessHeap")out.id=pe32::ApiId::GetProcessHeap;
+ else if(name=="HeapAlloc"){out.id=pe32::ApiId::HeapAlloc;out.argument_bytes=12;}
+ else if(name=="HeapFree"){out.id=pe32::ApiId::HeapFree;out.argument_bytes=12;}
+ else if(name=="HeapSize"){out.id=pe32::ApiId::HeapSize;out.argument_bytes=12;}
+ else if(name=="CreateFileA"){out.id=pe32::ApiId::CreateFileA;out.argument_bytes=28;}
+ else if(name=="ReadFile"){out.id=pe32::ApiId::ReadFile;out.argument_bytes=20;}
+ else if(name=="WriteFile"){out.id=pe32::ApiId::WriteFile;out.argument_bytes=20;}
+ else if(name=="CloseHandle"){out.id=pe32::ApiId::CloseHandle;out.argument_bytes=4;}
+ else if(name=="GetFileAttributesA"){out.id=pe32::ApiId::GetFileAttributesA;out.argument_bytes=4;}
+ else if(name=="GetFileSize"){out.id=pe32::ApiId::GetFileSize;out.argument_bytes=8;}
+ else return false;
+ return true;
+}
 static bool dispatch_api(Cpu& c) {
     if (!c.api_bindings) return false;
     for (const auto& api:*c.api_bindings) {
@@ -106,7 +137,28 @@ static bool dispatch_api(Cpu& c) {
                 c.process_data_ready=true;
             }
         };
-        switch(api.id) {
+        switch(api.id) {\n            case pe32::ApiId::LoadLibraryA: {
+                try {std::string library=env_key(guest_string(c,arg0));size_t slash=library.find_last_of("\\\\/");
+                    if(slash!=std::string::npos)library=library.substr(slash+1);
+                    if(library=="kernel32.dll"){c.r[EAX]=0x76000000u;c.last_error=0;}
+                    else if(library=="kernelbase.dll"){c.r[EAX]=0x77000000u;c.last_error=0;}
+                    else {c.r[EAX]=0;c.last_error=126;}}
+                catch(...){c.r[EAX]=0;c.last_error=87;}break;
+            }
+            case pe32::ApiId::FreeLibrary: {uint32_t module=arg0;c.r[EAX]=(module==0x76000000u||module==0x77000000u)?1u:0u;c.last_error=c.r[EAX]?0u:126u;break;}
+            case pe32::ApiId::GetProcAddress: {
+                uint32_t module=arg(0),name_ptr=arg(1);
+                if(module!=0x76000000u&&module!=0x77000000u){c.r[EAX]=0;c.last_error=126;break;}
+                if(name_ptr<=0xFFFFu){c.r[EAX]=0;c.last_error=127;break;}
+                try {std::string name=guest_string(c,name_ptr);uint32_t address=0;
+                    for(const auto& candidate:*c.api_bindings)if(candidate.name==name){address=candidate.address;break;}
+                    if(!address){pe32::ApiBinding dynamic_binding;uint64_t candidate_address=0x7FFE1000ull+uint64_t(c.api_bindings->size())*16ull;
+                        if(candidate_address>UINT32_MAX||!make_dynamic_api(name,uint32_t(candidate_address),dynamic_binding)){c.r[EAX]=0;c.last_error=127;break;}
+                        address=dynamic_binding.address;c.api_bindings->push_back(dynamic_binding);}
+                    c.r[EAX]=address;c.last_error=0;
+                }catch(...){c.r[EAX]=0;c.last_error=998;}break;
+            }
+
             case pe32::ApiId::GetTickCount:c.r[EAX]=(c.tick_counter+=16);break;
             case pe32::ApiId::Sleep: {uint32_t delay=arg0;if(delay>24u*60u*60u*1000u){c.last_error=87;break;}c.virtual_time_ms+=delay;c.tick_counter+=delay;c.last_error=0;break;}
 case pe32::ApiId::GetTickCount64:{uint64_t value=c.virtual_time_ms;c.r[EAX]=uint32_t(value);c.r[EDX]=uint32_t(value>>32);break;}
@@ -574,4 +626,15 @@ std::vector<uint8_t> win_code;auto wp=[&](uint32_t v){win_code.push_back(0x68);f
 Cpu win_cpu;win_cpu.guest=&win_space;win_cpu.api_bindings=&win_apis;win_cpu.stack_low=0x70000000;win_cpu.stack_high=0x70010000;win_cpu.r[ESP]=0x70010000;win_cpu.eip=0x60014000;run(win_cpu,128);
 uint64_t qpf=uint64_t(win_space.read32(0x71000000))|(uint64_t(win_space.read32(0x71000004))<<32);uint64_t qpc=uint64_t(win_space.read32(0x71000008))|(uint64_t(win_space.read32(0x7100000C))<<32);uint64_t ft=uint64_t(win_space.read32(0x71000040))|(uint64_t(win_space.read32(0x71000044))<<32);
 bool winApiOk=win_cpu.halted&&qpf==10000000ull&&qpc>=1250000ull&&qpc<1250010ull&&win_space.read32(0x71000014)==4096&&win_space.read32(0x71000024)==1&&win_cpu.r[EDI]==0&&win_cpu.r[ECX]==0x4A65000Au&&win_cpu.r[EAX]==125&&ft==116444736001250000ull;
- bool logicok=c.r[EBX]==0x179&&!c.zf&&c.halted&&c.r[EAX]==0x12345678&&mv==0x12345678&&sib.r[EBX]==0x12345678&&sv==0x12345678&&branch.r[EAX]==0&&branch.zf&&branch.halted&&flags.r[EAX]==0&&flags.cf&&flags.zf&&flags.halted;bool ok=pushaok&&bytearithok&&bytecarryok&&adcsbbok&&leaok&&divok&&idivok&&divzerook&&mulok&&imulok&&ext2ok&&c.r[EBX]==0x179&&!c.zf&&c.halted&&c.r[EAX]==0x12345678&&mv==0x12345678&&sib.r[EBX]==0x12345678&&sv==0x12345678&&branch.r[EAX]==0&&branch.zf&&branch.halted&&flags.r[EAX]==0&&flags.cf&&flags.zf&&flags.halted&&peok&&mapok&&badpe&&entryok&&peexecok&&vaok&&relocok&&importok&&apiok&&apiStateOk&&exitApiOk&&virtualMemOk&&fileApiOk&&fileExtraApiOk&&heapApiOk&&processApiOk&&moduleApiOk&&fileMetaApiOk&&pathApiOk&&guestmemok&&guestguardok&&guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok&&byteok&&stackok&&stackguard&&stackpopguard&&extraok&&shiftok&&stringok&&extraopsok&&cpuidok&&winApiOk;std::ostringstream o;o<<(ok?"PRUEBAS x86-32 v4.4: CORRECTAS\n":"PRUEBAS x86-32 v4.4: FALLO\n")<<"Memoria base+índice*escala (SIB): "<<(sib.r[EBX]==0x12345678?"OK":"FALLO")<<"\nInmediato sign-extend 8-bit (83): "<<(branch.r[EAX]==0?"OK":"FALLO")<<"\nJZ relativo 32-bit (0F 84): "<<(branch.halted?"OK":"FALLO")<<"\nAND / OR / XOR / CMP: "<<(logicok?"OK":"FALLO")<<"\n"<<std::dec<<"Lector PE32: "<<(peok?"cabeceras y sección .text OK":"FALLO")<<"\nResolución del punto de entrada PE32: "<<(entryok?"RVA 0x1000 y bytes OK":"FALLO")<<"\nReubicación PE32 HIGHLOW: "<<(relocok?"OK":"FALLO")<<"\nTabla de importaciones PE32: "<<(importok?"KERNEL32!GetTickCount OK":"FALLO")<<"\nEnlace IAT y llamada Kernel32: "<<(apiok?"GetTickCount OK":"FALLO")<<"\nGetLastError / SetLastError: "<<(apiStateOk?"OK":"FALLO")<<"\nExitProcess: "<<(exitApiOk?"OK":"FALLO")<<"\nVirtualAlloc / VirtualFree: "<<(virtualMemOk?"OK":"FALLO")<<"\nCreateFileA / ReadFile / WriteFile / CloseHandle / SetFilePointer / GetFileSize / DeleteFileA (VFS aislado): "<<(fileApiOk?"OK":"FALLO")<<"\nGetFileAttributesA / SetEndOfFile / FlushFileBuffers: "<<(fileExtraApiOk?"OK":"FALLO")<<"\nHeap APIs GetProcessHeap / HeapAlloc / HeapSize / HeapFree: "<<(heapApiOk?"OK":"FALLO")<<"\nDirectorios y entorno Kernel32: "<<(processApiOk?"OK":"FALLO")<<"\nLínea de comandos y módulos Kernel32: "<<(moduleApiOk?"OK":"FALLO")<<"\nMetadatos y rutas de archivos Kernel32: "<<(fileMetaApiOk?"OK":"FALLO")<<"\nNormalización de rutas y bloqueo traversal: "<<(pathApiOk?"OK":"FALLO")<<"\nRechazo de memoria no mapeada / desbordamiento: "<<(guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok?"OK":"FALLO")<<"\nRechazo de archivo inválido: "<<(badpe?"OK":"FALLO")<<"\nInstrucciones: "<<(n+sn+bn)<<"\nMOVZX / MOVSX / SETcc / CMOVcc: "<<(ext2ok?"OK":"FALLO")<<"\nEjecución PE32 en memoria virtual huésped: "<<(peexecok?"OK":"FALLO")<<"\nPUSHAD / POPAD: "<<(pushaok?"OK":"FALLO")<<"\nAritmética byte / registros altos: "<<(bytearithok?"OK":"FALLO")<<"\nADC / SBB byte: "<<(bytecarryok?"OK":"FALLO")<<"\nADC / SBB con acarreo y préstamo: "<<(adcsbbok?"OK":"FALLO")<<"\nCadenas x86 MOVS / STOS / REP / DF: "<<(stringok?"OK":"FALLO")<<"\nXADD / CMPXCHG / BSF / BSWAP: "<<(extraopsok?"OK":"FALLO")<<"\nCPUID huésped: "<<(cpuidok?"OK":"FALLO")<<"\nAPIs Windows reloj / sistema / procesos: "<<(winApiOk?"OK":"FALLO")<<"\nAviso: núcleo experimental; no ejecuta Windows ni Oblivion.";return env->NewStringUTF(o.str().c_str());}catch(const std::exception&e){return env->NewStringUTF((std::string("Fallo de prueba: ")+e.what()).c_str());}}
+ // LoadLibraryA / GetProcAddress / indirect CALL regression.
+ std::vector<pe32::ApiBinding> dynamic_apis={{pe32::ApiId::LoadLibraryA,0x7FFE0800u,4,"LoadLibraryA"},{pe32::ApiId::GetProcAddress,0x7FFE0810u,8,"GetProcAddress"},{pe32::ApiId::FreeLibrary,0x7FFE0820u,4,"FreeLibrary"}};
+ pe32::GuestAddressSpace dynamic_space;dynamic_space.map(0x60015000,std::vector<uint8_t>(0x1000,0));dynamic_space.map(0x70000000,std::vector<uint8_t>(0x10000,0));
+ const std::string dyn_dll="KERNEL32.dll",dyn_proc="GetTickCount";
+ for(size_t k=0;k<dyn_dll.size();k++)dynamic_space.write8(0x60015100u+uint32_t(k),uint8_t(dyn_dll[k]));dynamic_space.write8(0x60015100u+uint32_t(dyn_dll.size()),0);
+ for(size_t k=0;k<dyn_proc.size();k++)dynamic_space.write8(0x60015120u+uint32_t(k),uint8_t(dyn_proc[k]));dynamic_space.write8(0x60015120u+uint32_t(dyn_proc.size()),0);
+ std::vector<uint8_t> dynamic_code;auto dpush=[&](uint32_t v){dynamic_code.push_back(0x68);emit32(dynamic_code,v);};
+ dpush(0x60015100);emit_call(dynamic_code,0x60015000,0x7FFE0800u);dynamic_code.push_back(0x89);dynamic_code.push_back(0xC3);
+ dpush(0x60015120);dynamic_code.push_back(0x53);emit_call(dynamic_code,0x60015000,0x7FFE0810u);dynamic_code.push_back(0x89);dynamic_code.push_back(0xC6);dynamic_code.push_back(0xFF);dynamic_code.push_back(0xD6);dynamic_code.push_back(0xF4);
+ dynamic_space.map(0x60015000,dynamic_code);Cpu dynamic_cpu;dynamic_cpu.guest=&dynamic_space;dynamic_cpu.api_bindings=&dynamic_apis;dynamic_cpu.stack_low=0x70000000;dynamic_cpu.stack_high=0x70010000;dynamic_cpu.r[ESP]=0x70010000;dynamic_cpu.eip=0x60015000;run(dynamic_cpu,64);
+ bool dynamicApiOk=dynamic_cpu.halted&&dynamic_cpu.r[EBX]==0x76000000u&&dynamic_cpu.r[ESI]>=0x7FFE1000u&&dynamic_cpu.r[EAX]==16&&dynamic_cpu.tick_counter==16&&dynamic_apis.size()==4&&dynamic_apis.back().name=="GetTickCount";
+ bool logicok=c.r[EBX]==0x179&&!c.zf&&c.halted&&c.r[EAX]==0x12345678&&mv==0x12345678&&sib.r[EBX]==0x12345678&&sv==0x12345678&&branch.r[EAX]==0&&branch.zf&&branch.halted&&flags.r[EAX]==0&&flags.cf&&flags.zf&&flags.halted;bool ok=pushaok&&bytearithok&&bytecarryok&&adcsbbok&&leaok&&divok&&idivok&&divzerook&&mulok&&imulok&&ext2ok&&c.r[EBX]==0x179&&!c.zf&&c.halted&&c.r[EAX]==0x12345678&&mv==0x12345678&&sib.r[EBX]==0x12345678&&sv==0x12345678&&branch.r[EAX]==0&&branch.zf&&branch.halted&&flags.r[EAX]==0&&flags.cf&&flags.zf&&flags.halted&&peok&&mapok&&badpe&&entryok&&peexecok&&vaok&&relocok&&importok&&apiok&&apiStateOk&&exitApiOk&&virtualMemOk&&fileApiOk&&fileExtraApiOk&&heapApiOk&&processApiOk&&moduleApiOk&&fileMetaApiOk&&pathApiOk&&guestmemok&&guestguardok&&guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok&&byteok&&stackok&&stackguard&&stackpopguard&&extraok&&shiftok&&stringok&&extraopsok&&cpuidok&&winApiOk&&dynamicApiOk;std::ostringstream o;o<<(ok?"PRUEBAS x86-32 v4.5: CORRECTAS\n":"PRUEBAS x86-32 v4.5: FALLO\n")<<"Memoria base+índice*escala (SIB): "<<(sib.r[EBX]==0x12345678?"OK":"FALLO")<<"\nInmediato sign-extend 8-bit (83): "<<(branch.r[EAX]==0?"OK":"FALLO")<<"\nJZ relativo 32-bit (0F 84): "<<(branch.halted?"OK":"FALLO")<<"\nAND / OR / XOR / CMP: "<<(logicok?"OK":"FALLO")<<"\n"<<std::dec<<"Lector PE32: "<<(peok?"cabeceras y sección .text OK":"FALLO")<<"\nResolución del punto de entrada PE32: "<<(entryok?"RVA 0x1000 y bytes OK":"FALLO")<<"\nReubicación PE32 HIGHLOW: "<<(relocok?"OK":"FALLO")<<"\nTabla de importaciones PE32: "<<(importok?"KERNEL32!GetTickCount OK":"FALLO")<<"\nEnlace IAT y llamada Kernel32: "<<(apiok?"GetTickCount OK":"FALLO")<<"\nGetLastError / SetLastError: "<<(apiStateOk?"OK":"FALLO")<<"\nExitProcess: "<<(exitApiOk?"OK":"FALLO")<<"\nVirtualAlloc / VirtualFree: "<<(virtualMemOk?"OK":"FALLO")<<"\nCreateFileA / ReadFile / WriteFile / CloseHandle / SetFilePointer / GetFileSize / DeleteFileA (VFS aislado): "<<(fileApiOk?"OK":"FALLO")<<"\nGetFileAttributesA / SetEndOfFile / FlushFileBuffers: "<<(fileExtraApiOk?"OK":"FALLO")<<"\nHeap APIs GetProcessHeap / HeapAlloc / HeapSize / HeapFree: "<<(heapApiOk?"OK":"FALLO")<<"\nDirectorios y entorno Kernel32: "<<(processApiOk?"OK":"FALLO")<<"\nLínea de comandos y módulos Kernel32: "<<(moduleApiOk?"OK":"FALLO")<<"\nMetadatos y rutas de archivos Kernel32: "<<(fileMetaApiOk?"OK":"FALLO")<<"\nNormalización de rutas y bloqueo traversal: "<<(pathApiOk?"OK":"FALLO")<<"\nRechazo de memoria no mapeada / desbordamiento: "<<(guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok?"OK":"FALLO")<<"\nRechazo de archivo inválido: "<<(badpe?"OK":"FALLO")<<"\nInstrucciones: "<<(n+sn+bn)<<"\nMOVZX / MOVSX / SETcc / CMOVcc: "<<(ext2ok?"OK":"FALLO")<<"\nEjecución PE32 en memoria virtual huésped: "<<(peexecok?"OK":"FALLO")<<"\nPUSHAD / POPAD: "<<(pushaok?"OK":"FALLO")<<"\nAritmética byte / registros altos: "<<(bytearithok?"OK":"FALLO")<<"\nADC / SBB byte: "<<(bytecarryok?"OK":"FALLO")<<"\nADC / SBB con acarreo y préstamo: "<<(adcsbbok?"OK":"FALLO")<<"\nCadenas x86 MOVS / STOS / REP / DF: "<<(stringok?"OK":"FALLO")<<"\nXADD / CMPXCHG / BSF / BSWAP: "<<(extraopsok?"OK":"FALLO")<<"\nCPUID huésped: "<<(cpuidok?"OK":"FALLO")<<"\nAPIs Windows reloj / sistema / procesos: "<<(winApiOk?"OK":"FALLO")<<"\nLoadLibraryA / GetProcAddress / llamada dinámica: "+(dynamicApiOk?"OK":"FALLO")+"\\nAviso: núcleo experimental; no ejecuta Windows ni Oblivion.";return env->NewStringUTF(o.str().c_str());}catch(const std::exception&e){return env->NewStringUTF((std::string("Fallo de prueba: ")+e.what()).c_str());}}

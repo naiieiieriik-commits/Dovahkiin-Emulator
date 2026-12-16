@@ -101,3 +101,5 @@ El análisis por sí solo no ejecuta el EXE. La prueba de arranque intenta ejecu
 - Respeta la convención de llamada cdecl del CRT: el llamador limpia los argumentos. Las APIs Win32 stdcall conservan su limpieza por parte del emulador.
 - Añade pruebas de ejecución para memset, memcpy, memcmp, strlen, malloc/free y conservación de ESP.
 - No equivale a un CRT completo: faltan inicialización de runtime, manejo de excepciones C/C++, streams, locale y muchas funciones adicionales.
+
+- Las versiones MSVCR71/80/90, MSVCR100/110/120/140, MSVCRT y UCRTBASE comparten este subconjunto de funciones. También se habilita su carga dinámica básica y GetProcAddress para las funciones CRT implementadas.

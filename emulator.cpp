@@ -14,8 +14,10 @@
 enum Reg { EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI };
 struct GuestFileHandle { std::string path; uint32_t position=0; uint64_t external_size=0; bool readable=false,writable=false,external=false; };
 struct GuestSyncObject { enum Type { Event, Mutex, Semaphore } type=Event; bool manual_reset=false,signaled=false; uint32_t count=0,maximum=0,owner=0,recursion=0; };
+struct GuestFindEntry { std::string name; uint32_t attributes=0; uint64_t size=0; };
+struct GuestFindHandle { std::vector<GuestFindEntry> entries; size_t next_index=0; };
 static constexpr uint32_t MEM_SIZE=65536, STACK_TOP=0xF000;
-struct Cpu { JNIEnv* jni_env=nullptr; jobject activity=nullptr; uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false,df=false, halted=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,virtual_time_ms=0,qpc_reads=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_set<std::string> virtual_directories; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,GuestSyncObject> sync_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game"; uint32_t module_base=0x400000u; bool process_data_ready=false; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
+struct Cpu { JNIEnv* jni_env=nullptr; jobject activity=nullptr; uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false,df=false, halted=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,virtual_time_ms=0,qpc_reads=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_set<std::string> virtual_directories; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,GuestSyncObject> sync_handles; std::unordered_map<uint32_t,GuestFindHandle> find_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game"; uint32_t module_base=0x400000u; bool process_data_ready=false; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
 static uint8_t f8(Cpu&c){if(c.guest){uint8_t v=c.guest->read8(c.eip);if(c.eip==UINT32_MAX)throw std::runtime_error("EIP desbordado");++c.eip;return v;}if(c.eip>=MEM_SIZE)throw std::runtime_error("EIP fuera de memoria");return c.mem[c.eip++];}
 static uint32_t rd(const std::vector<uint8_t>&m,uint32_t a){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Lectura fuera de memoria");return uint32_t(m[a])|(uint32_t(m[a+1])<<8)|(uint32_t(m[a+2])<<16)|(uint32_t(m[a+3])<<24);}
 static void wr(std::vector<uint8_t>&m,uint32_t a,uint32_t v){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Escritura fuera de memoria");for(int i=0;i<4;i++)m[a+i]=uint8_t(v>>(i*8));}
@@ -66,6 +68,26 @@ static void guest_write_string(Cpu& c,uint32_t address,const std::string& value,
     uint32_t count=uint32_t(std::min<size_t>(value.size(),size_t(capacity-1)));
     for(uint32_t i=0;i<count;i++) c.guest->write8(address+i,uint8_t(value[i]));
     c.guest->write8(address+count,0);
+}
+static bool wildcard_match_ci(const std::string& pattern,const std::string& value) {
+    size_t p=0,v=0,star=std::string::npos,mark=0;
+    auto lower=[](char ch){return ch>='A'&&ch<='Z'?char(ch-'A'+'a'):ch;};
+    while(v<value.size()) {
+        if(p<pattern.size()&&(pattern[p]=='?'||lower(pattern[p])==lower(value[v]))) {++p;++v;continue;}
+        if(p<pattern.size()&&pattern[p]=='*') {star=p++;mark=v;continue;}
+        if(star!=std::string::npos) {p=star+1;v=++mark;continue;}
+        return false;
+    }
+    while(p<pattern.size()&&pattern[p]=='*') ++p;
+    return p==pattern.size();
+}
+static void write_find_data(Cpu& c,uint32_t address,const GuestFindEntry& entry) {
+    if(!c.guest||!address||uint64_t(address)+320u>uint64_t(UINT32_MAX)+1) throw std::runtime_error("WIN32_FIND_DATAA inválido");
+    for(uint32_t i=0;i<320;i++) c.guest->write8(address+i,0);
+    c.guest->write32(address,entry.attributes);
+    c.guest->write32(address+28,uint32_t(entry.size>>32));
+    c.guest->write32(address+32,uint32_t(entry.size));
+    guest_write_string(c,address+44,entry.name,260);
 }
 static std::string env_key(std::string value) {
     for(char& ch:value) if(ch>='A'&&ch<='Z') ch=char(ch-'A'+'a');
@@ -182,6 +204,9 @@ static bool make_dynamic_api(const std::string& name,uint32_t address,pe32::ApiB
  else if(name=="CopyFileA"){out.id=pe32::ApiId::CopyFileA;out.argument_bytes=12;}
  else if(name=="GetFileSize"){out.id=pe32::ApiId::GetFileSize;out.argument_bytes=8;}
  else if(name=="DeleteFileA"){out.id=pe32::ApiId::DeleteFileA;out.argument_bytes=4;}
+ else if(name=="FindFirstFileA"){out.id=pe32::ApiId::FindFirstFileA;out.argument_bytes=8;}
+ else if(name=="FindNextFileA"){out.id=pe32::ApiId::FindNextFileA;out.argument_bytes=8;}
+ else if(name=="FindClose"){out.id=pe32::ApiId::FindClose;out.argument_bytes=4;}
  else if(name=="SetFilePointer"){out.id=pe32::ApiId::SetFilePointer;out.argument_bytes=16;}
  else if(name=="SetEndOfFile"){out.id=pe32::ApiId::SetEndOfFile;out.argument_bytes=4;}
  else if(name=="FlushFileBuffers"){out.id=pe32::ApiId::FlushFileBuffers;out.argument_bytes=4;}
@@ -747,7 +772,7 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
             }
             case pe32::ApiId::CloseHandle: {
                 uint32_t id=arg0;
-                const bool file_closed=c.file_handles.erase(id)!=0;const bool sync_closed=c.sync_handles.erase(id)!=0;c.r[EAX]=(file_closed||sync_closed)?1u:0u;c.last_error=c.r[EAX]?0u:6u;
+                const bool file_closed=c.file_handles.erase(id)!=0;const bool sync_closed=c.sync_handles.erase(id)!=0;const bool find_closed=c.find_handles.erase(id)!=0;c.r[EAX]=(file_closed||sync_closed||find_closed)?1u:0u;c.last_error=c.r[EAX]?0u:6u;
                 break;
             }
             case pe32::ApiId::SetFilePointer: {
@@ -886,6 +911,59 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
                     }
                     c.r[EAX]=1;c.last_error=0;
                 } catch(...) {c.r[EAX]=0;c.last_error=87;}
+                break;
+            }
+            case pe32::ApiId::FindFirstFileA: {
+                try {
+                    std::string raw=guest_string(c,arg(0));
+                    for(char& ch:raw) if(ch=='\\\\') ch='/';
+                    const size_t slash=raw.find_last_of('/');
+                    const std::string parent=slash==std::string::npos?std::string():raw.substr(0,slash);
+                    const std::string pattern=slash==std::string::npos?raw:raw.substr(slash+1);
+                    if(pattern.empty()||pattern.find(':')!=std::string::npos||pattern.find("..")!=std::string::npos) {c.r[EAX]=UINT32_MAX;c.last_error=87;break;}
+                    std::string directory;
+                    if(!parent.empty()) directory=canonical_virtual_path(parent);
+                    if(!directory.empty()&&!c.virtual_directories.count(directory)) {c.r[EAX]=UINT32_MAX;c.last_error=3;break;}
+                    GuestFindHandle found;
+                    auto add=[&](const std::string& full,const std::string& name,uint32_t attributes,uint64_t size) {
+                        size_t cut=full.find_last_of('/');
+                        std::string actual_parent=cut==std::string::npos?std::string():full.substr(0,cut);
+                        if(actual_parent==directory&&wildcard_match_ci(pattern,name)) found.entries.push_back({name,attributes,size});
+                    };
+                    for(const auto& item:c.virtual_files) {
+                        size_t cut=item.first.find_last_of('/');
+                        std::string name=cut==std::string::npos?item.first:item.first.substr(cut+1);
+                        add(item.first,name,0x80u,item.second.size());
+                    }
+                    for(const auto& item:c.virtual_directories) {
+                        size_t cut=item.find_last_of('/');
+                        std::string name=cut==std::string::npos?item:item.substr(cut+1);
+                        add(item,name,0x10u,0);
+                    }
+                    std::sort(found.entries.begin(),found.entries.end(),[](const GuestFindEntry& a,const GuestFindEntry& b){return a.name<b.name;});
+                    if(found.entries.empty()) {c.r[EAX]=UINT32_MAX;c.last_error=2;break;}
+                    const uint32_t output=arg(1);
+                    write_find_data(c,output,found.entries[0]);
+                    found.next_index=1;
+                    uint32_t id=c.next_handle++;
+                    if(id<0x100u||id==UINT32_MAX) {c.r[EAX]=UINT32_MAX;c.last_error=8;break;}
+                    c.find_handles.emplace(id,std::move(found));c.r[EAX]=id;c.last_error=0;
+                } catch(...) {c.r[EAX]=UINT32_MAX;c.last_error=87;}
+                break;
+            }
+            case pe32::ApiId::FindNextFileA: {
+                auto found=c.find_handles.find(arg(0));
+                if(found==c.find_handles.end()) {c.r[EAX]=0;c.last_error=6;break;}
+                if(found->second.next_index>=found->second.entries.size()) {c.r[EAX]=0;c.last_error=18;break;}
+                try {
+                    write_find_data(c,arg(1),found->second.entries[found->second.next_index]);
+                    ++found->second.next_index;c.r[EAX]=1;c.last_error=0;
+                } catch(...) {c.r[EAX]=0;c.last_error=998;}
+                break;
+            }
+            case pe32::ApiId::FindClose: {
+                const bool closed=c.find_handles.erase(arg(0))!=0;
+                c.r[EAX]=closed?1u:0u;c.last_error=closed?0u:6u;
                 break;
             }
             case pe32::ApiId::SetEndOfFile: {
@@ -1329,7 +1407,7 @@ bool winApiOk=win_cpu.halted&&qpf==10000000ull&&qpc>=1250000ull&&qpc<1250010ull&
  dpush(0x60015120);dynamic_code.push_back(0x53);demit_call(0x7FFE0810u);dynamic_code.push_back(0x89);dynamic_code.push_back(0xC6);dynamic_code.push_back(0xFF);dynamic_code.push_back(0xD6);dynamic_code.push_back(0xF4);
  dynamic_space.map(0x60015000,dynamic_code);Cpu dynamic_cpu;dynamic_cpu.guest=&dynamic_space;dynamic_cpu.api_bindings=&dynamic_apis;dynamic_cpu.stack_low=0x70000000;dynamic_cpu.stack_high=0x70010000;dynamic_cpu.r[ESP]=0x70010000;dynamic_cpu.eip=0x60015000;run(dynamic_cpu,64);
  bool dynamicApiOk=dynamic_cpu.halted&&dynamic_cpu.r[EBX]==0x76000000u&&dynamic_cpu.r[ESI]>=0x7FFE1000u&&dynamic_cpu.r[EAX]==16&&dynamic_cpu.tick_counter==16&&dynamic_apis.size()==4&&dynamic_apis.back().name=="GetTickCount";
- const std::vector<std::string> dynamic_catalog={"memcpy","memmove","memset","memcmp","strlen","strcpy","strcmp","malloc","calloc","realloc","free","DeleteFileA","CreateDirectoryA","RemoveDirectoryA","MoveFileA","CopyFileA","SetFilePointer","SetEndOfFile","FlushFileBuffers","GetFileType","GetFileSizeEx","GetFullPathNameA","GetCurrentDirectoryA","SetCurrentDirectoryA","GetEnvironmentVariableA","SetEnvironmentVariableA","GetCommandLineA","GetModuleFileNameA","GetModuleHandleA","GetProcessHeap","LoadLibraryA","GetProcAddress","FreeLibrary","FormatMessageW","LocalFree","CreateHardLinkW","GetACP","GetOEMCP","GetUserDefaultLCID","GetSystemDefaultLCID","GetUserDefaultLangID","GetSystemDefaultLangID","GetConsoleCP","GetConsoleOutputCP","IsProcessorFeaturePresent","GetNativeSystemInfo","GetProcessId","GetThreadId","GetExitCodeProcess","GetExitCodeThread","CreateEventA","SetEvent","ResetEvent","CreateMutexA","ReleaseMutex","CreateSemaphoreA","ReleaseSemaphore","WaitForSingleObject","WaitForMultipleObjects"};
+ const std::vector<std::string> dynamic_catalog={"memcpy","memmove","memset","memcmp","strlen","strcpy","strcmp","malloc","calloc","realloc","free","DeleteFileA","CreateDirectoryA","RemoveDirectoryA","MoveFileA","CopyFileA","FindFirstFileA","FindNextFileA","FindClose","SetFilePointer","SetEndOfFile","FlushFileBuffers","GetFileType","GetFileSizeEx","GetFullPathNameA","GetCurrentDirectoryA","SetCurrentDirectoryA","GetEnvironmentVariableA","SetEnvironmentVariableA","GetCommandLineA","GetModuleFileNameA","GetModuleHandleA","GetProcessHeap","LoadLibraryA","GetProcAddress","FreeLibrary","FormatMessageW","LocalFree","CreateHardLinkW","GetACP","GetOEMCP","GetUserDefaultLCID","GetSystemDefaultLCID","GetUserDefaultLangID","GetSystemDefaultLangID","GetConsoleCP","GetConsoleOutputCP","IsProcessorFeaturePresent","GetNativeSystemInfo","GetProcessId","GetThreadId","GetExitCodeProcess","GetExitCodeThread","CreateEventA","SetEvent","ResetEvent","CreateMutexA","ReleaseMutex","CreateSemaphoreA","ReleaseSemaphore","WaitForSingleObject","WaitForMultipleObjects"};
  bool dynamicCatalogOk=true;for(const auto& name:dynamic_catalog){pe32::ApiBinding candidate;if(!make_dynamic_api(name,0x7FFE2000u,candidate)||candidate.name!=name)dynamicCatalogOk=false;if(name=="memcpy"||name=="malloc"||name=="free")if(candidate.callee_cleanup)dynamicCatalogOk=false;}
 
  // Regression: CRT cdecl calls, memory/string helpers and malloc/free.

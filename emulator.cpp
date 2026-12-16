@@ -671,7 +671,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
   cpu.module_path="C:\\Game\\selected.exe";
   cpu.command_line="\"C:\\Game\\selected.exe\"";
   cpu.current_directory="C:\\Game";
-  const uint32_t budget=1000000u
+  const uint32_t budget=1000000u;
   const uint32_t executed=run(cpu,budget);
   std::ostringstream out;
   out<<"PRUEBA DE ARRANQUE PE32\n";

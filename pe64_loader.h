@@ -115,7 +115,8 @@ inline void apply_relocations(LoadedImage& image,uint64_t actual_base) {
         throw std::runtime_error("La imagen PE32+ necesita reubicación pero no tiene tabla");
     if(actual_base>std::numeric_limits<uint64_t>::max()-image.metadata.size_of_image)
         throw std::runtime_error("Base de reubicación PE32+ desbordada");
-    const __int128 delta=static_cast<__int128>(actual_base)-static_cast<__int128>(preferred);
+    const bool moving_up=actual_base>preferred;
+    const uint64_t delta=moving_up ? actual_base-preferred : preferred-actual_base;
     uint32_t offset=0;
     while(offset<image.metadata.reloc_size) {
         if(image.metadata.reloc_size-offset<8)
@@ -137,10 +138,16 @@ inline void apply_relocations(LoadedImage& image,uint64_t actual_base) {
             if(target>image.memory.size() || image.memory.size()-target<8)
                 throw std::runtime_error("Destino DIR64 fuera de imagen PE32+");
             const uint64_t original=uint64_t(u32(image.memory,target)) | (uint64_t(u32(image.memory,target+4))<<32);
-            const __int128 adjusted=static_cast<__int128>(original)+delta;
-            if(adjusted<0 || adjusted>std::numeric_limits<uint64_t>::max())
-                throw std::runtime_error("Valor DIR64 desbordado");
-            const uint64_t value=static_cast<uint64_t>(adjusted);
+            uint64_t value=0;
+            if(moving_up) {
+                if(original>std::numeric_limits<uint64_t>::max()-delta)
+                    throw std::runtime_error("Valor DIR64 desbordado");
+                value=original+delta;
+            } else {
+                if(original<delta)
+                    throw std::runtime_error("Valor DIR64 negativo tras reubicación");
+                value=original-delta;
+            }
             for(int i=0;i<8;i++) image.memory[target+size_t(i)]=uint8_t(value>>(i*8));
         }
         offset+=block_size;

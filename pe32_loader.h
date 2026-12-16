@@ -183,6 +183,7 @@ struct ApiBinding {
     uint32_t address=0;
     uint8_t argument_bytes=0;
     std::string name;
+    bool callee_cleanup=true;
 };
 static std::string lower_ascii(std::string value) {
     for (char& ch:value) if (ch>='A' && ch<='Z') ch=char(ch-'A'+'a');
@@ -261,6 +262,7 @@ static std::vector<ApiBinding> bind_imports(LoadedImage& image,uint32_t stub_bas
         else if (symbol.name=="GetProcAddress") {binding.id=ApiId::GetProcAddress;binding.argument_bytes=8;}
         else if (symbol.name=="FreeLibrary") {binding.id=ApiId::FreeLibrary;binding.argument_bytes=4;}
         else throw std::runtime_error("API Windows aún no implementada: "+symbol.name);
+        if(is_crt) binding.callee_cleanup=false;
         if (bindings.size()>(UINT32_MAX-stub_base-16u)/16u)
             throw std::runtime_error("Espacio de direcciones de stubs agotado");
         binding.address=stub_base+uint32_t(bindings.size())*16u;

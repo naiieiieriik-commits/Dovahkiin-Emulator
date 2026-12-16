@@ -1,4 +1,4 @@
-# Dovahkiin Emulator v7.5
+# Dovahkiin Emulator v8.1
 
 Proyecto Android experimental para construir un entorno propio de compatibilidad con ejecutables Windows x86 de 32 bits. El objetivo de referencia es The Elder Scrolls IV: Oblivion clásico.
 
@@ -129,3 +129,12 @@ El análisis por sí solo no ejecuta el EXE. La prueba de arranque intenta ejecu
 - Añade una prueba de ejecución para las ocho combinaciones de punteros de salida opcionales de `GetDiskFreeSpaceExW`.
 - Comprueba los valores de 64 bits escritos en cada salida y el rechazo de una ruta UTF-16 no mapeada.
 - La capacidad reportada sigue siendo virtual (8 GiB); no representa el almacenamiento real del teléfono ni demuestra que el instalador se ejecute.
+
+
+## v8.1 — Unicode UTF-16
+
+- Conversión correcta entre UTF-16 huésped y UTF-8 interno, incluidos pares sustitutos.
+- Rechazo de secuencias Unicode mal formadas y truncado seguro sin separar pares sustitutos.
+- GetLongPathNameW informa longitud en unidades UTF-16.
+- Pruebas de ida y vuelta con texto japonés y un carácter suplementario.
+- La escritura SAF y la extracción del instalador siguen pendientes.

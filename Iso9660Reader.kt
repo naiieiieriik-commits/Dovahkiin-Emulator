@@ -73,6 +73,66 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         return PeInfo(architecture, machine, magic, sections, u32(optional, 16))
     }
 
+    data class InstallerInfo(val family: String, val version: String?, val zlbCount: Int, val zlbOffsets: List<Long>, val externalSliceCount: Int, val hasLegacyLoaderMagic: Boolean)
+
+    /** Bounded streaming scan for Inno Setup markers; never loads the installer into RAM. */
+    fun inspectInstaller(entry: Entry): InstallerInfo {
+        if (entry.isDirectory) throw IllegalArgumentException("No se puede analizar una carpeta.")
+        val marker = "Inno Setup Setup Data".toByteArray(Charsets.US_ASCII)
+        val zlb = byteArrayOf(0x7A, 0x6C, 0x62, 0x1A)
+        val slice = "idska32".toByteArray(Charsets.US_ASCII) + byteArrayOf(0x1A)
+        val zlbOffsets = ArrayList<Long>()
+        var sliceCount = 0
+        var version: String? = null
+        var legacy = false
+        val chunkSize = 64 * 1024
+        val overlap = 256
+        var position = 0L
+        while (position < entry.size) {
+            val length = minOf((chunkSize + overlap).toLong(), entry.size - position).toInt()
+            val bytes = readEntryBytes(entry, position, length)
+            if (position == 0L && bytes.size >= 0x34) {
+                legacy = bytes[0x30] == 'I'.code.toByte() && bytes[0x31] == 'n'.code.toByte() &&
+                    bytes[0x32] == 'n'.code.toByte() && bytes[0x33] == 'o'.code.toByte()
+            }
+            if (version == null) {
+                val at = indexOf(bytes, marker)
+                if (at >= 0) {
+                    val start = at
+                    val end = (start until minOf(bytes.size, start + 96)).firstOrNull { bytes[it] == 0.toByte() } ?: minOf(bytes.size, start + 96)
+                    version = String(bytes, start, end - start, Charsets.US_ASCII).trim()
+                }
+            }
+            var i = 0
+            while (i <= bytes.size - 4) {
+                if (bytes[i] == zlb[0] && bytes[i+1] == zlb[1] && bytes[i+2] == zlb[2] && bytes[i+3] == zlb[3]) {
+                    val absolute = position + i
+                    if (absolute < entry.size && (zlbOffsets.isEmpty() || zlbOffsets.last() != absolute)) {
+                        if (zlbOffsets.size < 64) zlbOffsets.add(absolute)
+                    }
+                }
+                if (i <= bytes.size - 8 && slice.indices.all { bytes[i+it] == slice[it] }) sliceCount++
+                i++
+            }
+            position += chunkSize.toLong()
+        }
+        val family = when {
+            version != null || legacy || zlbOffsets.isNotEmpty() || sliceCount > 0 -> "Inno Setup (indicadores encontrados)"
+            else -> "Formato Inno Setup no confirmado"
+        }
+        return InstallerInfo(family, version, zlbOffsets.size, zlbOffsets, sliceCount, legacy)
+    }
+
+    private fun indexOf(data: ByteArray, pattern: ByteArray): Int {
+        if (pattern.isEmpty() || data.size < pattern.size) return -1
+        for (i in 0..data.size - pattern.size) {
+            var match = true
+            for (j in pattern.indices) if (data[i+j] != pattern[j]) { match = false; break }
+            if (match) return i
+        }
+        return -1
+    }
+
     /** Parses PE32 import descriptors and thunk names directly from the ISO, with strict bounds. */
     fun inspectPeImports(entry: Entry): ImportReport {
         val info = inspectPe(entry) ?: throw IllegalArgumentException("El archivo no contiene una cabecera PE válida.")

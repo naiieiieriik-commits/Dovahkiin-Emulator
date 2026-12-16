@@ -433,6 +433,15 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                                                 buildString {
                                                     append("ARCHIVO: ${chosen.path}\n")
                                                     append("PE32 x86-32 · secciones: ${info.sections} · Entry RVA: 0x${info.entryRva.toString(16)}\n")
+                                                    if (chosen.path.substringAfterLast('/').equals("Setup.exe", true)) {
+                                                        val installer = reader.inspectInstaller(current)
+                                                        append("INSTALADOR: ${installer.family}\n")
+                                                        append("Versión detectada: ${installer.version ?: "no identificada"}\n")
+                                                        append("Bloques zlb localizados: ${installer.zlbCount} · archivos de datos externos: ${installer.externalSliceCount}\n")
+                                                        append("Loader antiguo Inno: ${installer.hasLegacyLoaderMagic}\n")
+                                                        if (installer.zlbOffsets.isNotEmpty()) append("Primeros offsets zlb: ${installer.zlbOffsets.joinToString { "0x${it.toString(16)}" }}\n")
+                                                        append("Nota: detección estructural; aún no descomprime ni extrae archivos.\n")
+                                                    }
                                                     append("DLL importadas: ${imports.dllCount} · símbolos: ${imports.symbolCount}\n")
                                                     append("Memoria usada para análisis: bloques pequeños; EXE completo no cargado.\n\n")
                                                     append(imports.details.joinToString("\n"))

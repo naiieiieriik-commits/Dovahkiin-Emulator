@@ -715,7 +715,7 @@ case pe32::ApiId::GetSystemInfo:{uint32_t output=arg0;if(!c.guest||!output||outp
                 break;
             }
         }
-        if (api.argument_bytes) {
+        if (api.argument_bytes && api.callee_cleanup) {
             if (api.argument_bytes>UINT32_MAX-c.r[ESP]) throw std::runtime_error("Limpieza de argumentos API desbordada");
             c.r[ESP]+=api.argument_bytes;
             if(c.guest&&(c.r[ESP]<c.stack_low||c.r[ESP]>c.stack_high))

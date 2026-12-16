@@ -177,7 +177,7 @@ static std::vector<ImportSymbol> parse_imports(const LoadedImage& image) {
     if (!terminated) throw std::runtime_error("Directorio de importaciones sin descriptor nulo");
     return result;
 }
-enum class ApiId { MsvcrtMemcpy, MsvcrtMemmove, MsvcrtMemset, MsvcrtMemcmp, MsvcrtStrlen, MsvcrtStrcpy, MsvcrtStrcmp, MsvcrtMalloc, MsvcrtCalloc, MsvcrtRealloc, MsvcrtFree, GetTickCount, GetCurrentProcessId, GetCurrentThreadId, GetLastError, SetLastError, ExitProcess, VirtualAlloc, VirtualFree, CreateFileA, ReadFile, WriteFile, CloseHandle, SetFilePointer, GetFileSize, DeleteFileA, GetFileAttributesA, SetEndOfFile, FlushFileBuffers, GetProcessHeap, HeapAlloc, HeapFree, HeapSize, GetCurrentDirectoryA, SetCurrentDirectoryA, GetEnvironmentVariableA, SetEnvironmentVariableA, GetCommandLineA, GetModuleFileNameA, GetModuleHandleA, GetFileType, GetFileSizeEx, GetFullPathNameA, Sleep, QueryPerformanceCounter, QueryPerformanceFrequency, GetTickCount64, GetSystemTimeAsFileTime, IsDebuggerPresent, GetCurrentProcess, GetCurrentThread, GetSystemInfo, GetVersion, GetACP, GetOEMCP, GetUserDefaultLCID, GetSystemDefaultLCID, GetUserDefaultLangID, GetSystemDefaultLangID, GetConsoleCP, GetConsoleOutputCP, IsProcessorFeaturePresent, FormatMessageW, LocalFree, CreateHardLinkW, LoadLibraryA, GetProcAddress, FreeLibrary };
+enum class ApiId { MsvcrtMemcpy, MsvcrtMemmove, MsvcrtMemset, MsvcrtMemcmp, MsvcrtStrlen, MsvcrtStrcpy, MsvcrtStrcmp, MsvcrtMalloc, MsvcrtCalloc, MsvcrtRealloc, MsvcrtFree, GetTickCount, GetCurrentProcessId, GetCurrentThreadId, GetLastError, SetLastError, ExitProcess, VirtualAlloc, VirtualFree, CreateFileA, ReadFile, WriteFile, CloseHandle, SetFilePointer, GetFileSize, DeleteFileA, GetFileAttributesA, SetEndOfFile, FlushFileBuffers, GetProcessHeap, HeapAlloc, HeapFree, HeapSize, GetCurrentDirectoryA, SetCurrentDirectoryA, GetEnvironmentVariableA, SetEnvironmentVariableA, GetCommandLineA, GetModuleFileNameA, GetModuleHandleA, GetFileType, GetFileSizeEx, GetFullPathNameA, Sleep, QueryPerformanceCounter, QueryPerformanceFrequency, GetTickCount64, GetSystemTimeAsFileTime, IsDebuggerPresent, GetCurrentProcess, GetCurrentThread, GetSystemInfo, GetNativeSystemInfo, GetProcessId, GetThreadId, GetExitCodeProcess, GetExitCodeThread, GetVersion, GetACP, GetOEMCP, GetUserDefaultLCID, GetSystemDefaultLCID, GetUserDefaultLangID, GetSystemDefaultLangID, GetConsoleCP, GetConsoleOutputCP, IsProcessorFeaturePresent, FormatMessageW, LocalFree, CreateHardLinkW, LoadLibraryA, GetProcAddress, FreeLibrary };
 struct ApiBinding {
     ApiId id;
     uint32_t address=0;
@@ -254,6 +254,11 @@ static std::vector<ApiBinding> bind_imports(LoadedImage& image,uint32_t stub_bas
         else if (symbol.name=="GetCurrentProcess") binding.id=ApiId::GetCurrentProcess;
         else if (symbol.name=="GetCurrentThread") binding.id=ApiId::GetCurrentThread;
         else if (symbol.name=="GetSystemInfo") {binding.id=ApiId::GetSystemInfo;binding.argument_bytes=4;}
+        else if (symbol.name=="GetNativeSystemInfo") {binding.id=ApiId::GetNativeSystemInfo;binding.argument_bytes=4;}
+        else if (symbol.name=="GetProcessId") {binding.id=ApiId::GetProcessId;binding.argument_bytes=4;}
+        else if (symbol.name=="GetThreadId") {binding.id=ApiId::GetThreadId;binding.argument_bytes=4;}
+        else if (symbol.name=="GetExitCodeProcess") {binding.id=ApiId::GetExitCodeProcess;binding.argument_bytes=8;}
+        else if (symbol.name=="GetExitCodeThread") {binding.id=ApiId::GetExitCodeThread;binding.argument_bytes=8;}
         else if (symbol.name=="GetVersion") binding.id=ApiId::GetVersion;
         else if (symbol.name=="GetACP") binding.id=ApiId::GetACP;
         else if (symbol.name=="GetOEMCP") binding.id=ApiId::GetOEMCP;

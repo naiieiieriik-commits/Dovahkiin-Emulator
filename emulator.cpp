@@ -494,11 +494,18 @@ case pe32::ApiId::GetLongPathNameW:{
  } catch(...){c.r[EAX]=0;c.last_error=87;} break;
 }
 case pe32::ApiId::GetDiskFreeSpaceExW:{
- uint32_t available=arg(1),total=arg(2),freeBytes=arg(3);
- try {const uint64_t capacity=8ull*1024ull*1024ull*1024ull;
-  if(!c.guest||!available||!total||!freeBytes) {c.r[EAX]=0;c.last_error=87;break;}
-  for(uint32_t ptr:{available,total,freeBytes}) if(uint64_t(ptr)+8u>uint64_t(UINT32_MAX)+1u) throw std::runtime_error("buffer");
-  for(uint32_t ptr:{available,total,freeBytes}) {c.guest->write32(ptr,uint32_t(capacity));c.guest->write32(ptr+4,uint32_t(capacity>>32));}
+ uint32_t directory=arg(0),available=arg(1),total=arg(2),freeBytes=arg(3);
+ try {
+  if(!c.guest) throw std::runtime_error("guest memory unavailable");
+  if(directory) (void)guest_wide_string(c,directory,1024);
+  const uint64_t capacity=8ull*1024ull*1024ull*1024ull;
+  for(uint32_t ptr:{available,total,freeBytes}) {
+   if(ptr && uint64_t(ptr)+7u>uint64_t(UINT32_MAX)) throw std::runtime_error("output buffer overflow");
+  }
+  for(uint32_t ptr:{available,total,freeBytes}) if(ptr) {
+   c.guest->write32(ptr,uint32_t(capacity));
+   c.guest->write32(ptr+4u,uint32_t(capacity>>32));
+  }
   c.r[EAX]=1;c.last_error=0;
  } catch(...){c.r[EAX]=0;c.last_error=998;} break;
 }

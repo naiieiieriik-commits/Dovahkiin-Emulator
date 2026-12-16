@@ -114,3 +114,11 @@ El análisis por sí solo no ejecuta el EXE. La prueba de arranque intenta ejecu
 - Se conserva el análisis PE32+ y las reubicaciones AMD64 DIR64. Esta versión no ejecuta código x86-64.
 - La revisión de Skyrim se usa como referencia arquitectónica: intérprete x86 separado de los servicios Windows, capa de APIs explícita y separación entre CPU, gráficos, audio y entrada. No se copia código de esa APK.
 - No se añade una falsa implementación de Direct3D 9: el renderizador D3D9→OpenGL ES requiere una capa COM amplia y debe desarrollarse y probarse como subsistema independiente.
+
+
+## v7.9 — corrección de GetDiskFreeSpaceExW
+
+- Respeta que los tres punteros de salida de `GetDiskFreeSpaceExW` son opcionales y solo escribe en los buffers proporcionados.
+- Valida la ruta UTF-16 cuando se proporciona y comprueba desbordamientos de direcciones antes de escribir los valores de 64 bits.
+- El espacio disponible sigue siendo un valor virtual fijo de 8 GiB; no representa el almacenamiento real del teléfono ni del árbol de archivos SAF.
+- Esta corrección mejora compatibilidad del instalador, pero no significa que el instalador o el juego ya se ejecuten.

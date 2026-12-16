@@ -108,6 +108,45 @@ inline LoadedImage map_image(const std::vector<uint8_t>& file) {
         std::memcpy(out.memory.data()+s.virtual_address,file.data()+s.raw_offset,s.raw_size);
     return out;
 }
+inline void apply_relocations(LoadedImage& image,uint64_t actual_base) {
+    const uint64_t preferred=image.metadata.image_base;
+    if(actual_base==preferred) return;
+    if(!image.metadata.reloc_rva || !image.metadata.reloc_size)
+        throw std::runtime_error("La imagen PE32+ necesita reubicación pero no tiene tabla");
+    if(actual_base>std::numeric_limits<uint64_t>::max()-image.metadata.size_of_image)
+        throw std::runtime_error("Base de reubicación PE32+ desbordada");
+    const __int128 delta=static_cast<__int128>(actual_base)-static_cast<__int128>(preferred);
+    uint32_t offset=0;
+    while(offset<image.metadata.reloc_size) {
+        if(image.metadata.reloc_size-offset<8)
+            throw std::runtime_error("Bloque de reubicación PE32+ truncado");
+        const uint32_t block=image.metadata.reloc_rva+offset;
+        const uint32_t page=u32(image.memory,block);
+        const uint32_t block_size=u32(image.memory,block+4);
+        if(block_size<8 || (block_size&1u) || block_size>image.metadata.reloc_size-offset)
+            throw std::runtime_error("Tamaño de bloque de reubicación PE32+ inválido");
+        if(page==0 && block_size==8) { offset+=block_size; break; }
+        for(uint32_t p=8;p<block_size;p+=2) {
+            const uint16_t item=u16(image.memory,block+p);
+            const uint16_t type=item>>12;
+            const uint16_t within=item&0x0FFFu;
+            if(type==0) continue;
+            if(type!=10) throw std::runtime_error("Tipo de reubicación PE32+ no compatible (solo DIR64)");
+            if(page>UINT32_MAX-within) throw std::runtime_error("RVA de reubicación PE32+ desbordado");
+            const uint32_t target=page+within;
+            if(target>image.memory.size() || image.memory.size()-target<8)
+                throw std::runtime_error("Destino DIR64 fuera de imagen PE32+");
+            const uint64_t original=image_u64(image,target);
+            const __int128 adjusted=static_cast<__int128>(original)+delta;
+            if(adjusted<0 || adjusted>std::numeric_limits<uint64_t>::max())
+                throw std::runtime_error("Valor DIR64 desbordado");
+            const uint64_t value=static_cast<uint64_t>(adjusted);
+            for(int i=0;i<8;i++) image.memory[target+size_t(i)]=uint8_t(value>>(i*8));
+        }
+        offset+=block_size;
+    }
+    image.metadata.image_base=actual_base;
+}
 inline uint64_t image_u64(const LoadedImage& image,uint32_t rva) {
     if(rva>image.memory.size() || image.memory.size()-rva<8)
         throw std::runtime_error("Lectura thunk PE32+ fuera de imagen");
@@ -179,18 +218,23 @@ inline bool self_test() {
         const size_t opt=0x98;
         w16(opt,0x020B);w32(opt+16,0x1000);w64(opt+24,0x0000000140000000ull);
         w32(opt+32,0x1000);w32(opt+36,0x200);w32(opt+56,0x2000);w32(opt+60,0x200);
-        w32(opt+108,16);
+        w32(opt+108,16);w32(opt+152,0x1000);w32(opt+156,12);
         const size_t section=opt+0xF0;
         const char name[5]={'.','t','e','x','t'};
         for(size_t i=0;i<5;i++)file[section+i]=uint8_t(name[i]);
         w32(section+8,0x100);w32(section+12,0x1000);w32(section+16,0x200);
         w32(section+20,0x200);w32(section+36,0x60000020u);
+        w32(0x200,0x1000);w32(0x204,12);w16(0x208,0xA020);w16(0x20A,0);
+        w64(0x220,0x0000000140001234ull);
         const Image meta=parse(file);
-        const LoadedImage mapped=map_image(file);
+        LoadedImage mapped=map_image(file);
         const auto imports=parse_imports(mapped);
         if(meta.image_base!=0x0000000140000000ull || meta.entry_rva!=0x1000 ||
            meta.section_count!=1 || mapped.memory.size()!=0x2000 || !imports.empty())
             return false;
+        apply_relocations(mapped,0x0000000140100000ull);
+        if(mapped.metadata.image_base!=0x0000000140100000ull ||
+           image_u64(mapped,0x1020)!=0x0000000140101234ull) return false;
         bool rejected=false;
         try { (void)parse(std::vector<uint8_t>{'M','Z'}); }
         catch(...) { rejected=true; }

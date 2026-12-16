@@ -1757,7 +1757,7 @@ bool winApiOk=win_cpu.halted&&qpf==10000000ull&&qpc>=1250000ull&&qpc<1250010ull&
  dpush(0x60015120);dynamic_code.push_back(0x53);demit_call(0x7FFE0810u);dynamic_code.push_back(0x89);dynamic_code.push_back(0xC6);dynamic_code.push_back(0xFF);dynamic_code.push_back(0xD6);dynamic_code.push_back(0xF4);
  dynamic_space.map(0x60015000,dynamic_code);Cpu dynamic_cpu;dynamic_cpu.guest=&dynamic_space;dynamic_cpu.api_bindings=&dynamic_apis;dynamic_cpu.stack_low=0x70000000;dynamic_cpu.stack_high=0x70010000;dynamic_cpu.r[ESP]=0x70010000;dynamic_cpu.eip=0x60015000;run(dynamic_cpu,64);
  bool dynamicApiOk=dynamic_cpu.halted&&dynamic_cpu.r[EBX]==0x76000000u&&dynamic_cpu.r[ESI]>=0x7FFE1000u&&dynamic_cpu.r[EAX]==16&&dynamic_cpu.tick_counter==16&&dynamic_apis.size()==4&&dynamic_apis.back().name=="GetTickCount";
- const std::vector<std::string> dynamic_catalog={"memcpy","memmove","memset","memcmp","strlen","strcpy","strcmp","malloc","calloc","realloc","free","DeleteFileA","CreateDirectoryA","RemoveDirectoryA","MoveFileA","CopyFileA","FindFirstFileA","FindNextFileA","FindClose","SetFilePointer","SetEndOfFile","FlushFileBuffers","GetFileType","GetFileSizeEx","GetFullPathNameA","GetCurrentDirectoryA","SetCurrentDirectoryA","GetEnvironmentVariableA","SetEnvironmentVariableA","GetCommandLineA","GetModuleFileNameA","GetModuleHandleA","GetProcessHeap","LoadLibraryA","GetProcAddress","FreeLibrary","FormatMessageW","LocalFree","CreateHardLinkW","GetACP","GetOEMCP","GetUserDefaultLCID","GetSystemDefaultLCID","GetUserDefaultLangID","GetSystemDefaultLangID","GetConsoleCP","GetConsoleOutputCP","IsProcessorFeaturePresent","GetNativeSystemInfo","GetProcessId","GetThreadId","GetExitCodeProcess","GetExitCodeThread","CreateEventA","SetEvent","ResetEvent","CreateMutexA","ReleaseMutex","CreateSemaphoreA","ReleaseSemaphore","WaitForSingleObject","WaitForMultipleObjects"};
+ const std::vector<std::string> dynamic_catalog={"memcpy","memmove","memset","memcmp","strlen","strcpy","strcmp","malloc","calloc","realloc","free","DeleteFileA","CreateDirectoryA","RemoveDirectoryA","MoveFileA","CopyFileA","FindFirstFileA","FindNextFileA","FindClose","SetFilePointer","SetEndOfFile","FlushFileBuffers","GetFileType","GetFileSizeEx","GetFullPathNameA","GetCurrentDirectoryA","SetCurrentDirectoryA","GetEnvironmentVariableA","SetEnvironmentVariableA","GetCommandLineA","GetModuleFileNameA","GetModuleHandleA","GetProcessHeap","LoadLibraryA","GetProcAddress","FreeLibrary","FormatMessageW","LocalFree","CreateHardLinkW","GetACP","GetOEMCP","GetUserDefaultLCID","GetSystemDefaultLCID","GetUserDefaultLangID","GetSystemDefaultLangID","GetConsoleCP","GetConsoleOutputCP","IsProcessorFeaturePresent","GetNativeSystemInfo","GetProcessId","GetThreadId","GetExitCodeProcess","GetExitCodeThread","CreateEventA","SetEvent","ResetEvent","CreateMutexA","ReleaseMutex","CreateSemaphoreA","ReleaseSemaphore","WaitForSingleObject","WaitForMultipleObjects","CreateFileW","DeleteFileW","GetFileAttributesW","CreateDirectoryW","RemoveDirectoryW","GetCurrentDirectoryW","SetCurrentDirectoryW","GetEnvironmentVariableW","SetEnvironmentVariableW","GetModuleFileNameW","GetFullPathNameW"};
  bool dynamicCatalogOk=true;for(const auto& name:dynamic_catalog){pe32::ApiBinding candidate;if(!make_dynamic_api(name,0x7FFE2000u,candidate)||candidate.name!=name)dynamicCatalogOk=false;if(name=="memcpy"||name=="malloc"||name=="free")if(candidate.callee_cleanup)dynamicCatalogOk=false;}
 
  // Regression: GetDiskFreeSpaceExW accepts every combination of optional output pointers.
@@ -1794,6 +1794,23 @@ bool winApiOk=win_cpu.halted&&qpf==10000000ull&&qpc>=1250000ull&&qpc<1250010ull&
 
  // UTF-16 Unicode round-trip and surrogate-safe truncation regression.
  bool utf16UnicodeOk=false;try{const std::string sample="Oblivion-日本-\xF0\x9F\x90\x89";auto units=utf8_to_utf16(sample);utf16UnicodeOk=utf16_to_utf8(units)==sample&&units.size()==14u;pe32::GuestAddressSpace ws;ws.map(0x71000000u,std::vector<uint8_t>(0x1000,0));Cpu wc;wc.guest=&ws;guest_write_wide_string(wc,0x71000100u,sample,32);utf16UnicodeOk=utf16UnicodeOk&&guest_wide_string(wc,0x71000100u,32)==sample;guest_write_wide_string(wc,0x71000200u,sample,10);utf16UnicodeOk=utf16UnicodeOk&&guest_wide_string(wc,0x71000200u,10)=="Oblivion-";}catch(...){utf16UnicodeOk=false;}
+ // Unicode Win32 environment regression: W APIs use UTF-16 code units and WCHAR capacities.
+ bool wideEnvironmentOk=false;
+ try {
+  pe32::GuestAddressSpace ws;ws.map(0x70000000u,std::vector<uint8_t>(0x4000,0));
+  Cpu wc;wc.guest=&ws;wc.stack_low=0x70000000u;wc.stack_high=0x70004000u;wc.r[ESP]=0x70001000u;
+  std::vector<pe32::ApiBinding> wideApis={{pe32::ApiId::SetEnvironmentVariableW,0x7FFE3100u,8,"SetEnvironmentVariableW"},{pe32::ApiId::GetEnvironmentVariableW,0x7FFE3110u,12,"GetEnvironmentVariableW"}};
+  wc.api_bindings=&wideApis;
+  const uint16_t key[]={u'T',u'E',u'M',u'P',u'_','D',u'V',u'K',0};
+  const uint16_t value[]={u'C',u':',u'\\',u'G',u'a',u'm',u'e',u'_',u'測',0};
+  for(uint32_t i=0;i<9;i++){ws.write8(0x70000100u+i*2u,uint8_t(key[i]));ws.write8(0x70000101u+i*2u,uint8_t(key[i]>>8));}
+  for(uint32_t i=0;i<10;i++){ws.write8(0x70000140u+i*2u,uint8_t(value[i]));ws.write8(0x70000141u+i*2u,uint8_t(value[i]>>8));}
+  ws.write32(0x70001000u,0x70000100u);ws.write32(0x70001004u,0x70000140u);wc.eip=0x7FFE3100u;
+  bool setOk=dispatch_api(wc)&&wc.r[EAX]==1u&&wc.last_error==0u;
+  ws.write32(0x70001000u,0x70000100u);ws.write32(0x70001004u,0x70000200u);ws.write32(0x70001008u,32u);wc.eip=0x7FFE3110u;
+  bool getOk=dispatch_api(wc)&&wc.r[EAX]==9u&&wc.last_error==0u;
+  wideEnvironmentOk=setOk&&getOk&&guest_wide_string(wc,0x70000200u,32)=="C:\\Game_測";
+ }catch(...){wideEnvironmentOk=false;}
  // Regression: CRT cdecl calls, memory/string helpers and malloc/free.
  std::vector<pe32::ApiBinding> crt_apis={
   {pe32::ApiId::MsvcrtMemset,0x7FFE3000u,12,"memset",false},

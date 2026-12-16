@@ -802,6 +802,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
      for(size_t i=0;i<shown;i++) report64<<" • "<<unresolved64[i]<<"\n";
      if(unresolved64.size()>shown) report64<<" • ... y "<<(unresolved64.size()-shown)<<" más\n";
     }
+    report64<<"Prueba interna del lector PE32+: "<<(pe64::self_test()?"OK":"FALLO")<<"\n";
     report64<<"RESULTADO: PE32+ válido; formato, secciones e importaciones analizados.\n";
     report64<<"EJECUCIÓN: NO DISPONIBLE. Este análisis no carga DLL, no enlaza APIs x64 y no ejecuta el programa.";
     const std::string text64=report64.str();

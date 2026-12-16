@@ -111,8 +111,19 @@ static std::string canonical_game_path(const std::string& input) {
     return output;
 }
 static bool make_dynamic_api(const std::string& name,uint32_t address,pe32::ApiBinding& out) {
- out.address=address;out.name=name;out.argument_bytes=0;
- if(name=="GetTickCount")out.id=pe32::ApiId::GetTickCount;
+ out.address=address;out.name=name;out.argument_bytes=0;out.callee_cleanup=true;
+ if(name=="memcpy"){out.id=pe32::ApiId::MsvcrtMemcpy;out.argument_bytes=12;out.callee_cleanup=false;}
+ else if(name=="memmove"){out.id=pe32::ApiId::MsvcrtMemmove;out.argument_bytes=12;out.callee_cleanup=false;}
+ else if(name=="memset"){out.id=pe32::ApiId::MsvcrtMemset;out.argument_bytes=12;out.callee_cleanup=false;}
+ else if(name=="memcmp"){out.id=pe32::ApiId::MsvcrtMemcmp;out.argument_bytes=12;out.callee_cleanup=false;}
+ else if(name=="strlen"){out.id=pe32::ApiId::MsvcrtStrlen;out.argument_bytes=4;out.callee_cleanup=false;}
+ else if(name=="strcpy"){out.id=pe32::ApiId::MsvcrtStrcpy;out.argument_bytes=8;out.callee_cleanup=false;}
+ else if(name=="strcmp"){out.id=pe32::ApiId::MsvcrtStrcmp;out.argument_bytes=8;out.callee_cleanup=false;}
+ else if(name=="malloc"){out.id=pe32::ApiId::MsvcrtMalloc;out.argument_bytes=4;out.callee_cleanup=false;}
+ else if(name=="calloc"){out.id=pe32::ApiId::MsvcrtCalloc;out.argument_bytes=8;out.callee_cleanup=false;}
+ else if(name=="realloc"){out.id=pe32::ApiId::MsvcrtRealloc;out.argument_bytes=8;out.callee_cleanup=false;}
+ else if(name=="free"){out.id=pe32::ApiId::MsvcrtFree;out.argument_bytes=4;out.callee_cleanup=false;}
+ else if(name=="GetTickCount")out.id=pe32::ApiId::GetTickCount;
  else if(name=="Sleep"){out.id=pe32::ApiId::Sleep;out.argument_bytes=4;}
  else if(name=="GetTickCount64")out.id=pe32::ApiId::GetTickCount64;
  else if(name=="QueryPerformanceCounter"){out.id=pe32::ApiId::QueryPerformanceCounter;out.argument_bytes=4;}
@@ -313,10 +324,14 @@ static bool dispatch_api(Cpu& c) {
                     if(slash!=std::string::npos)library=library.substr(slash+1);
                     if(library=="kernel32.dll"){c.r[EAX]=0x76000000u;c.last_error=0;}
                     else if(library=="kernelbase.dll"){c.r[EAX]=0x77000000u;c.last_error=0;}
-                    else {c.r[EAX]=0;c.last_error=126;}}
+                    else if(library=="msvcrt.dll"||library=="msvcr71.dll"||library=="msvcr80.dll"||
+                            library=="msvcr90.dll"||library=="msvcr100.dll"||library=="msvcr110.dll"||
+                            library=="msvcr120.dll"||library=="msvcr140.dll"||library=="ucrtbase.dll"){
+                        c.r[EAX]=0x75000000u;c.last_error=0;
+                    } else {c.r[EAX]=0;c.last_error=126;}}
                 catch(...){c.r[EAX]=0;c.last_error=87;}break;
             }
-            case pe32::ApiId::FreeLibrary: {uint32_t module=arg0;c.r[EAX]=(module==0x76000000u||module==0x77000000u)?1u:0u;c.last_error=c.r[EAX]?0u:126u;break;}
+            case pe32::ApiId::FreeLibrary: {uint32_t module=arg0;c.r[EAX]=(module==0x76000000u||module==0x77000000u||module==0x75000000u)?1u:0u;c.last_error=c.r[EAX]?0u:126u;break;}
             case pe32::ApiId::LocalFree: { uint32_t address=arg0; c.r[EAX]=0; c.last_error=0; (void)address; break; }
             case pe32::ApiId::CreateHardLinkW: {
                 // SAF/virtual files are not backed by a shared inode yet. Fail with
@@ -365,7 +380,7 @@ static bool dispatch_api(Cpu& c) {
             }
             case pe32::ApiId::GetProcAddress: {
                 uint32_t module=arg(0),name_ptr=arg(1);
-                if(module!=0x76000000u&&module!=0x77000000u){c.r[EAX]=0;c.last_error=126;break;}
+                if(module!=0x76000000u&&module!=0x77000000u&&module!=0x75000000u){c.r[EAX]=0;c.last_error=126;break;}
                 if(name_ptr<=0xFFFFu){c.r[EAX]=0;c.last_error=127;break;}
                 try {std::string name=guest_string(c,name_ptr);uint32_t address=0;
                     for(const auto& candidate:*c.api_bindings)if(candidate.name==name){address=candidate.address;break;}

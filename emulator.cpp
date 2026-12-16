@@ -1709,8 +1709,9 @@ bool winApiOk=win_cpu.halted&&qpf==10000000ull&&qpc>=1250000ull&&qpc<1250010ull&
  };
  pe32::GuestAddressSpace user32_space;user32_space.map(0x60016000u,std::vector<uint8_t>(0x1000,0));user32_space.map(0x70000000u,std::vector<uint8_t>(0x10000,0));user32_space.map(0x71000000u,std::vector<uint8_t>(0x100,0));
  std::vector<uint8_t> user32_code;
- auto u32push=[&](uint32_t v){user32_code.push_back(0x68);emit32(user32_code,v);};
- auto u32call=[&](uint32_t target){emit_call(user32_code,0x60016000u,target);};
+ auto u32emit32=[&](uint32_t v){for(int k=0;k<4;k++)user32_code.push_back(uint8_t(v>>(8*k)));};
+ auto u32push=[&](uint32_t v){user32_code.push_back(0x68);u32emit32(v);};
+ auto u32call=[&](uint32_t target){uint32_t next=0x60016000u+uint32_t(user32_code.size())+5u;user32_code.push_back(0xE8);u32emit32(target-next);};
  u32call(0x7FFE0900u);user32_code.push_back(0x89);user32_code.push_back(0xC3);
  u32push(0x10000u);u32call(0x7FFE0910u);user32_code.push_back(0x89);user32_code.push_back(0xC6);
  u32push(0x71000000u);u32push(0x10000u);u32call(0x7FFE0920u);user32_code.push_back(0x89);user32_code.push_back(0xC7);

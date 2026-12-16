@@ -153,7 +153,7 @@ static bool make_dynamic_api(const std::string& name,uint32_t address,pe32::ApiB
  else if(name=="calloc"){out.id=pe32::ApiId::MsvcrtCalloc;out.argument_bytes=8;out.callee_cleanup=false;}
  else if(name=="realloc"){out.id=pe32::ApiId::MsvcrtRealloc;out.argument_bytes=8;out.callee_cleanup=false;}
  else if(name=="free"){out.id=pe32::ApiId::MsvcrtFree;out.argument_bytes=4;out.callee_cleanup=false;}
- else if(name=="GetCPInfo"){out.id=pe32::ApiId::GetCPInfo;out.argument_bytes=8;}
+ else if(name=="GetCPInfo"){out.id=pe32::ApiId::GetCPInfo;out.argument_bytes=8;}\n else if(name=="InitCommonControls"){out.id=pe32::ApiId::InitCommonControls;out.argument_bytes=0;}
  else if(name=="GetTickCount")out.id=pe32::ApiId::GetTickCount;
  else if(name=="Sleep"){out.id=pe32::ApiId::Sleep;out.argument_bytes=4;}
  else if(name=="GetTickCount64")out.id=pe32::ApiId::GetTickCount64;
@@ -413,7 +413,7 @@ static bool dispatch_api(Cpu& c) {
                 catch(...) {c.last_error=87;}
                 break;
             }
-            case pe32::ApiId::RegOpenKeyExW: {
+            case pe32::ApiId::InitCommonControls: { c.r[EAX]=0; break; }\n            case pe32::ApiId::RegOpenKeyExW: {
                 const uint32_t root=arg(0), subkey_ptr=arg(1), options=arg(2), access=arg(3), result_ptr=arg(4);
                 (void)options; (void)access;
                 if(!c.guest || !result_ptr || uint64_t(result_ptr)+3u>UINT32_MAX) {c.r[EAX]=87;break;}
@@ -1406,7 +1406,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
    "Sleep","QueryPerformanceCounter","QueryPerformanceFrequency","GetTickCount64","GetSystemTimeAsFileTime",
    "IsDebuggerPresent","GetCurrentProcess","GetCurrentThread","GetSystemInfo","GetVersion","CreateHardLinkW",
    "LoadLibraryA","GetProcAddress","FreeLibrary",
-   "RegOpenKeyExW","RegQueryValueExW","RegCloseKey","OpenProcessToken","LookupPrivilegeValueW","AdjustTokenPrivileges"
+   "InitCommonControls","RegOpenKeyExW","RegQueryValueExW","RegCloseKey","OpenProcessToken","LookupPrivilegeValueW","AdjustTokenPrivileges"
   };
   auto lower=[](std::string value){for(char& c:value)if(c>='A'&&c<='Z')c=char(c-'A'+'a');return value;};
   std::vector<std::string> missing;
@@ -1417,7 +1417,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
    if(std::find(libraries.begin(),libraries.end(),symbol.library)==libraries.end()) libraries.push_back(symbol.library);
    const bool crt=(lib=="msvcrt.dll"||lib=="msvcr71.dll"||lib=="msvcr80.dll"||lib=="msvcr90.dll"||lib=="msvcr100.dll"||lib=="msvcr110.dll"||
        lib=="msvcr120.dll"||lib=="msvcr140.dll"||lib=="ucrtbase.dll");
-   bool ok=((lib=="kernel32.dll"||lib=="kernelbase.dll"||lib=="advapi32.dll"||crt)&&!symbol.by_ordinal&&
+   bool ok=((lib=="kernel32.dll"||lib=="kernelbase.dll"||lib=="advapi32.dll"||lib=="comctl32.dll"||crt)&&!symbol.by_ordinal&&
        std::find(supported.begin(),supported.end(),symbol.name)!=supported.end());
    if(ok) ++supported_count;
    else {

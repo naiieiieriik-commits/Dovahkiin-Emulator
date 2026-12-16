@@ -552,7 +552,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             ensureGameFileIndex()
             val saved = getSharedPreferences(PREFS, MODE_PRIVATE).getString("game_tree_uri", null) ?: return false
             val treeUri = android.net.Uri.parse(saved)
-            val normalized = relativePath.replace('\\\\', '/').trim('/').split('/')
+            val normalized = relativePath.replace('\\', '/').trim('/').split('/')
             if (normalized.isEmpty() || normalized.any { it.isBlank() || it == "." || it == ".." }) return false
             val fileName = normalized.last()
             val parentParts = normalized.dropLast(1)

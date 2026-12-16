@@ -78,9 +78,9 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             gravity = Gravity.TOP
             setPadding(28, 36, 28, 28)
         }
-        val title = TextView(this).apply { text = "Dovahkiin Emulator v6.9"; textSize = 24f }
+        val title = TextView(this).apply { text = "Dovahkiin Emulator v7.0"; textSize = 24f }
         val sub = TextView(this).apply {
-            text = "Núcleo x86-32 · análisis de ejecutables PE32 · catálogo inicial de APIs Windows · traductor AArch64 experimental"
+            text = "Núcleo x86-32 · análisis PE32 / PE32+ AMD64 · APIs Windows parciales · traductor AArch64 experimental"
             textSize = 16f
             setPadding(0, 12, 0, 16)
         }
@@ -229,7 +229,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             textSize = 14f
             setPadding(0, 8, 0, 14)
             setTextIsSelectable(true)
-            text = "Selecciona un EXE de Windows x86-32 para revisar sus secciones y dependencias."
+            text = "Selecciona un EXE o DLL Windows x86-32 / x86-64 para revisar su arquitectura, secciones y dependencias."
         }
 
         val isoButton = Button(this).apply {

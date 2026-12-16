@@ -484,7 +484,8 @@ static bool dispatch_api(Cpu& c) {
             case pe32::ApiId::LoadLibraryA: {
                 try {std::string library=env_key(guest_string(c,arg0));size_t slash=library.find_last_of("\\\\/");
                     if(slash!=std::string::npos)library=library.substr(slash+1);
-                    if(library=="kernel32.dll"){c.r[EAX]=0x76000000u;c.last_error=0;}\n                    else if(library=="advapi32.dll"){c.r[EAX]=0x74000000u;c.last_error=0;}
+                    if(library=="kernel32.dll"){c.r[EAX]=0x76000000u;c.last_error=0;}
+                    else if(library=="advapi32.dll"){c.r[EAX]=0x74000000u;c.last_error=0;}
                     else if(library=="kernelbase.dll"){c.r[EAX]=0x77000000u;c.last_error=0;}
                     else if(library=="msvcrt.dll"||library=="msvcr71.dll"||library=="msvcr80.dll"||
                             library=="msvcr90.dll"||library=="msvcr100.dll"||library=="msvcr110.dll"||
@@ -1404,7 +1405,8 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
    "GetCommandLineA","GetModuleFileNameA","GetModuleHandleA","GetFileType","GetFileSizeEx","GetFullPathNameA",
    "Sleep","QueryPerformanceCounter","QueryPerformanceFrequency","GetTickCount64","GetSystemTimeAsFileTime",
    "IsDebuggerPresent","GetCurrentProcess","GetCurrentThread","GetSystemInfo","GetVersion","CreateHardLinkW",
-   "LoadLibraryA","GetProcAddress","FreeLibrary",\n   "RegOpenKeyExW","RegQueryValueExW","RegCloseKey","OpenProcessToken","LookupPrivilegeValueW","AdjustTokenPrivileges"
+   "LoadLibraryA","GetProcAddress","FreeLibrary",
+   "RegOpenKeyExW","RegQueryValueExW","RegCloseKey","OpenProcessToken","LookupPrivilegeValueW","AdjustTokenPrivileges"
   };
   auto lower=[](std::string value){for(char& c:value)if(c>='A'&&c<='Z')c=char(c-'A'+'a');return value;};
   std::vector<std::string> missing;

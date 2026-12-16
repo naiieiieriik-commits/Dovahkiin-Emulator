@@ -413,7 +413,8 @@ static bool dispatch_api(Cpu& c) {
                 catch(...) {c.last_error=87;}
                 break;
             }
-            case pe32::ApiId::InitCommonControls: { c.r[EAX]=0; break; }\n            case pe32::ApiId::RegOpenKeyExW: {
+            case pe32::ApiId::InitCommonControls: { c.r[EAX]=0; break; }
+            case pe32::ApiId::RegOpenKeyExW: {
                 const uint32_t root=arg(0), subkey_ptr=arg(1), options=arg(2), access=arg(3), result_ptr=arg(4);
                 (void)options; (void)access;
                 if(!c.guest || !result_ptr || uint64_t(result_ptr)+3u>UINT32_MAX) {c.r[EAX]=87;break;}

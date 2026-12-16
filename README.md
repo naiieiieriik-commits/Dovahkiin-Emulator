@@ -147,3 +147,12 @@ El análisis por sí solo no ejecuta el EXE. La prueba de arranque intenta ejecu
 - SetProcessDEPPolicy conserva la política solicitada como estado virtual; todavía no aplica protecciones DEP reales a páginas huésped.
 - Wow64DisableWow64FsRedirection genera cookies únicos por llamada y Wow64RevertWow64FsRedirection solo acepta cookies activas.
 - La redirección WOW64 del sistema Android/SAF no se modifica: esta compatibilidad es estado interno del proceso emulado.
+
+
+## v8.3 — escritura SAF autorizada
+- El selector de carpeta solicita permisos de lectura y escritura persistentes.
+- El puente SAF puede crear archivos y subdirectorios dentro del árbol elegido por el usuario.
+- WriteFile para handles externos escribe por bloques de hasta 1 MiB mediante escritura posicional del proveedor SAF; si el proveedor no admite escritura posicional, la operación falla explícitamente.
+- CreateFileA conecta creación/apertura/truncado de archivos del VFS externo con el árbol SAF autorizado.
+- ReadFile externo conserva lectura por bloques; SetFilePointer/GetFileSize continúan usando el estado del handle.
+- Limitaciones: no se anuncia compatibilidad completa de CreateFileW, SetEndOfFile externo ni de todos los proveedores SAF. No es todavía un instalador Windows funcional ni ejecución de Oblivion.

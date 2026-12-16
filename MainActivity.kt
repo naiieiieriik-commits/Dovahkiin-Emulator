@@ -16,6 +16,8 @@ import android.os.Debug
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.os.ParcelFileDescriptor
+import android.system.Os
 import android.os.SystemClock
 import android.view.Choreographer
 import android.view.Gravity
@@ -78,7 +80,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             gravity = Gravity.TOP
             setPadding(28, 36, 28, 28)
         }
-        val title = TextView(this).apply { text = "Dovahkiin Emulator v8.2"; textSize = 24f }
+        val title = TextView(this).apply { text = "Dovahkiin Emulator v8.3"; textSize = 24f }
         val sub = TextView(this).apply {
             text = "Núcleo x86-32 · análisis PE32 / PE32+ AMD64 · APIs Windows parciales · traductor AArch64 experimental"
             textSize = 16f
@@ -247,7 +249,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         val folderButton = Button(this).apply {
             text = "Seleccionar carpeta del juego"
             setOnClickListener {
-                startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 612)
+                startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply { addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) }, 612)
             }
         }
 
@@ -481,12 +483,12 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         walk(rootId, "", 0)
         synchronized(gameFileUris) { gameIndexReady = true }
         val result = StringBuilder()
-        result.append("Carpeta del juego indexada (solo lectura).\n")
+        result.append("Carpeta del juego indexada mediante SAF (lectura y escritura sujetas a permisos del proveedor).\n")
         result.append("Directorios: $directories · Archivos: $files · Tamaño conocido: ${totalBytes / (1024 * 1024)} MB\n")
         result.append("Archivos relevantes: ${found.size}" + if (capped) " o más" else "" + "\n")
         if (found.isEmpty()) result.append("No se encontraron EXE/DLL/BSA/ESP/ESM/INI. Comprueba que elegiste la carpeta correcta.\n")
         else found.forEach { result.append(it).append('\n') }
-        result.append("\nEl permiso de lectura quedó guardado para futuras sesiones. Este inventario todavía no conecta los archivos al VFS nativo ni instala el juego.")
+        result.append("\nEl permiso del árbol queda guardado para futuras sesiones. El emulador puede leer y crear/escribir archivos dentro de esta carpeta autorizada; todavía no instala ni ejecuta el juego.")
         return result.toString()
     }
     // Native x86 file APIs request only the blocks they need through SAF.
@@ -541,6 +543,72 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                 buffer.copyOf(total)
             }
         } catch (_: Exception) { null }
+    }
+
+    // Crea archivos únicamente dentro del árbol SAF que el usuario autorizó.
+    @Synchronized
+    fun nativeCreateGameFile(relativePath: String, overwrite: Boolean): Boolean {
+        return try {
+            ensureGameFileIndex()
+            val saved = getSharedPreferences(PREFS, MODE_PRIVATE).getString("game_tree_uri", null) ?: return false
+            val treeUri = android.net.Uri.parse(saved)
+            val normalized = relativePath.replace('\\\\', '/').trim('/').split('/')
+            if (normalized.isEmpty() || normalized.any { it.isBlank() || it == "." || it == ".." }) return false
+            val fileName = normalized.last()
+            val parentParts = normalized.dropLast(1)
+            var parentId = DocumentsContract.getTreeDocumentId(treeUri)
+            for (part in parentParts) {
+                val children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
+                var childId: String? = null
+                contentResolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE), null, null, null)?.use { cursor ->
+                    val idCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val nameCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    val mimeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    while (cursor.moveToNext()) {
+                        if (cursor.getString(nameCol).equals(part, true) && cursor.getString(mimeCol) == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            childId = cursor.getString(idCol); break
+                        }
+                    }
+                }
+                if (childId == null) {
+                    val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentId)
+                    val created = DocumentsContract.createDocument(contentResolver, parentUri, DocumentsContract.Document.MIME_TYPE_DIR, part) ?: return false
+                    childId = DocumentsContract.getDocumentId(created)
+                }
+                parentId = childId!!
+            }
+            val key = normalized.joinToString("/") { it.lowercase(Locale.ROOT) }
+            val existing = synchronized(gameFileUris) { gameFileUris[key] }
+            if (existing != null) {
+                if (!overwrite) return false
+                if (!DocumentsContract.deleteDocument(contentResolver, existing)) return false
+                synchronized(gameFileUris) { gameFileUris.remove(key) }
+            }
+            val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentId)
+            val created = DocumentsContract.createDocument(contentResolver, parentUri, "application/octet-stream", fileName) ?: return false
+            synchronized(gameFileUris) { gameFileUris[key] = created }
+            true
+        } catch (_: Exception) { false }
+    }
+
+    // Escritura posicional por bloques; los proveedores SAF que no admiten pwrite fallan sin simular éxito.
+    @Synchronized
+    fun nativeWriteGameFile(relativePath: String, offset: Long, data: ByteArray): Int {
+        if (offset < 0L || data.size > 1024 * 1024) return -1
+        return try {
+            ensureGameFileIndex()
+            val uri = resolveGameFileUri(relativePath) ?: return -1
+            val pfd = contentResolver.openFileDescriptor(uri, "rw") ?: return -1
+            pfd.use {
+                var written = 0
+                while (written < data.size) {
+                    val n = Os.pwrite(it.fileDescriptor, data, written, data.size - written, offset + written)
+                    if (n <= 0) return -1
+                    written += n
+                }
+                written
+            }
+        } catch (_: Exception) { -1 }
     }
 
     @Synchronized

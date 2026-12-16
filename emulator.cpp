@@ -268,6 +268,31 @@ static bool java_game_file_read(Cpu& c,const std::string& path,uint32_t offset,u
     }
     c.jni_env->DeleteLocalRef(name); c.jni_env->DeleteLocalRef(cls); return ok;
 }
+static bool java_game_file_create(Cpu& c,const std::string& path,bool overwrite) {
+    if(!c.jni_env || !c.activity) return false;
+    jclass cls=c.jni_env->GetObjectClass(c.activity); if(!cls) return false;
+    jmethodID method=c.jni_env->GetMethodID(cls,"nativeCreateGameFile","(Ljava/lang/String;Z)Z");
+    if(!method) { c.jni_env->ExceptionClear(); c.jni_env->DeleteLocalRef(cls); return false; }
+    jstring name=c.jni_env->NewStringUTF(path.c_str());
+    jboolean ok=c.jni_env->CallBooleanMethod(c.activity,method,name,overwrite?JNI_TRUE:JNI_FALSE);
+    if(c.jni_env->ExceptionCheck()) { c.jni_env->ExceptionClear(); ok=JNI_FALSE; }
+    c.jni_env->DeleteLocalRef(name); c.jni_env->DeleteLocalRef(cls); return ok==JNI_TRUE;
+}
+static int java_game_file_write(Cpu& c,const std::string& path,uint32_t offset,const std::vector<uint8_t>& bytes) {
+    if(!c.jni_env || !c.activity || bytes.size()>1024u*1024u) return -1;
+    jclass cls=c.jni_env->GetObjectClass(c.activity); if(!cls) return -1;
+    jmethodID method=c.jni_env->GetMethodID(cls,"nativeWriteGameFile","(Ljava/lang/String;J[B)I");
+    if(!method) { c.jni_env->ExceptionClear(); c.jni_env->DeleteLocalRef(cls); return -1; }
+    jstring name=c.jni_env->NewStringUTF(path.c_str());
+    jbyteArray data=c.jni_env->NewByteArray(static_cast<jsize>(bytes.size()));
+    if(!data) { c.jni_env->DeleteLocalRef(name); c.jni_env->DeleteLocalRef(cls); return -1; }
+    if(!bytes.empty()) c.jni_env->SetByteArrayRegion(data,0,static_cast<jsize>(bytes.size()),reinterpret_cast<const jbyte*>(bytes.data()));
+    jint written=-1;
+    if(!c.jni_env->ExceptionCheck()) written=c.jni_env->CallIntMethod(c.activity,method,name,static_cast<jlong>(offset),data);
+    if(c.jni_env->ExceptionCheck()) { c.jni_env->ExceptionClear(); written=-1; }
+    c.jni_env->DeleteLocalRef(data); c.jni_env->DeleteLocalRef(name); c.jni_env->DeleteLocalRef(cls);
+    return written;
+}
 static bool dispatch_api(Cpu& c) {
     if (!c.api_bindings) return false;
     for (size_t api_index=0;api_index<c.api_bindings->size();++api_index) {
@@ -774,18 +799,31 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
                         c.r[EAX]=0xFFFFFFFFu;c.last_error=87;break;
                     }
                     auto it=c.virtual_files.find(path);
-                    const bool existed=(it!=c.virtual_files.end());
-                    if(!existed && read && !write && disposition==3) {
-                        jlong size=java_game_file_size(c,path);
-                        if(size<0) {c.r[EAX]=0xFFFFFFFFu;c.last_error=2;break;}
-                        GuestFileHandle handle;handle.path=path;handle.readable=true;handle.external=true;handle.external_size=static_cast<uint64_t>(size);
-                        uint32_t id=c.next_handle++;if(id<0x100u) {c.r[EAX]=0xFFFFFFFFu;c.last_error=8;break;}
-                        c.file_handles.emplace(id,handle);c.r[EAX]=id;c.last_error=0;break;
+                    const bool virtual_exists=(it!=c.virtual_files.end());
+                    jlong external_size=virtual_exists?-1:java_game_file_size(c,path);
+                    const bool external_exists=external_size>=0;
+                    const bool exists=virtual_exists||external_exists;
+                    if(disposition==1 && exists) {c.r[EAX]=0xFFFFFFFFu;c.last_error=80;break;}
+                    if(disposition==3 && !exists) {c.r[EAX]=0xFFFFFFFFu;c.last_error=2;break;}
+                    if(disposition==5 && !exists) {c.r[EAX]=0xFFFFFFFFu;c.last_error=2;break;}
+                    const bool create=(disposition==1 || disposition==2 || disposition==4) && !exists;
+                    const bool truncate=(disposition==2 || disposition==5);
+                    if(external_exists || (create && !virtual_exists && !external_exists) || (truncate && external_exists)) {
+                        if(!write && (create || truncate)) {c.r[EAX]=0xFFFFFFFFu;c.last_error=5;break;}
+                        if(create || (truncate && external_exists)) {
+                            if(!java_game_file_create(c,path,truncate)) {c.r[EAX]=0xFFFFFFFFu;c.last_error=5;break;}
+                            external_size=0;
+                        }
+                        if(external_exists || create || truncate) {
+                            GuestFileHandle handle;handle.path=path;handle.readable=read;handle.writable=write;handle.external=true;
+                            handle.external_size=external_size<0?0u:static_cast<uint64_t>(external_size);
+                            uint32_t id=c.next_handle++;if(id<0x100u) {c.r[EAX]=0xFFFFFFFFu;c.last_error=8;break;}
+                            c.file_handles.emplace(id,handle);c.r[EAX]=id;c.last_error=0;break;
+                        }
                     }
-                    // CREATE_NEW must fail even when an existing virtual file is empty.
-                    if(disposition==1 && existed) {c.r[EAX]=0xFFFFFFFFu;c.last_error=80;break;}
-                    if(!existed) it=c.virtual_files.emplace(path,std::vector<uint8_t>{}).first;
-                    if(disposition==2 || disposition==5) it->second.clear();
+                    if(disposition==1 && virtual_exists) {c.r[EAX]=0xFFFFFFFFu;c.last_error=80;break;}
+                    if(!virtual_exists) it=c.virtual_files.emplace(path,std::vector<uint8_t>{}).first;
+                    if(truncate) it->second.clear();
                     GuestFileHandle handle;handle.path=path;handle.readable=read;handle.writable=write;
                     uint32_t id=c.next_handle++;if(id<0x100u) {c.r[EAX]=0xFFFFFFFFu;c.last_error=8;break;}
                     c.file_handles.emplace(id,handle);c.r[EAX]=id;c.last_error=0;
@@ -803,14 +841,27 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
                 }
                 auto file=c.virtual_files.find(it->second.path);
                 if(it->second.external) {
-                    if(api.id==pe32::ApiId::WriteFile || !it->second.readable) {c.r[EAX]=0;c.last_error=5;break;}
-                    uint32_t amount=uint32_t(std::min<uint64_t>(std::min<uint32_t>(count,1024u*1024u),it->second.position<it->second.external_size?it->second.external_size-it->second.position:0));
-                    std::vector<uint8_t> chunk;
-                    if(!java_game_file_read(c,it->second.path,it->second.position,amount,chunk)) {c.r[EAX]=0;c.last_error=998;break;}
-                    try { for(size_t i=0;i<chunk.size();i++) c.guest->write8(buffer+uint32_t(i),chunk[i]);
-                        it->second.position+=uint32_t(chunk.size());if(transferred)c.guest->write32(transferred,uint32_t(chunk.size()));
+                    if(api.id==pe32::ApiId::ReadFile) {
+                        if(!it->second.readable) {c.r[EAX]=0;c.last_error=5;break;}
+                        uint32_t amount=uint32_t(std::min<uint64_t>(std::min<uint32_t>(count,1024u*1024u),it->second.position<it->second.external_size?it->second.external_size-it->second.position:0));
+                        std::vector<uint8_t> chunk;
+                        if(!java_game_file_read(c,it->second.path,it->second.position,amount,chunk)) {c.r[EAX]=0;c.last_error=998;break;}
+                        try { for(size_t i=0;i<chunk.size();i++) c.guest->write8(buffer+uint32_t(i),chunk[i]);
+                            it->second.position+=uint32_t(chunk.size());if(transferred)c.guest->write32(transferred,uint32_t(chunk.size()));
+                            c.r[EAX]=1;c.last_error=0;
+                        } catch(...) {c.r[EAX]=0;c.last_error=998;}
+                    } else {
+                        if(!it->second.writable) {c.r[EAX]=0;c.last_error=5;break;}
+                        if(count>1024u*1024u || uint64_t(it->second.position)+count>UINT32_MAX) {c.r[EAX]=0;c.last_error=8;break;}
+                        std::vector<uint8_t> chunk(count);
+                        try {for(uint32_t i=0;i<count;i++) chunk[i]=c.guest->read8(buffer+i);}
+                        catch(...) {c.r[EAX]=0;c.last_error=998;break;}
+                        int written=java_game_file_write(c,it->second.path,it->second.position,chunk);
+                        if(written<0 || uint32_t(written)!=count) {c.r[EAX]=0;c.last_error=29;break;}
+                        it->second.position+=count;it->second.external_size=std::max<uint64_t>(it->second.external_size,it->second.position);
+                        if(transferred)c.guest->write32(transferred,count);
                         c.r[EAX]=1;c.last_error=0;
-                    } catch(...) {c.r[EAX]=0;c.last_error=998;}
+                    }
                     break;
                 }
                 if(file==c.virtual_files.end()) {c.r[EAX]=0;c.last_error=6;break;}
@@ -1064,7 +1115,7 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
             case pe32::ApiId::FlushFileBuffers: {
                 uint32_t id=arg0;
                 auto handle=c.file_handles.find(id);
-                bool valid=handle!=c.file_handles.end() && handle->second.writable && c.virtual_files.count(handle->second.path);
+                bool valid=handle!=c.file_handles.end() && handle->second.writable && (handle->second.external || c.virtual_files.count(handle->second.path));
                 c.r[EAX]=valid?1u:0u;c.last_error=valid?0u:(handle==c.file_handles.end()?6u:5u);
                 break;
             }

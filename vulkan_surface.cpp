@@ -90,14 +90,27 @@ struct VulkanPresenter {
         lib=nullptr;
     }
     bool loadDeviceFunctions() {
-#define LOAD_D(name) name=dev<PFN_vk##name>("vk" #name); if(!name) return false
-        LOAD_D(DestroySwapchainKHR); LOAD_D(AcquireNextImageKHR); LOAD_D(QueuePresentKHR);
-        LOAD_D(WaitForFences); LOAD_D(ResetFences); LOAD_D(ResetCommandBuffer);
-        LOAD_D(BeginCommandBuffer); LOAD_D(EndCommandBuffer); LOAD_D(CmdBeginRenderPass);
-        LOAD_D(CmdEndRenderPass); LOAD_D(QueueSubmit); LOAD_D(DeviceWaitIdle);
-        LOAD_D(DestroyDevice); LOAD_D(DestroyRenderPass); LOAD_D(DestroyFramebuffer);
-        LOAD_D(DestroyImageView); LOAD_D(DestroyCommandPool); LOAD_D(DestroySemaphore); LOAD_D(DestroyFence);
-#undef LOAD_D
+#define LOAD_FN(variable, type, symbol) variable=dev<type>(symbol); if(!variable) return false
+        LOAD_FN(destroySwapchain, PFN_vkDestroySwapchainKHR, "vkDestroySwapchainKHR");
+        LOAD_FN(acquire, PFN_vkAcquireNextImageKHR, "vkAcquireNextImageKHR");
+        LOAD_FN(present, PFN_vkQueuePresentKHR, "vkQueuePresentKHR");
+        LOAD_FN(waitFences, PFN_vkWaitForFences, "vkWaitForFences");
+        LOAD_FN(resetFences, PFN_vkResetFences, "vkResetFences");
+        LOAD_FN(resetCommand, PFN_vkResetCommandBuffer, "vkResetCommandBuffer");
+        LOAD_FN(beginCommand, PFN_vkBeginCommandBuffer, "vkBeginCommandBuffer");
+        LOAD_FN(endCommand, PFN_vkEndCommandBuffer, "vkEndCommandBuffer");
+        LOAD_FN(cmdBeginRenderPass, PFN_vkCmdBeginRenderPass, "vkCmdBeginRenderPass");
+        LOAD_FN(cmdEndRenderPass, PFN_vkCmdEndRenderPass, "vkCmdEndRenderPass");
+        LOAD_FN(queueSubmit, PFN_vkQueueSubmit, "vkQueueSubmit");
+        LOAD_FN(deviceWaitIdle, PFN_vkDeviceWaitIdle, "vkDeviceWaitIdle");
+        LOAD_FN(destroyDevice, PFN_vkDestroyDevice, "vkDestroyDevice");
+        LOAD_FN(destroyRenderPass, PFN_vkDestroyRenderPass, "vkDestroyRenderPass");
+        LOAD_FN(destroyFramebuffer, PFN_vkDestroyFramebuffer, "vkDestroyFramebuffer");
+        LOAD_FN(destroyImageView, PFN_vkDestroyImageView, "vkDestroyImageView");
+        LOAD_FN(destroyCommandPool, PFN_vkDestroyCommandPool, "vkDestroyCommandPool");
+        LOAD_FN(destroySemaphore, PFN_vkDestroySemaphore, "vkDestroySemaphore");
+        LOAD_FN(destroyFence, PFN_vkDestroyFence, "vkDestroyFence");
+#undef LOAD_FN
         return true;
     }
     bool initialize(ANativeWindow* nativeWindow) {

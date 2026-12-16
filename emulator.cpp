@@ -916,11 +916,11 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
             case pe32::ApiId::FindFirstFileA: {
                 try {
                     std::string raw=guest_string(c,arg(0));
-                    for(char& ch:raw) if(ch=='\\\\') ch='/';
+                    for(char& ch:raw) if(ch=='\\') ch='/';
                     const size_t slash=raw.find_last_of('/');
                     const std::string parent=slash==std::string::npos?std::string():raw.substr(0,slash);
                     const std::string pattern=slash==std::string::npos?raw:raw.substr(slash+1);
-                    if(pattern.empty()||pattern.find(':')!=std::string::npos||pattern.find("..")!=std::string::npos) {c.r[EAX]=UINT32_MAX;c.last_error=87;break;}
+                    if(pattern.empty()||pattern.find(':')!=std::string::npos||pattern=="..") {c.r[EAX]=UINT32_MAX;c.last_error=87;break;}
                     std::string directory;
                     if(!parent.empty()) directory=canonical_virtual_path(parent);
                     if(!directory.empty()&&!c.virtual_directories.count(directory)) {c.r[EAX]=UINT32_MAX;c.last_error=3;break;}

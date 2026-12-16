@@ -17,7 +17,7 @@ struct GuestSyncObject { enum Type { Event, Mutex, Semaphore } type=Event; bool 
 struct GuestFindEntry { std::string name; uint32_t attributes=0; uint64_t size=0; };
 struct GuestFindHandle { std::vector<GuestFindEntry> entries; size_t next_index=0; };
 static constexpr uint32_t MEM_SIZE=65536, STACK_TOP=0xF000;
-struct Cpu { JNIEnv* jni_env=nullptr; jobject activity=nullptr; uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false,df=false, halted=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,virtual_time_ms=0,qpc_reads=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_set<std::string> virtual_directories; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,GuestSyncObject> sync_handles; std::unordered_map<uint32_t,GuestFindHandle> find_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game",dll_directory; uint32_t search_path_mode=1u,dep_policy_flags=0u,next_redirection_cookie=0xD0A70002u; std::vector<uint32_t> wow64_redirection_cookies; uint32_t module_base=0x400000u; bool process_data_ready=false; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
+struct Cpu { JNIEnv* jni_env=nullptr; jobject activity=nullptr; uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false,df=false, halted=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,virtual_time_ms=0,qpc_reads=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_set<std::string> virtual_directories; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,GuestSyncObject> sync_handles; std::unordered_map<uint32_t,GuestFindHandle> find_handles; std::unordered_map<uint32_t,std::string> registry_handles; std::unordered_set<uint32_t> token_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game",dll_directory; uint32_t search_path_mode=1u,dep_policy_flags=0u,next_redirection_cookie=0xD0A70002u; std::vector<uint32_t> wow64_redirection_cookies; uint32_t module_base=0x400000u; bool process_data_ready=false; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
 static uint8_t f8(Cpu&c){if(c.guest){uint8_t v=c.guest->read8(c.eip);if(c.eip==UINT32_MAX)throw std::runtime_error("EIP desbordado");++c.eip;return v;}if(c.eip>=MEM_SIZE)throw std::runtime_error("EIP fuera de memoria");return c.mem[c.eip++];}
 static uint32_t rd(const std::vector<uint8_t>&m,uint32_t a){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Lectura fuera de memoria");return uint32_t(m[a])|(uint32_t(m[a+1])<<8)|(uint32_t(m[a+2])<<16)|(uint32_t(m[a+3])<<24);}
 static void wr(std::vector<uint8_t>&m,uint32_t a,uint32_t v){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Escritura fuera de memoria");for(int i=0;i<4;i++)m[a+i]=uint8_t(v>>(i*8));}
@@ -413,10 +413,78 @@ static bool dispatch_api(Cpu& c) {
                 catch(...) {c.last_error=87;}
                 break;
             }
+            case pe32::ApiId::RegOpenKeyExW: {
+                const uint32_t root=arg(0), subkey_ptr=arg(1), options=arg(2), access=arg(3), result_ptr=arg(4);
+                (void)options; (void)access;
+                if(!c.guest || !result_ptr || uint64_t(result_ptr)+3u>UINT32_MAX) {c.r[EAX]=87;break;}
+                try {
+                    std::string subkey=subkey_ptr?guest_wide_string(c,subkey_ptr,512):std::string();
+                    const bool predefined=(root==0x80000000u||root==0x80000001u||root==0x80000002u||root==0x80000003u||root==0x80000004u||root==0x80000005u||root==0x80000006u);
+                    std::string parent;
+                    if(predefined) parent=std::to_string(root);
+                    else {auto it=c.registry_handles.find(root);if(it==c.registry_handles.end()){c.r[EAX]=6;break;}parent=it->second;}
+                    std::string full=parent;
+                    if(!subkey.empty()){if(!full.empty())full+="\\";full+=subkey;}
+                    if(c.next_handle==0u) throw std::runtime_error("registry handle exhaustion");
+                    const uint32_t handle=c.next_handle++;
+                    c.registry_handles.emplace(handle,full);
+                    c.guest->write32(result_ptr,handle);
+                    c.r[EAX]=0;
+                } catch(...) {c.r[EAX]=87;}
+                break;
+            }
+            case pe32::ApiId::RegQueryValueExW: {
+                const uint32_t key=arg(0);
+                if(c.registry_handles.find(key)==c.registry_handles.end() &&
+                   key!=0x80000000u&&key!=0x80000001u&&key!=0x80000002u&&key!=0x80000003u&&
+                   key!=0x80000004u&&key!=0x80000005u&&key!=0x80000006u) c.r[EAX]=6;
+                else c.r[EAX]=2; // ERROR_FILE_NOT_FOUND: no value exists in the isolated guest registry.
+                break;
+            }
+            case pe32::ApiId::RegCloseKey: {
+                const uint32_t key=arg(0);
+                auto it=c.registry_handles.find(key);
+                if(it!=c.registry_handles.end()){c.registry_handles.erase(it);c.r[EAX]=0;}
+                else if(key==0x80000000u||key==0x80000001u||key==0x80000002u||key==0x80000003u||
+                        key==0x80000004u||key==0x80000005u||key==0x80000006u)c.r[EAX]=0;
+                else c.r[EAX]=6;
+                break;
+            }
+            case pe32::ApiId::OpenProcessToken: {
+                const uint32_t process=arg(0), desired=arg(1), output=arg(2);
+                (void)desired;
+                if(!c.guest||!output||uint64_t(output)+3u>UINT32_MAX||(process!=0xFFFFFFFFu&&process!=0u)){c.r[EAX]=0;c.last_error=87;break;}
+                try {uint32_t handle=c.next_handle++;if(handle==0u)handle=c.next_handle++;c.token_handles.insert(handle);c.guest->write32(output,handle);c.r[EAX]=1;c.last_error=0;}
+                catch(...){c.r[EAX]=0;c.last_error=8;}
+                break;
+            }
+            case pe32::ApiId::LookupPrivilegeValueW: {
+                const uint32_t name_ptr=arg(1), luid_ptr=arg(2);
+                if(!c.guest||!name_ptr||!luid_ptr||uint64_t(luid_ptr)+7u>UINT32_MAX){c.r[EAX]=0;c.last_error=87;break;}
+                try {
+                    const std::string name=guest_wide_string(c,name_ptr,128);
+                    uint32_t low=0;
+                    if(name=="SeChangeNotifyPrivilege")low=23u;
+                    else if(name=="SeBackupPrivilege")low=17u;
+                    else if(name=="SeRestorePrivilege")low=18u;
+                    else if(name=="SeShutdownPrivilege")low=19u;
+                    else if(name=="SeSystemtimePrivilege")low=25u;
+                    else if(name=="SeIncreaseWorkingSetPrivilege")low=33u;
+                    else {c.r[EAX]=0;c.last_error=1313;break;}
+                    c.guest->write32(luid_ptr,low);c.guest->write32(luid_ptr+4u,0u);c.r[EAX]=1;c.last_error=0;
+                } catch(...){c.r[EAX]=0;c.last_error=87;}
+                break;
+            }
+            case pe32::ApiId::AdjustTokenPrivileges: {
+                const uint32_t token=arg(0);
+                if(c.token_handles.find(token)==c.token_handles.end()&&token!=0xFFFFFFFFu){c.r[EAX]=0;c.last_error=6;}
+                else {c.r[EAX]=1;c.last_error=1300;} // API call succeeds, but host grants no Windows privileges.
+                break;
+            }
             case pe32::ApiId::LoadLibraryA: {
                 try {std::string library=env_key(guest_string(c,arg0));size_t slash=library.find_last_of("\\\\/");
                     if(slash!=std::string::npos)library=library.substr(slash+1);
-                    if(library=="kernel32.dll"){c.r[EAX]=0x76000000u;c.last_error=0;}
+                    if(library=="kernel32.dll"){c.r[EAX]=0x76000000u;c.last_error=0;}\n                    else if(library=="advapi32.dll"){c.r[EAX]=0x74000000u;c.last_error=0;}
                     else if(library=="kernelbase.dll"){c.r[EAX]=0x77000000u;c.last_error=0;}
                     else if(library=="msvcrt.dll"||library=="msvcr71.dll"||library=="msvcr80.dll"||
                             library=="msvcr90.dll"||library=="msvcr100.dll"||library=="msvcr110.dll"||
@@ -474,7 +542,7 @@ static bool dispatch_api(Cpu& c) {
             }
             case pe32::ApiId::GetProcAddress: {
                 uint32_t module=arg(0),name_ptr=arg(1);
-                if(module!=0x76000000u&&module!=0x77000000u&&module!=0x75000000u){c.r[EAX]=0;c.last_error=126;break;}
+                if(module!=0x76000000u&&module!=0x77000000u&&module!=0x75000000u&&module!=0x74000000u){c.r[EAX]=0;c.last_error=126;break;}
                 if(name_ptr<=0xFFFFu){c.r[EAX]=0;c.last_error=127;break;}
                 try {std::string name=guest_string(c,name_ptr);uint32_t address=0;
                     for(const auto& candidate:*c.api_bindings)if(candidate.name==name){address=candidate.address;break;}
@@ -1336,7 +1404,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
    "GetCommandLineA","GetModuleFileNameA","GetModuleHandleA","GetFileType","GetFileSizeEx","GetFullPathNameA",
    "Sleep","QueryPerformanceCounter","QueryPerformanceFrequency","GetTickCount64","GetSystemTimeAsFileTime",
    "IsDebuggerPresent","GetCurrentProcess","GetCurrentThread","GetSystemInfo","GetVersion","CreateHardLinkW",
-   "LoadLibraryA","GetProcAddress","FreeLibrary"
+   "LoadLibraryA","GetProcAddress","FreeLibrary",\n   "RegOpenKeyExW","RegQueryValueExW","RegCloseKey","OpenProcessToken","LookupPrivilegeValueW","AdjustTokenPrivileges"
   };
   auto lower=[](std::string value){for(char& c:value)if(c>='A'&&c<='Z')c=char(c-'A'+'a');return value;};
   std::vector<std::string> missing;
@@ -1347,7 +1415,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
    if(std::find(libraries.begin(),libraries.end(),symbol.library)==libraries.end()) libraries.push_back(symbol.library);
    const bool crt=(lib=="msvcrt.dll"||lib=="msvcr71.dll"||lib=="msvcr80.dll"||lib=="msvcr90.dll"||lib=="msvcr100.dll"||lib=="msvcr110.dll"||
        lib=="msvcr120.dll"||lib=="msvcr140.dll"||lib=="ucrtbase.dll");
-   bool ok=((lib=="kernel32.dll"||lib=="kernelbase.dll"||crt)&&!symbol.by_ordinal&&
+   bool ok=((lib=="kernel32.dll"||lib=="kernelbase.dll"||lib=="advapi32.dll"||crt)&&!symbol.by_ordinal&&
        std::find(supported.begin(),supported.end(),symbol.name)!=supported.end());
    if(ok) ++supported_count;
    else {

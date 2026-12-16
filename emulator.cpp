@@ -1350,7 +1350,7 @@ extra_file_space.map(0x60008000,extra_file_code);Cpu extra_file_cpu;extra_file_c
   {pe32::ApiId::FindClose,0x7FFE0420u,4,"FindClose"}
  };
  pe32::GuestAddressSpace find_space;
- find_space.map(0x6000D000,std::vector<uint8_t>(0x1000,0));
+  // The executable test buffer is mapped once, after its bytes are assembled.
  find_space.map(0x6000E000,std::vector<uint8_t>(0x1000,0));
  find_space.map(0x70000000,std::vector<uint8_t>(0x10000,0));
  const std::string find_pattern="C:\\Game\\Data\\*.esm";
@@ -1389,7 +1389,7 @@ extra_file_space.map(0x60008000,extra_file_code);Cpu extra_file_cpu;extra_file_c
   find_cpu.find_handles.empty()&&find_cpu.last_error==6u;
  // '?' wildcard regression on a relative path: exactly one-character filename.
  pe32::GuestAddressSpace question_space;
- question_space.map(0x6000F000,std::vector<uint8_t>(0x1000,0));
+  // The question-wildcard test buffer is mapped once, after its bytes are assembled.
  question_space.map(0x60010000,std::vector<uint8_t>(0x1000,0));
  question_space.map(0x70000000,std::vector<uint8_t>(0x10000,0));
  const std::string question_pattern="Data/?.txt";

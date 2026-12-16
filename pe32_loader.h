@@ -177,7 +177,7 @@ static std::vector<ImportSymbol> parse_imports(const LoadedImage& image) {
     if (!terminated) throw std::runtime_error("Directorio de importaciones sin descriptor nulo");
     return result;
 }
-enum class ApiId { MsvcrtMemcpy, MsvcrtMemmove, MsvcrtMemset, MsvcrtMemcmp, MsvcrtStrlen, MsvcrtStrcpy, MsvcrtStrcmp, MsvcrtMalloc, MsvcrtCalloc, MsvcrtRealloc, MsvcrtFree, GetTickCount, GetCurrentProcessId, GetCurrentThreadId, GetLastError, SetLastError, ExitProcess, VirtualAlloc, VirtualFree, CreateFileA, ReadFile, WriteFile, CloseHandle, SetFilePointer, GetFileSize, DeleteFileA, GetFileAttributesA, SetEndOfFile, FlushFileBuffers, GetProcessHeap, HeapAlloc, HeapFree, HeapSize, GetCurrentDirectoryA, SetCurrentDirectoryA, GetEnvironmentVariableA, SetEnvironmentVariableA, GetCommandLineA, GetModuleFileNameA, GetModuleHandleA, GetFileType, GetFileSizeEx, GetFullPathNameA, Sleep, QueryPerformanceCounter, QueryPerformanceFrequency, GetTickCount64, GetSystemTimeAsFileTime, IsDebuggerPresent, GetCurrentProcess, GetCurrentThread, GetSystemInfo, GetNativeSystemInfo, GetProcessId, GetThreadId, GetExitCodeProcess, GetExitCodeThread, GetVersion, GetACP, GetOEMCP, GetUserDefaultLCID, GetSystemDefaultLCID, GetUserDefaultLangID, GetSystemDefaultLangID, GetConsoleCP, GetConsoleOutputCP, IsProcessorFeaturePresent, FormatMessageW, LocalFree, CreateHardLinkW, LoadLibraryA, GetProcAddress, FreeLibrary };
+enum class ApiId { MsvcrtMemcpy, MsvcrtMemmove, MsvcrtMemset, MsvcrtMemcmp, MsvcrtStrlen, MsvcrtStrcpy, MsvcrtStrcmp, MsvcrtMalloc, MsvcrtCalloc, MsvcrtRealloc, MsvcrtFree, GetTickCount, GetCurrentProcessId, GetCurrentThreadId, GetLastError, SetLastError, ExitProcess, VirtualAlloc, VirtualFree, CreateFileA, ReadFile, WriteFile, CloseHandle, SetFilePointer, GetFileSize, DeleteFileA, GetFileAttributesA, SetEndOfFile, FlushFileBuffers, GetProcessHeap, HeapAlloc, HeapFree, HeapSize, GetCurrentDirectoryA, SetCurrentDirectoryA, GetEnvironmentVariableA, SetEnvironmentVariableA, GetCommandLineA, GetModuleFileNameA, GetModuleHandleA, GetFileType, GetFileSizeEx, GetFullPathNameA, Sleep, QueryPerformanceCounter, QueryPerformanceFrequency, GetTickCount64, GetSystemTimeAsFileTime, IsDebuggerPresent, GetCurrentProcess, GetCurrentThread, GetSystemInfo, GetNativeSystemInfo, GetProcessId, GetThreadId, GetExitCodeProcess, GetExitCodeThread, CreateEventA, SetEvent, ResetEvent, CreateMutexA, ReleaseMutex, CreateSemaphoreA, ReleaseSemaphore, WaitForSingleObject, WaitForMultipleObjects, GetVersion, GetACP, GetOEMCP, GetUserDefaultLCID, GetSystemDefaultLCID, GetUserDefaultLangID, GetSystemDefaultLangID, GetConsoleCP, GetConsoleOutputCP, IsProcessorFeaturePresent, FormatMessageW, LocalFree, CreateHardLinkW, LoadLibraryA, GetProcAddress, FreeLibrary };
 struct ApiBinding {
     ApiId id;
     uint32_t address=0;
@@ -259,6 +259,15 @@ static std::vector<ApiBinding> bind_imports(LoadedImage& image,uint32_t stub_bas
         else if (symbol.name=="GetThreadId") {binding.id=ApiId::GetThreadId;binding.argument_bytes=4;}
         else if (symbol.name=="GetExitCodeProcess") {binding.id=ApiId::GetExitCodeProcess;binding.argument_bytes=8;}
         else if (symbol.name=="GetExitCodeThread") {binding.id=ApiId::GetExitCodeThread;binding.argument_bytes=8;}
+        else if (symbol.name=="CreateEventA") {binding.id=ApiId::CreateEventA;binding.argument_bytes=16;}
+        else if (symbol.name=="SetEvent") {binding.id=ApiId::SetEvent;binding.argument_bytes=4;}
+        else if (symbol.name=="ResetEvent") {binding.id=ApiId::ResetEvent;binding.argument_bytes=4;}
+        else if (symbol.name=="CreateMutexA") {binding.id=ApiId::CreateMutexA;binding.argument_bytes=12;}
+        else if (symbol.name=="ReleaseMutex") {binding.id=ApiId::ReleaseMutex;binding.argument_bytes=4;}
+        else if (symbol.name=="CreateSemaphoreA") {binding.id=ApiId::CreateSemaphoreA;binding.argument_bytes=16;}
+        else if (symbol.name=="ReleaseSemaphore") {binding.id=ApiId::ReleaseSemaphore;binding.argument_bytes=12;}
+        else if (symbol.name=="WaitForSingleObject") {binding.id=ApiId::WaitForSingleObject;binding.argument_bytes=8;}
+        else if (symbol.name=="WaitForMultipleObjects") {binding.id=ApiId::WaitForMultipleObjects;binding.argument_bytes=16;}
         else if (symbol.name=="GetVersion") binding.id=ApiId::GetVersion;
         else if (symbol.name=="GetACP") binding.id=ApiId::GetACP;
         else if (symbol.name=="GetOEMCP") binding.id=ApiId::GetOEMCP;

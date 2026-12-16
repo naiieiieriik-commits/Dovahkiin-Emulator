@@ -153,6 +153,7 @@ static bool make_dynamic_api(const std::string& name,uint32_t address,pe32::ApiB
  else if(name=="calloc"){out.id=pe32::ApiId::MsvcrtCalloc;out.argument_bytes=8;out.callee_cleanup=false;}
  else if(name=="realloc"){out.id=pe32::ApiId::MsvcrtRealloc;out.argument_bytes=8;out.callee_cleanup=false;}
  else if(name=="free"){out.id=pe32::ApiId::MsvcrtFree;out.argument_bytes=4;out.callee_cleanup=false;}
+ else if(name=="GetCPInfo"){out.id=pe32::ApiId::GetCPInfo;out.argument_bytes=8;}
  else if(name=="GetTickCount")out.id=pe32::ApiId::GetTickCount;
  else if(name=="Sleep"){out.id=pe32::ApiId::Sleep;out.argument_bytes=4;}
  else if(name=="GetTickCount64")out.id=pe32::ApiId::GetTickCount64;
@@ -495,6 +496,7 @@ case pe32::ApiId::GetCurrentProcess:c.r[EAX]=0xFFFFFFFFu;break;
 case pe32::ApiId::GetCurrentThread:c.r[EAX]=0xFFFFFFFEu;break;
 case pe32::ApiId::GetVersion:c.r[EAX]=0x4A65000Au;break;
 case pe32::ApiId::GetACP:c.r[EAX]=1252u;c.last_error=0;break;
+ case pe32::ApiId::GetCPInfo:{uint32_t codepage=arg(0),output=arg(1);if(!c.guest||!output||uint64_t(output)+17u>uint64_t(UINT32_MAX)+1u||(codepage!=0u&&codepage!=1252u&&codepage!=437u&&codepage!=65001u)){c.r[EAX]=0;c.last_error=87;break;}try{uint32_t max_char=(codepage==65001u)?4u:1u;c.guest->write32(output,max_char);for(uint32_t i=4;i<17;i++)c.guest->write8(output+i,0);c.r[EAX]=1;c.last_error=0;}catch(...){c.r[EAX]=0;c.last_error=998;}break;}
 case pe32::ApiId::GetOEMCP:c.r[EAX]=437u;c.last_error=0;break;
 case pe32::ApiId::GetUserDefaultUILanguage:c.r[EAX]=0x0409u;c.last_error=0;break;
 case pe32::ApiId::GetLongPathNameW:{
@@ -1327,7 +1329,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
   const auto imports=pe32::parse_imports(image);
   const std::vector<std::string> supported={
    "memcpy","memmove","memset","memcmp","strlen","strcpy","strcmp","malloc","calloc","realloc","free",
-   "GetTickCount","GetCurrentProcessId","GetCurrentThreadId","GetLastError","SetLastError","ExitProcess",
+   "GetCPInfo","GetTickCount","GetCurrentProcessId","GetCurrentThreadId","GetLastError","SetLastError","ExitProcess",
    "VirtualAlloc","VirtualFree","CreateFileA","ReadFile","WriteFile","CloseHandle","SetFilePointer","GetFileSize",
    "DeleteFileA","GetFileAttributesA","FindFirstFileA","FindNextFileA","FindClose","SetEndOfFile","FlushFileBuffers","GetProcessHeap","HeapAlloc","HeapFree",
    "HeapSize","GetCurrentDirectoryA","SetCurrentDirectoryA","GetEnvironmentVariableA","SetEnvironmentVariableA",

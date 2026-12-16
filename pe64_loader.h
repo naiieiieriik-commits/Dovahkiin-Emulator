@@ -136,7 +136,7 @@ inline void apply_relocations(LoadedImage& image,uint64_t actual_base) {
             const uint32_t target=page+within;
             if(target>image.memory.size() || image.memory.size()-target<8)
                 throw std::runtime_error("Destino DIR64 fuera de imagen PE32+");
-            const uint64_t original=image_u64(image,target);
+            const uint64_t original=uint64_t(u32(image.memory,target)) | (uint64_t(u32(image.memory,target+4))<<32);
             const __int128 adjusted=static_cast<__int128>(original)+delta;
             if(adjusted<0 || adjusted>std::numeric_limits<uint64_t>::max())
                 throw std::runtime_error("Valor DIR64 desbordado");

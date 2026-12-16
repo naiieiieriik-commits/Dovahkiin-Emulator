@@ -1,4 +1,4 @@
-# Dovahkiin Emulator v7.0
+# Dovahkiin Emulator v7.5
 
 Proyecto Android experimental para construir un entorno propio de compatibilidad con ejecutables Windows x86 de 32 bits. El objetivo de referencia es The Elder Scrolls IV: Oblivion clásico.
 
@@ -103,3 +103,14 @@ El análisis por sí solo no ejecuta el EXE. La prueba de arranque intenta ejecu
 - No equivale a un CRT completo: faltan inicialización de runtime, manejo de excepciones C/C++, streams, locale y muchas funciones adicionales.
 
 - Las versiones MSVCR71/80/90, MSVCR100/110/120/140, MSVCRT y UCRTBASE comparten este subconjunto de funciones. También se habilita su carga dinámica básica y GetProcAddress para las funciones CRT implementadas.
+
+
+## v7.5 — validación de enumeración de archivos y preparación de compatibilidad
+
+- Se agregan pruebas de ejecución dentro del espacio huésped para \`FindFirstFileA\`, \`FindNextFileA\` y \`FindClose\`.
+- Las pruebas cubren rutas Windows absolutas bajo el directorio de trabajo, comodines \`*\` y \`?\`, orden de resultados, fin de enumeración, cierre de handles y rechazo de handles inválidos.
+- El analizador PE32 reconoce explícitamente estas tres funciones en su catálogo de dependencias.
+- La enumeración continúa limitada al VFS virtual. No enumera todavía carpetas SAF reales; la lectura individual de archivos SAF sigue funcionando por el puente existente.
+- Se conserva el análisis PE32+ y las reubicaciones AMD64 DIR64. Esta versión no ejecuta código x86-64.
+- La revisión de Skyrim se usa como referencia arquitectónica: intérprete x86 separado de los servicios Windows, capa de APIs explícita y separación entre CPU, gráficos, audio y entrada. No se copia código de esa APK.
+- No se añade una falsa implementación de Direct3D 9: el renderizador D3D9→OpenGL ES requiere una capa COM amplia y debe desarrollarse y probarse como subsistema independiente.

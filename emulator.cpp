@@ -194,11 +194,14 @@ static bool make_dynamic_api(const std::string& name,uint32_t address,pe32::ApiB
  else if(name=="GetExitCodeProcess"){out.id=pe32::ApiId::GetExitCodeProcess;out.argument_bytes=8;}
  else if(name=="GetExitCodeThread"){out.id=pe32::ApiId::GetExitCodeThread;out.argument_bytes=8;}
  else if(name=="CreateEventA"){out.id=pe32::ApiId::CreateEventA;out.argument_bytes=16;}
+ else if(name=="CreateEventW"){out.id=pe32::ApiId::CreateEventW;out.argument_bytes=16;}
  else if(name=="SetEvent"){out.id=pe32::ApiId::SetEvent;out.argument_bytes=4;}
  else if(name=="ResetEvent"){out.id=pe32::ApiId::ResetEvent;out.argument_bytes=4;}
  else if(name=="CreateMutexA"){out.id=pe32::ApiId::CreateMutexA;out.argument_bytes=12;}
+ else if(name=="CreateMutexW"){out.id=pe32::ApiId::CreateMutexW;out.argument_bytes=12;}
  else if(name=="ReleaseMutex"){out.id=pe32::ApiId::ReleaseMutex;out.argument_bytes=4;}
  else if(name=="CreateSemaphoreA"){out.id=pe32::ApiId::CreateSemaphoreA;out.argument_bytes=16;}
+ else if(name=="CreateSemaphoreW"){out.id=pe32::ApiId::CreateSemaphoreW;out.argument_bytes=16;}
  else if(name=="ReleaseSemaphore"){out.id=pe32::ApiId::ReleaseSemaphore;out.argument_bytes=12;}
  else if(name=="WaitForSingleObject"){out.id=pe32::ApiId::WaitForSingleObject;out.argument_bytes=8;}
  else if(name=="WaitForMultipleObjects"){out.id=pe32::ApiId::WaitForMultipleObjects;out.argument_bytes=16;}
@@ -783,7 +786,7 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
                 else {c.r[EAX]=block->second;c.last_error=0;}
                 break;
             }
-            case pe32::ApiId::CreateEventA: {
+            case pe32::ApiId::CreateEventA:case pe32::ApiId::CreateEventW: {
                 GuestSyncObject object;object.type=GuestSyncObject::Event;object.manual_reset=arg(0)!=0;object.signaled=arg(1)!=0;
                 if(c.next_handle<0x100u||c.next_handle==UINT32_MAX){c.r[EAX]=0;c.last_error=8;break;}
                 uint32_t handle=c.next_handle++;c.sync_handles.emplace(handle,object);c.r[EAX]=handle;c.last_error=0;break;
@@ -793,7 +796,7 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
                 if(it==c.sync_handles.end()||it->second.type!=GuestSyncObject::Event){c.r[EAX]=0;c.last_error=6;break;}
                 it->second.signaled=(api.id==pe32::ApiId::SetEvent);c.r[EAX]=1;c.last_error=0;break;
             }
-            case pe32::ApiId::CreateMutexA: {
+            case pe32::ApiId::CreateMutexA:case pe32::ApiId::CreateMutexW: {
                 GuestSyncObject object;object.type=GuestSyncObject::Mutex;
                 if(arg(0)){object.owner=1;object.recursion=1;}
                 if(c.next_handle<0x100u||c.next_handle==UINT32_MAX){c.r[EAX]=0;c.last_error=8;break;}
@@ -804,7 +807,7 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
                 if(it==c.sync_handles.end()||it->second.type!=GuestSyncObject::Mutex||it->second.owner!=1||!it->second.recursion){c.r[EAX]=0;c.last_error=288;}
                 else {if(--it->second.recursion==0)it->second.owner=0;c.r[EAX]=1;c.last_error=0;}break;
             }
-            case pe32::ApiId::CreateSemaphoreA: {
+            case pe32::ApiId::CreateSemaphoreA:case pe32::ApiId::CreateSemaphoreW: {
                 uint32_t initial=arg(0),maximum=arg(1);
                 if(!maximum||initial>maximum){c.r[EAX]=0;c.last_error=87;break;}
                 GuestSyncObject object;object.type=GuestSyncObject::Semaphore;object.count=initial;object.maximum=maximum;
@@ -1775,7 +1778,7 @@ bool winApiOk=win_cpu.halted&&qpf==10000000ull&&qpc>=1250000ull&&qpc<1250010ull&
  dpush(0x60015120);dynamic_code.push_back(0x53);demit_call(0x7FFE0810u);dynamic_code.push_back(0x89);dynamic_code.push_back(0xC6);dynamic_code.push_back(0xFF);dynamic_code.push_back(0xD6);dynamic_code.push_back(0xF4);
  dynamic_space.map(0x60015000,dynamic_code);Cpu dynamic_cpu;dynamic_cpu.guest=&dynamic_space;dynamic_cpu.api_bindings=&dynamic_apis;dynamic_cpu.stack_low=0x70000000;dynamic_cpu.stack_high=0x70010000;dynamic_cpu.r[ESP]=0x70010000;dynamic_cpu.eip=0x60015000;run(dynamic_cpu,64);
  bool dynamicApiOk=dynamic_cpu.halted&&dynamic_cpu.r[EBX]==0x76000000u&&dynamic_cpu.r[ESI]>=0x7FFE1000u&&dynamic_cpu.r[EAX]==16&&dynamic_cpu.tick_counter==16&&dynamic_apis.size()==4&&dynamic_apis.back().name=="GetTickCount";
- const std::vector<std::string> dynamic_catalog={"memcpy","memmove","memset","memcmp","strlen","strcpy","strcmp","malloc","calloc","realloc","free","InterlockedExchange","InterlockedCompareExchange","DeleteFileA","CreateDirectoryA","RemoveDirectoryA","MoveFileA","CopyFileA","FindFirstFileA","FindNextFileA","FindClose","SetFilePointer","SetEndOfFile","FlushFileBuffers","GetFileType","GetFileSizeEx","GetFullPathNameA","GetCurrentDirectoryA","SetCurrentDirectoryA","GetEnvironmentVariableA","SetEnvironmentVariableA","GetCommandLineA","GetModuleFileNameA","GetModuleHandleA","GetModuleHandleW","GetProcessHeap","LoadLibraryA","LoadLibraryW","GetProcAddress","FreeLibrary","FormatMessageW","LocalFree","CreateHardLinkW","GetACP","GetOEMCP","GetUserDefaultLCID","GetSystemDefaultLCID","GetUserDefaultLangID","GetSystemDefaultLangID","GetConsoleCP","GetConsoleOutputCP","IsProcessorFeaturePresent","GetNativeSystemInfo","GetProcessId","GetThreadId","GetExitCodeProcess","GetExitCodeThread","CreateEventA","SetEvent","ResetEvent","CreateMutexA","ReleaseMutex","CreateSemaphoreA","ReleaseSemaphore","WaitForSingleObject","WaitForMultipleObjects","CreateFileW","DeleteFileW","GetFileAttributesW","CreateDirectoryW","RemoveDirectoryW","GetCurrentDirectoryW","SetCurrentDirectoryW","GetEnvironmentVariableW","SetEnvironmentVariableW","GetModuleFileNameW","GetFullPathNameW"};
+ const std::vector<std::string> dynamic_catalog={"memcpy","memmove","memset","memcmp","strlen","strcpy","strcmp","malloc","calloc","realloc","free","InterlockedExchange","InterlockedCompareExchange","DeleteFileA","CreateDirectoryA","RemoveDirectoryA","MoveFileA","CopyFileA","FindFirstFileA","FindNextFileA","FindClose","SetFilePointer","SetEndOfFile","FlushFileBuffers","GetFileType","GetFileSizeEx","GetFullPathNameA","GetCurrentDirectoryA","SetCurrentDirectoryA","GetEnvironmentVariableA","SetEnvironmentVariableA","GetCommandLineA","GetModuleFileNameA","GetModuleHandleA","GetModuleHandleW","GetProcessHeap","LoadLibraryA","LoadLibraryW","GetProcAddress","FreeLibrary","FormatMessageW","LocalFree","CreateHardLinkW","GetACP","GetOEMCP","GetUserDefaultLCID","GetSystemDefaultLCID","GetUserDefaultLangID","GetSystemDefaultLangID","GetConsoleCP","GetConsoleOutputCP","IsProcessorFeaturePresent","GetNativeSystemInfo","GetProcessId","GetThreadId","GetExitCodeProcess","GetExitCodeThread","CreateEventA","CreateEventW","SetEvent","ResetEvent","CreateMutexA","CreateMutexW","ReleaseMutex","CreateSemaphoreA","CreateSemaphoreW","ReleaseSemaphore","WaitForSingleObject","WaitForMultipleObjects","CreateFileW","DeleteFileW","GetFileAttributesW","CreateDirectoryW","RemoveDirectoryW","GetCurrentDirectoryW","SetCurrentDirectoryW","GetEnvironmentVariableW","SetEnvironmentVariableW","GetModuleFileNameW","GetFullPathNameW"};
  bool dynamicCatalogOk=true;for(const auto& name:dynamic_catalog){pe32::ApiBinding candidate;if(!make_dynamic_api(name,0x7FFE2000u,candidate)||candidate.name!=name)dynamicCatalogOk=false;if(name=="memcpy"||name=="malloc"||name=="free")if(candidate.callee_cleanup)dynamicCatalogOk=false;}
 
  // Regression: GetDiskFreeSpaceExW accepts every combination of optional output pointers.

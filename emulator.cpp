@@ -864,21 +864,24 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
                 try {
                     std::string source=canonical_virtual_path(guest_string(c,arg(0)));
                     std::string destination=canonical_virtual_path(guest_string(c,arg(1)));
+                    if(source==destination) {c.r[EAX]=0;c.last_error=87;break;}
                     auto file=c.virtual_files.find(source);
                     if(file==c.virtual_files.end()) {c.r[EAX]=0;c.last_error=2;break;}
                     bool source_open=false;
                     for(const auto& item:c.file_handles) if(item.second.path==source) {source_open=true;break;}
                     if(source_open) {c.r[EAX]=0;c.last_error=5;break;}
+                    size_t slash=destination.find_last_of('/');
+                    if(slash!=std::string::npos&&!c.virtual_directories.count(destination.substr(0,slash))) {c.r[EAX]=0;c.last_error=3;break;}
                     if(api.id==pe32::ApiId::MoveFileA) {
                         if(c.virtual_files.count(destination)||c.virtual_directories.count(destination)) {c.r[EAX]=0;c.last_error=80;break;}
-                        size_t slash=destination.find_last_of('/');
-                        if(slash!=std::string::npos&&!c.virtual_directories.count(destination.substr(0,slash))) {c.r[EAX]=0;c.last_error=3;break;}
-                        c.virtual_files.emplace(destination,std::move(file->second));c.virtual_files.erase(file);
+                        // Copy the payload out and erase by key before insertion: emplace may
+                        // rehash unordered_map and invalidate the original iterator.
+                        std::vector<uint8_t> payload=std::move(file->second);
+                        c.virtual_files.erase(source);
+                        c.virtual_files.emplace(destination,std::move(payload));
                     } else {
                         const bool fail_if_exists=arg(2)!=0;
                         if(c.virtual_directories.count(destination)||(fail_if_exists&&c.virtual_files.count(destination))) {c.r[EAX]=0;c.last_error=80;break;}
-                        size_t slash=destination.find_last_of('/');
-                        if(slash!=std::string::npos&&!c.virtual_directories.count(destination.substr(0,slash))) {c.r[EAX]=0;c.last_error=3;break;}
                         c.virtual_files[destination]=file->second;
                     }
                     c.r[EAX]=1;c.last_error=0;

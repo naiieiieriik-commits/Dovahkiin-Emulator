@@ -80,7 +80,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             gravity = Gravity.TOP
             setPadding(28, 36, 28, 28)
         }
-        val title = TextView(this).apply { text = "Dovahkiin Emulator v8.4"; textSize = 24f }
+        val title = TextView(this).apply { text = "Dovahkiin Emulator v8.5"; textSize = 24f }
         val sub = TextView(this).apply {
             text = "Núcleo x86-32 · inventario ISO y detección PE · análisis de DLL / APIs"
             textSize = 16f
@@ -421,25 +421,32 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                                         report.append("\nSupera el límite seguro actual de 128 MB. Se identificó sin cargarlo completo en RAM.")
                                         return@setItems
                                     }
-                                    report.append("\nLeyendo EXE para analizar sus DLL y funciones importadas...")
+                                    report.append("\nAnalizando la tabla de importaciones directamente desde el ISO (lecturas pequeñas; no se carga el EXE completo)...")
+                                    peRunButton.isEnabled = false
+                                    selectedPeBytes = null
                                     Thread {
-                                        var errorText: String? = null
-                                        try {
-                                            val bytes = Iso9660Reader(contentResolver, uri).use { reader ->
+                                        val output = try {
+                                            Iso9660Reader(contentResolver, uri).use { reader ->
                                                 val current = reader.scan().firstOrNull { it.path.equals(chosen.path, true) }
                                                     ?: throw IllegalStateException("El archivo ya no aparece en el ISO.")
-                                                reader.readFile(current)
-                                            }
-                                            selectedPeBytes = bytes
-                                            val nativeReport = nativeInspectPe(bytes)
-                                            runOnUiThread {
-                                                peRunButton.isEnabled = true
-                                                report.text = "ARCHIVO: ${chosen.path}\nCabecera: ${info.architecture} · secciones: ${info.sections} · Entry RVA: 0x${info.entryRva.toString(16)}\n\n$nativeReport"
+                                                val imports = reader.inspectPeImports(current)
+                                                buildString {
+                                                    append("ARCHIVO: ${chosen.path}\n")
+                                                    append("PE32 x86-32 · secciones: ${info.sections} · Entry RVA: 0x${info.entryRva.toString(16)}\n")
+                                                    append("DLL importadas: ${imports.dllCount} · símbolos: ${imports.symbolCount}\n")
+                                                    append("Memoria usada para análisis: bloques pequeños; EXE completo no cargado.\n\n")
+                                                    append(imports.details.joinToString("\n"))
+                                                    if (imports.truncated) append("\n\n[Informe recortado por límite de seguridad; el análisis no se detuvo por falta de memoria.]")
+                                                    append("\n\nEste informe identifica dependencias; todavía no ejecuta el EXE ni confirma que las DLL/API estén implementadas.")
+                                                }
                                             }
                                         } catch (e: Exception) {
-                                            errorText = "No se pudo analizar ${chosen.path}: ${e.message ?: "error desconocido"}"
+                                            "No se pudieron analizar las dependencias de ${chosen.path}: ${e.message ?: "error desconocido"}"
                                         }
-                                        if (errorText != null) runOnUiThread { report.text = errorText }
+                                        runOnUiThread {
+                                            report.text = output
+                                            peRunButton.isEnabled = false
+                                        }
                                     }.start()
                                 }
                                 .setNegativeButton("Cerrar", null)

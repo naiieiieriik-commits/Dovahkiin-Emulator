@@ -1,4 +1,4 @@
-# Dovahkiin Emulator v8.4
+# Dovahkiin Emulator v8.5
 
 Proyecto Android experimental para construir un entorno propio de compatibilidad con ejecutables Windows x86 de 32 bits. El objetivo de referencia es The Elder Scrolls IV: Oblivion clásico.
 
@@ -165,3 +165,11 @@ El análisis por sí solo no ejecuta el EXE. La prueba de arranque intenta ejecu
 - Separa EXE, DLL, CAB y MSI para evitar pasar paquetes de instalación al cargador PE.
 - Solo al elegir un EXE PE32 x86-32 de hasta 128 MB se lee completo para obtener DLL y funciones importadas con el analizador nativo.
 - No añade soporte UDF-only, ISO multi-extent, extracción CAB/MSI ni ejecución completa de Oblivion.
+
+
+## v8.5 — análisis de importaciones PE32 desde ISO por bloques
+- Lee cabeceras, secciones, directorios de importación, nombres de DLL y tablas thunk directamente desde el desplazamiento del archivo dentro del ISO.
+- Traduce RVA a offsets de archivo con validación de rangos; reconoce importaciones por nombre y ordinal.
+- Limita el número de secciones, descriptores, símbolos y longitud de cadenas para rechazar estructuras anormales.
+- El análisis no carga el EXE entero en RAM ni depende del límite anterior de 128 MB para identificar sus dependencias.
+- El botón de arranque queda deshabilitado en esta ruta: analizar imports no significa que el EXE se haya cargado o que sus DLL estén resueltas.

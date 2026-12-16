@@ -8,16 +8,19 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.channels.FileChannel
 
-/** Read-only ISO-9660/Joliet scanner; scans sectors without copying the disc image. */
+/** Read-only ISO-9660/Joliet scanner. PE data is read by bounded offsets, not copied wholesale. */
 internal class Iso9660Reader(private val resolver: ContentResolver, private val uri: Uri) : AutoCloseable {
     data class Entry(val path: String, val size: Long, val extent: Long, val isDirectory: Boolean)
     data class PeInfo(val architecture: String, val machine: Int, val optionalMagic: Int, val sections: Int, val entryRva: Long)
+    private data class Section(val virtualAddress: Long, val virtualSize: Long, val rawPointer: Long, val rawSize: Long)
     private var pfd: ParcelFileDescriptor? = null
     private var input: FileInputStream? = null
     private var channel: FileChannel? = null
     private var joliet = false
     private var volumeBytes = 0L
     private val sectorSize = 2048L
+
+    data class ImportReport(val dllCount: Int, val symbolCount: Int, val dlls: List<String>, val details: List<String>, val truncated: Boolean)
 
     fun scan(): List<Entry> {
         pfd = resolver.openFileDescriptor(uri, "r") ?: throw IllegalStateException("No se pudo abrir la imagen ISO.")
@@ -47,22 +50,20 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         return results.sortedBy { it.path.lowercase() }
     }
 
-
-    /** Reads PE headers by ISO offset; does not load the complete executable. */
+    /** Identifies PE headers by ISO offset without loading the executable. */
     fun inspectPe(entry: Entry): PeInfo? {
         if (entry.isDirectory || entry.size < 64L) return null
-        val base = entry.extent * sectorSize
-        val dos = readBytes(base, 64)
+        val dos = readEntryBytes(entry, 0, 64)
         if (dos[0] != 'M'.code.toByte() || dos[1] != 'Z'.code.toByte()) return null
         val peOffset = u32(dos, 0x3C)
-        if (peOffset < 64L || peOffset > 1024L * 1024L || peOffset + 26L > entry.size) return null
-        val coff = readBytes(base + peOffset, 24)
+        if (peOffset < 64L || peOffset > 1024L * 1024L || peOffset + 24L > entry.size) return null
+        val coff = readEntryBytes(entry, peOffset, 24)
         if (u32(coff, 0) != 0x00004550L) return null
         val machine = u16(coff, 4)
         val sections = u16(coff, 6)
         val optionalSize = u16(coff, 20)
         if (optionalSize < 20 || peOffset + 24L + optionalSize > entry.size) return null
-        val optional = readBytes(base + peOffset + 24L, 20)
+        val optional = readEntryBytes(entry, peOffset + 24L, minOf(optionalSize, 96))
         val magic = u16(optional, 0)
         val architecture = when {
             machine == 0x014C && magic == 0x010B -> "PE32 x86-32"
@@ -72,11 +73,109 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         return PeInfo(architecture, machine, magic, sections, u32(optional, 16))
     }
 
+    /** Parses PE32 import descriptors and thunk names directly from the ISO, with strict bounds. */
+    fun inspectPeImports(entry: Entry): ImportReport {
+        val info = inspectPe(entry) ?: throw IllegalArgumentException("El archivo no contiene una cabecera PE válida.")
+        if (info.architecture != "PE32 x86-32") throw IllegalArgumentException("El análisis de dependencias actual requiere PE32 x86-32.")
+        val dos = readEntryBytes(entry, 0, 64)
+        val peOffset = u32(dos, 0x3C)
+        val coff = readEntryBytes(entry, peOffset, 24)
+        val sectionCount = u16(coff, 6)
+        val optionalSize = u16(coff, 20)
+        if (sectionCount !in 1..96 || optionalSize < 96) throw IllegalArgumentException("Cabeceras PE32 incompletas o número de secciones no válido.")
+        val optional = readEntryBytes(entry, peOffset + 24L, optionalSize)
+        if (u16(optional, 0) != 0x010B || optionalSize < 104) throw IllegalArgumentException("Cabecera opcional PE32 no válida.")
+        val directoryCount = u32(optional, 92)
+        if (directoryCount < 2L) return ImportReport(0, 0, emptyList(), emptyList(), false)
+        val importRva = u32(optional, 104)
+        val importSize = u32(optional, 108)
+        if (importRva == 0L || importSize < 20L) return ImportReport(0, 0, emptyList(), emptyList(), false)
+        val sectionTable = peOffset + 24L + optionalSize
+        if (sectionTable + sectionCount * 40L > entry.size) throw IllegalArgumentException("Tabla de secciones fuera del archivo.")
+        val sections = ArrayList<Section>()
+        repeat(sectionCount) { index ->
+            val raw = readEntryBytes(entry, sectionTable + index * 40L, 40)
+            sections.add(Section(u32(raw, 12), u32(raw, 8), u32(raw, 20), u32(raw, 16)))
+        }
+        fun rvaOffset(rva: Long, length: Long): Long {
+            if (rva < 0 || length < 0 || rva + length < rva) throw IllegalArgumentException("RVA inválido.")
+            for (section in sections) {
+                val span = maxOf(section.virtualSize, section.rawSize)
+                if (rva >= section.virtualAddress && rva - section.virtualAddress <= span &&
+                    length <= span - (rva - section.virtualAddress)) {
+                    val delta = rva - section.virtualAddress
+                    if (delta + length > section.rawSize) throw IllegalArgumentException("RVA apunta a datos no presentes en el archivo.")
+                    val offset = section.rawPointer + delta
+                    if (offset + length > entry.size) throw IllegalArgumentException("RVA fuera del ejecutable.")
+                    return offset
+                }
+            }
+            if (rva < 0x1000L && rva + length <= entry.size) return rva
+            throw IllegalArgumentException("No se pudo traducir RVA 0x${rva.toString(16)} a un desplazamiento del archivo.")
+        }
+        fun readRva(rva: Long, length: Int): ByteArray = readEntryBytes(entry, rvaOffset(rva, length.toLong()), length)
+        fun cString(rva: Long, max: Int = 260): String {
+            val out = ByteArrayOutputStreamCompat()
+            for (i in 0 until max) {
+                val b = readRva(rvaOffset(rva, (i + 1).toLong()), 1)[0]
+                if (b.toInt() == 0) return out.toStringAscii()
+                out.add(b)
+            }
+            throw IllegalArgumentException("Cadena PE sin terminador dentro del límite.")
+        }
+        val dlls = ArrayList<String>()
+        val details = ArrayList<String>()
+        var symbols = 0
+        var truncated = false
+        val descriptorLimit = minOf(importSize / 20L, 128L)
+        var descriptorIndex = 0L
+        while (descriptorIndex < descriptorLimit) {
+            val descriptor = readRva(importRva + descriptorIndex * 20L, 20)
+            val originalThunk = u32(descriptor, 0)
+            val nameRva = u32(descriptor, 12)
+            val firstThunk = u32(descriptor, 16)
+            if (originalThunk == 0L && nameRva == 0L && firstThunk == 0L) break
+            if (nameRva == 0L) throw IllegalArgumentException("Descriptor de importación sin nombre de DLL.")
+            val dll = cString(nameRva).ifBlank { "(DLL sin nombre)" }
+            dlls.add(dll)
+            details.add("[$dll]")
+            val thunkRva = if (originalThunk != 0L) originalThunk else firstThunk
+            if (thunkRva == 0L) throw IllegalArgumentException("Tabla thunk ausente para $dll.")
+            var thunkIndex = 0L
+            while (thunkIndex < 4096L) {
+                val thunk = u32(readRva(thunkRva + thunkIndex * 4L, 4), 0)
+                if (thunk == 0L) break
+                val name = if ((thunk and 0x80000000L) != 0L) {
+                    "#ordinal ${thunk and 0xFFFFL}"
+                } else {
+                    val hintName = readRva(thunk, 2)
+                    val function = cString(thunk + 2L)
+                    "0x${u16(hintName, 0).toString(16)} $function"
+                }
+                symbols++
+                if (details.size < 320) details.add("  $name") else truncated = true
+                thunkIndex++
+            }
+            if (thunkIndex == 4096L) throw IllegalArgumentException("Tabla de importaciones anormalmente extensa.")
+            descriptorIndex++
+        }
+        if (descriptorIndex == descriptorLimit && descriptorLimit < 128L) truncated = true
+        if (descriptorIndex == 128L) truncated = true
+        return ImportReport(dlls.size, symbols, dlls.distinct(), details, truncated)
+    }
+
     fun readFile(entry: Entry, maxBytes: Long = 128L * 1024 * 1024): ByteArray {
         if (entry.isDirectory) throw IllegalArgumentException("No se puede extraer una carpeta como archivo.")
         if (entry.size > maxBytes) throw IllegalArgumentException("El archivo supera el límite de ${maxBytes / (1024 * 1024)} MB.")
-        if (entry.extent * sectorSize + entry.size > volumeBytes || entry.size > Int.MAX_VALUE) throw IllegalArgumentException("Archivo fuera de los límites permitidos.")
-        return readBytes(entry.extent * sectorSize, entry.size.toInt())
+        return readEntryBytes(entry, 0, entry.size.toInt())
+    }
+
+    private fun readEntryBytes(entry: Entry, offset: Long, length: Int): ByteArray {
+        if (entry.isDirectory || offset < 0 || length < 0 || offset + length < offset || offset + length > entry.size)
+            throw IllegalArgumentException("Lectura fuera de los límites del archivo ISO.")
+        val base = entry.extent * sectorSize
+        if (base < 0 || base + offset + length > volumeBytes) throw IllegalArgumentException("Archivo fuera de los límites de la imagen.")
+        return readBytes(base + offset, length)
     }
 
     private fun walk(dir: Entry, parent: String, depth: Int, visited: MutableSet<Long>, out: MutableList<Entry>) {
@@ -126,15 +225,14 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
 
     private fun u16(bytes: ByteArray, offset: Int): Int =
         ByteBuffer.wrap(bytes, offset, 2).order(ByteOrder.LITTLE_ENDIAN).short.toInt() and 0xFFFF
-
     private fun u32(bytes: ByteArray, offset: Int): Long =
         ByteBuffer.wrap(bytes, offset, 4).order(ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xFFFFFFFFL
-
     private fun le32(bytes: ByteArray, offset: Int): Int =
         ByteBuffer.wrap(bytes, offset, 4).order(ByteOrder.LITTLE_ENDIAN).int
 
     private fun readBytes(position: Long, length: Int): ByteArray {
-        if (position < 0 || length < 0 || position + length > volumeBytes) throw IllegalArgumentException("Lectura fuera de los límites de la imagen.")
+        if (position < 0 || length < 0 || position + length < position || position + length > volumeBytes)
+            throw IllegalArgumentException("Lectura fuera de los límites de la imagen.")
         val buffer = ByteBuffer.allocate(length)
         var cursor = position
         while (buffer.hasRemaining()) {
@@ -143,6 +241,13 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
             cursor += count
         }
         return buffer.array()
+    }
+
+    /** Small bounded ASCII accumulator; avoids platform charset surprises. */
+    private class ByteArrayOutputStreamCompat {
+        private val bytes = ArrayList<Byte>()
+        fun add(value: Byte) { bytes.add(value) }
+        fun toStringAscii(): String = bytes.map { (it.toInt() and 0xFF).toChar() }.joinToString("")
     }
 
     override fun close() {

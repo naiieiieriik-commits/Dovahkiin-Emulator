@@ -59,6 +59,8 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
 
     private lateinit var stats: TextView
     private lateinit var graphicsView: EmulatorGraphicsView
+    private lateinit var vulkanView: VulkanSurfaceView
+    private lateinit var vulkanStatus: TextView
     private lateinit var controllerInfo: TextView
     private lateinit var graphicsStats: TextView
     private lateinit var gpuInfo: TextView
@@ -95,6 +97,9 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         val saved = getSharedPreferences(PREFS, MODE_PRIVATE).getString(QUALITY, "Normal") ?: "Normal"
         val initial = presets.indexOfFirst { it.name == saved }.let { if (it < 0) 1 else it }
         graphicsView = EmulatorGraphicsView(this)
+        vulkanView = VulkanSurfaceView(this)
+        vulkanStatus = TextView(this).apply { textSize = 13f; setPadding(0, 6, 0, 14); text = "Vulkan Android: esperando superficie de pantalla..." }
+        vulkanView.statusListener = { status -> runOnUiThread { vulkanStatus.text = status } }
         graphicsStats = TextView(this).apply {
             textSize = 14f
             setPadding(0, 4, 0, 12)
@@ -329,6 +334,9 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         layout.addView(graphicsStats)
         layout.addView(gpuInfo)
         layout.addView(graphicsBackendInfo)
+        layout.addView(TextView(this).apply { text = "Presentación Vulkan nativa (prueba de pantalla)"; textSize = 18f; setPadding(0, 14, 0, 6) })
+        layout.addView(vulkanView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(180)))
+        layout.addView(vulkanStatus)
         layout.addView(deviceInfo)
         layout.addView(displayTitle)
         layout.addView(displaySpinner, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))

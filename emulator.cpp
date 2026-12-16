@@ -216,6 +216,7 @@ static bool make_dynamic_api(const std::string& name,uint32_t address,pe32::ApiB
  else if(name=="GetCurrentProcessId")out.id=pe32::ApiId::GetCurrentProcessId;
  else if(name=="GetCurrentThreadId")out.id=pe32::ApiId::GetCurrentThreadId;
  else if(name=="GetModuleHandleA"){out.id=pe32::ApiId::GetModuleHandleA;out.argument_bytes=4;}
+ else if(name=="GetModuleHandleW"){out.id=pe32::ApiId::GetModuleHandleW;out.argument_bytes=4;}
  else if(name=="VirtualAlloc"){out.id=pe32::ApiId::VirtualAlloc;out.argument_bytes=16;}
  else if(name=="VirtualFree"){out.id=pe32::ApiId::VirtualFree;out.argument_bytes=12;}
  else if(name=="GetProcessHeap")out.id=pe32::ApiId::GetProcessHeap;
@@ -251,6 +252,7 @@ static bool make_dynamic_api(const std::string& name,uint32_t address,pe32::ApiB
  else if(name=="GetModuleHandleA"){out.id=pe32::ApiId::GetModuleHandleA;out.argument_bytes=4;}
  else if(name=="GetProcessHeap")out.id=pe32::ApiId::GetProcessHeap;
  else if(name=="LoadLibraryA"){out.id=pe32::ApiId::LoadLibraryA;out.argument_bytes=4;}
+ else if(name=="LoadLibraryW"){out.id=pe32::ApiId::LoadLibraryW;out.argument_bytes=4;}
  else if(name=="GetProcAddress"){out.id=pe32::ApiId::GetProcAddress;out.argument_bytes=8;}
  else if(name=="FreeLibrary"){out.id=pe32::ApiId::FreeLibrary;out.argument_bytes=4;}
  else if(name=="GetLongPathNameW"){out.id=pe32::ApiId::GetLongPathNameW;out.argument_bytes=12;}
@@ -514,8 +516,9 @@ static bool dispatch_api(Cpu& c) {
                 else {c.r[EAX]=1;c.last_error=1300;} // API call succeeds, but host grants no Windows privileges.
                 break;
             }
-            case pe32::ApiId::LoadLibraryA: {
-                try {std::string library=env_key(guest_string(c,arg0));size_t slash=library.find_last_of("\\\\/");
+            case pe32::ApiId::LoadLibraryA:
+            case pe32::ApiId::LoadLibraryW: {
+                try {std::string library=env_key(api.id==pe32::ApiId::LoadLibraryW?guest_wide_string(c,arg0):guest_string(c,arg0));size_t slash=library.find_last_of("\\\\/");
                     if(slash!=std::string::npos)library=library.substr(slash+1);
                     if(library=="kernel32.dll"){c.r[EAX]=0x76000000u;c.last_error=0;}
                     else if(library=="advapi32.dll"){c.r[EAX]=0x74000000u;c.last_error=0;}
@@ -677,11 +680,12 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
                 } catch(...) {c.r[EAX]=0;c.last_error=998;}
                 break;
             }
-            case pe32::ApiId::GetModuleHandleA: {
+            case pe32::ApiId::GetModuleHandleA:
+            case pe32::ApiId::GetModuleHandleW: {
                 try {
                     uint32_t name_ptr=arg0;
                     if(!name_ptr) {c.r[EAX]=c.module_base;c.last_error=0;break;}
-                    std::string name=env_key(guest_string(c,name_ptr));
+                    std::string name=env_key(api.id==pe32::ApiId::GetModuleHandleW?guest_wide_string(c,name_ptr):guest_string(c,name_ptr));
                     size_t slash=name.find_last_of("\\/");
                     if(slash!=std::string::npos) name=name.substr(slash+1);
                     std::string module=env_key(c.module_path);
@@ -1451,7 +1455,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
    "GetCommandLineA","GetModuleFileNameA","GetModuleHandleA","GetFileType","GetFileSizeEx","GetFullPathNameA",
    "Sleep","QueryPerformanceCounter","QueryPerformanceFrequency","GetTickCount64","GetSystemTimeAsFileTime",
    "IsDebuggerPresent","GetCurrentProcess","GetCurrentThread","GetSystemInfo","GetVersion","CreateHardLinkW",
-   "LoadLibraryA","GetProcAddress","FreeLibrary",
+   "LoadLibraryA","LoadLibraryW","GetModuleHandleW","GetProcAddress","FreeLibrary",
    "InitCommonControls","GetDesktopWindow","GetActiveWindow","GetForegroundWindow","IsWindow","GetWindowThreadProcessId","GetKeyState","GetAsyncKeyState","GetCursorPos","SetCursorPos","GetDoubleClickTime","RegOpenKeyExW","RegQueryValueExW","RegCloseKey","OpenProcessToken","LookupPrivilegeValueW","AdjustTokenPrivileges"
   };
   auto lower=[](std::string value){for(char& c:value)if(c>='A'&&c<='Z')c=char(c-'A'+'a');return value;};

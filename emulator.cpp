@@ -155,6 +155,16 @@ static bool make_dynamic_api(const std::string& name,uint32_t address,pe32::ApiB
  else if(name=="free"){out.id=pe32::ApiId::MsvcrtFree;out.argument_bytes=4;out.callee_cleanup=false;}
  else if(name=="GetCPInfo"){out.id=pe32::ApiId::GetCPInfo;out.argument_bytes=8;}
  else if(name=="InitCommonControls"){out.id=pe32::ApiId::InitCommonControls;out.argument_bytes=0;}
+ else if(name=="GetDesktopWindow"){out.id=pe32::ApiId::GetDesktopWindow;out.argument_bytes=0;}
+ else if(name=="GetActiveWindow"){out.id=pe32::ApiId::GetActiveWindow;out.argument_bytes=0;}
+ else if(name=="GetForegroundWindow"){out.id=pe32::ApiId::GetForegroundWindow;out.argument_bytes=0;}
+ else if(name=="IsWindow"){out.id=pe32::ApiId::IsWindow;out.argument_bytes=4;}
+ else if(name=="GetWindowThreadProcessId"){out.id=pe32::ApiId::GetWindowThreadProcessId;out.argument_bytes=8;}
+ else if(name=="GetKeyState"){out.id=pe32::ApiId::GetKeyState;out.argument_bytes=4;}
+ else if(name=="GetAsyncKeyState"){out.id=pe32::ApiId::GetAsyncKeyState;out.argument_bytes=4;}
+ else if(name=="GetCursorPos"){out.id=pe32::ApiId::GetCursorPos;out.argument_bytes=4;}
+ else if(name=="SetCursorPos"){out.id=pe32::ApiId::SetCursorPos;out.argument_bytes=8;}
+ else if(name=="GetDoubleClickTime"){out.id=pe32::ApiId::GetDoubleClickTime;out.argument_bytes=0;}
  else if(name=="GetTickCount")out.id=pe32::ApiId::GetTickCount;
  else if(name=="Sleep"){out.id=pe32::ApiId::Sleep;out.argument_bytes=4;}
  else if(name=="GetTickCount64")out.id=pe32::ApiId::GetTickCount64;
@@ -415,6 +425,16 @@ static bool dispatch_api(Cpu& c) {
                 break;
             }
             case pe32::ApiId::InitCommonControls: { c.r[EAX]=0; break; }
+            case pe32::ApiId::GetDesktopWindow: { c.r[EAX]=0x10000u; c.last_error=0; break; }
+            case pe32::ApiId::GetActiveWindow:
+            case pe32::ApiId::GetForegroundWindow: { c.r[EAX]=0; c.last_error=0; break; }
+            case pe32::ApiId::IsWindow: { c.r[EAX]=(arg0==0x10000u)?1u:0u; c.last_error=0; break; }
+            case pe32::ApiId::GetWindowThreadProcessId: { uint32_t hwnd=arg(0),pid_out=arg(1); if(hwnd!=0x10000u){c.r[EAX]=0;c.last_error=1400;break;} try { if(pid_out){if(!c.guest||pid_out>UINT32_MAX-3u)throw std::runtime_error("PID output inválido");c.guest->write32(pid_out,1u);} c.r[EAX]=1u;c.last_error=0;} catch(...){c.r[EAX]=0;c.last_error=998;} break; }
+            case pe32::ApiId::GetKeyState:
+            case pe32::ApiId::GetAsyncKeyState: { const uint32_t key=arg0; if(key>255u){c.r[EAX]=0;c.last_error=87;}else{c.r[EAX]=0;c.last_error=0;} break; }
+            case pe32::ApiId::GetCursorPos: { uint32_t point=arg0; if(!c.guest||!point||point>UINT32_MAX-7u){c.r[EAX]=0;c.last_error=87;break;} try{c.guest->write32(point,0);c.guest->write32(point+4,0);c.r[EAX]=1;c.last_error=0;}catch(...){c.r[EAX]=0;c.last_error=998;} break; }
+            case pe32::ApiId::SetCursorPos: { (void)arg(0);(void)arg(1);c.r[EAX]=0;c.last_error=50;break; }
+            case pe32::ApiId::GetDoubleClickTime: { c.r[EAX]=500u;c.last_error=0;break; }
             case pe32::ApiId::RegOpenKeyExW: {
                 const uint32_t root=arg(0), subkey_ptr=arg(1), options=arg(2), access=arg(3), result_ptr=arg(4);
                 (void)options; (void)access;
@@ -489,6 +509,7 @@ static bool dispatch_api(Cpu& c) {
                     if(library=="kernel32.dll"){c.r[EAX]=0x76000000u;c.last_error=0;}
                     else if(library=="advapi32.dll"){c.r[EAX]=0x74000000u;c.last_error=0;}
                     else if(library=="comctl32.dll"){c.r[EAX]=0x73000000u;c.last_error=0;}
+                    else if(library=="user32.dll"){c.r[EAX]=0x72000000u;c.last_error=0;}
                     else if(library=="kernelbase.dll"){c.r[EAX]=0x77000000u;c.last_error=0;}
                     else if(library=="msvcrt.dll"||library=="msvcr71.dll"||library=="msvcr80.dll"||
                             library=="msvcr90.dll"||library=="msvcr100.dll"||library=="msvcr110.dll"||
@@ -497,7 +518,7 @@ static bool dispatch_api(Cpu& c) {
                     } else {c.r[EAX]=0;c.last_error=126;}}
                 catch(...){c.r[EAX]=0;c.last_error=87;}break;
             }
-            case pe32::ApiId::FreeLibrary: {uint32_t module=arg0;c.r[EAX]=(module==0x76000000u||module==0x77000000u||module==0x75000000u||module==0x74000000u||module==0x73000000u)?1u:0u;c.last_error=c.r[EAX]?0u:126u;break;}
+            case pe32::ApiId::FreeLibrary: {uint32_t module=arg0;c.r[EAX]=(module==0x76000000u||module==0x77000000u||module==0x75000000u||module==0x74000000u||module==0x73000000u||module==0x72000000u)?1u:0u;c.last_error=c.r[EAX]?0u:126u;break;}
             case pe32::ApiId::LocalFree: { uint32_t address=arg0; c.r[EAX]=0; c.last_error=0; (void)address; break; }
             case pe32::ApiId::CreateHardLinkW: {
                 // SAF/virtual files are not backed by a shared inode yet. Fail with
@@ -546,7 +567,7 @@ static bool dispatch_api(Cpu& c) {
             }
             case pe32::ApiId::GetProcAddress: {
                 uint32_t module=arg(0),name_ptr=arg(1);
-                if(module!=0x76000000u&&module!=0x77000000u&&module!=0x75000000u&&module!=0x74000000u&&module!=0x73000000u){c.r[EAX]=0;c.last_error=126;break;}
+                if(module!=0x76000000u&&module!=0x77000000u&&module!=0x75000000u&&module!=0x74000000u&&module!=0x73000000u&&module!=0x72000000u){c.r[EAX]=0;c.last_error=126;break;}
                 if(name_ptr<=0xFFFFu){c.r[EAX]=0;c.last_error=127;break;}
                 try {std::string name=guest_string(c,name_ptr);uint32_t address=0;
                     for(const auto& candidate:*c.api_bindings)if(candidate.name==name){address=candidate.address;break;}
@@ -1409,7 +1430,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
    "Sleep","QueryPerformanceCounter","QueryPerformanceFrequency","GetTickCount64","GetSystemTimeAsFileTime",
    "IsDebuggerPresent","GetCurrentProcess","GetCurrentThread","GetSystemInfo","GetVersion","CreateHardLinkW",
    "LoadLibraryA","GetProcAddress","FreeLibrary",
-   "InitCommonControls","RegOpenKeyExW","RegQueryValueExW","RegCloseKey","OpenProcessToken","LookupPrivilegeValueW","AdjustTokenPrivileges"
+   "InitCommonControls","GetDesktopWindow","GetActiveWindow","GetForegroundWindow","IsWindow","GetWindowThreadProcessId","GetKeyState","GetAsyncKeyState","GetCursorPos","SetCursorPos","GetDoubleClickTime","RegOpenKeyExW","RegQueryValueExW","RegCloseKey","OpenProcessToken","LookupPrivilegeValueW","AdjustTokenPrivileges"
   };
   auto lower=[](std::string value){for(char& c:value)if(c>='A'&&c<='Z')c=char(c-'A'+'a');return value;};
   std::vector<std::string> missing;
@@ -1420,7 +1441,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
    if(std::find(libraries.begin(),libraries.end(),symbol.library)==libraries.end()) libraries.push_back(symbol.library);
    const bool crt=(lib=="msvcrt.dll"||lib=="msvcr71.dll"||lib=="msvcr80.dll"||lib=="msvcr90.dll"||lib=="msvcr100.dll"||lib=="msvcr110.dll"||
        lib=="msvcr120.dll"||lib=="msvcr140.dll"||lib=="ucrtbase.dll");
-   bool ok=((lib=="kernel32.dll"||lib=="kernelbase.dll"||lib=="advapi32.dll"||lib=="comctl32.dll"||crt)&&!symbol.by_ordinal&&
+   bool ok=((lib=="kernel32.dll"||lib=="kernelbase.dll"||lib=="advapi32.dll"||lib=="comctl32.dll"||lib=="user32.dll"||crt)&&!symbol.by_ordinal&&
        std::find(supported.begin(),supported.end(),symbol.name)!=supported.end());
    if(ok) ++supported_count;
    else {

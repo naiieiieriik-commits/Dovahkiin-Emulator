@@ -47,9 +47,9 @@ jobs:
           cp pe64_loader.h "$APP_DIR/src/main/cpp/pe64_loader.h"
           # Vulkan se carga dinámicamente desde libvulkan.so; enlazar libdl para dlopen/dlsym.
           CMAKE_FILE="$APP_DIR/src/main/cpp/CMakeLists.txt"
-          NATIVE_TARGET="$(sed -n 's/^[[:space:]]*add_library([[:space:]]*\\([^ )]*\\).*/\\1/p' "$CMAKE_FILE" | head -1)"
+          NATIVE_TARGET="$(grep -m1 -E '^[[:space:]]*add_library\(' "$CMAKE_FILE" | sed -E 's/^[[:space:]]*add_library\(([A-Za-z0-9_]+).*/\1/')"
           test -n "$NATIVE_TARGET"
-          printf '\\nfind_library(dovahkiin_dl_lib dl)\\ntarget_link_libraries(%s \${dovahkiin_dl_lib})\\n' "$NATIVE_TARGET" >> "$CMAKE_FILE"
+          printf '\nfind_library(dovahkiin_dl_lib dl)\ntarget_link_libraries(%s \${dovahkiin_dl_lib})\n' "$NATIVE_TARGET" >> "$CMAKE_FILE"
           sed -i 's/versionCode = 7/versionCode = 85/; s/versionName = "0.7"/versionName = "8.5"/' "$APP_DIR/build.gradle.kts"
       - name: Align Java and Kotlin JVM targets
         run: |

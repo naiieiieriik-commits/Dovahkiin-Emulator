@@ -92,3 +92,12 @@ El análisis por sí solo no ejecuta el EXE. La prueba de arranque intenta ejecu
 - Rechaza explícitamente tipos de reubicación AMD64 no soportados en lugar de modificar memoria incorrectamente.
 - La prueba interna crea una imagen PE32+ sintética, aplica un desplazamiento de base y comprueba el puntero absoluto reubicado.
 - Sigue siendo una fase de análisis/carga en memoria: todavía no ejecuta código x86-64 ni enlaza sus DLL.
+
+
+## v7.2 — runtime C de Windows (x86-32)
+
+- Añade enlaces de importación para funciones habituales de MSVCRT/UCRT: memcpy, memmove, memset, memcmp, strlen, strcpy, strcmp, malloc, calloc, realloc y free.
+- Implementa memoria y cadenas sobre el espacio huésped aislado; asignaciones con límites y liberación controlada.
+- Respeta la convención de llamada cdecl del CRT: el llamador limpia los argumentos. Las APIs Win32 stdcall conservan su limpieza por parte del emulador.
+- Añade pruebas de ejecución para memset, memcpy, memcmp, strlen, malloc/free y conservación de ESP.
+- No equivale a un CRT completo: faltan inicialización de runtime, manejo de excepciones C/C++, streams, locale y muchas funciones adicionales.

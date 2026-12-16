@@ -69,6 +69,25 @@ static void guest_write_string(Cpu& c,uint32_t address,const std::string& value,
     for(uint32_t i=0;i<count;i++) c.guest->write8(address+i,uint8_t(value[i]));
     c.guest->write8(address+count,0);
 }
+static std::string guest_wide_string(Cpu& c,uint32_t address,uint32_t max_chars=1024) {
+    if(!c.guest || !address) throw std::runtime_error("Cadena UTF-16 inválida");
+    std::string value;
+    for(uint32_t i=0;i<max_chars;i++) {
+        uint64_t at=uint64_t(address)+uint64_t(i)*2u;
+        if(at+1u>UINT32_MAX) throw std::runtime_error("Cadena UTF-16 desbordada");
+        uint16_t ch=uint16_t(c.guest->read8(uint32_t(at))) | (uint16_t(c.guest->read8(uint32_t(at+1u)))<<8);
+        if(!ch) return value;
+        value.push_back(ch<=0x7Fu?char(ch):'?');
+    }
+    throw std::runtime_error("Cadena UTF-16 demasiado larga");
+}
+static void guest_write_wide_string(Cpu& c,uint32_t address,const std::string& value,uint32_t capacity_chars) {
+    if(!c.guest || !address || !capacity_chars || uint64_t(address)+uint64_t(capacity_chars)*2u>uint64_t(UINT32_MAX)+1u)
+        throw std::runtime_error("Buffer UTF-16 inválido");
+    uint32_t count=uint32_t(std::min<size_t>(value.size(),size_t(capacity_chars-1u)));
+    for(uint32_t i=0;i<count;i++) { c.guest->write8(address+i*2u,uint8_t(value[i])); c.guest->write8(address+i*2u+1u,0); }
+    c.guest->write8(address+count*2u,0); c.guest->write8(address+count*2u+1u,0);
+}
 static bool wildcard_match_ci(const std::string& pattern,const std::string& value) {
     size_t p=0,v=0,star=std::string::npos,mark=0;
     auto lower=[](char ch){return ch>='A'&&ch<='Z'?char(ch-'A'+'a'):ch;};
@@ -224,6 +243,14 @@ static bool make_dynamic_api(const std::string& name,uint32_t address,pe32::ApiB
  else if(name=="LoadLibraryA"){out.id=pe32::ApiId::LoadLibraryA;out.argument_bytes=4;}
  else if(name=="GetProcAddress"){out.id=pe32::ApiId::GetProcAddress;out.argument_bytes=8;}
  else if(name=="FreeLibrary"){out.id=pe32::ApiId::FreeLibrary;out.argument_bytes=4;}
+ else if(name=="GetLongPathNameW"){out.id=pe32::ApiId::GetLongPathNameW;out.argument_bytes=12;}
+ else if(name=="GetDiskFreeSpaceExW"){out.id=pe32::ApiId::GetDiskFreeSpaceExW;out.argument_bytes=16;}
+ else if(name=="GetUserDefaultUILanguage"){out.id=pe32::ApiId::GetUserDefaultUILanguage;out.argument_bytes=0;}
+ else if(name=="SetDllDirectoryW"){out.id=pe32::ApiId::SetDllDirectoryW;out.argument_bytes=4;}
+ else if(name=="SetSearchPathMode"){out.id=pe32::ApiId::SetSearchPathMode;out.argument_bytes=4;}
+ else if(name=="SetProcessDEPPolicy"){out.id=pe32::ApiId::SetProcessDEPPolicy;out.argument_bytes=4;}
+ else if(name=="Wow64DisableWow64FsRedirection"){out.id=pe32::ApiId::Wow64DisableWow64FsRedirection;out.argument_bytes=4;}
+ else if(name=="Wow64RevertWow64FsRedirection"){out.id=pe32::ApiId::Wow64RevertWow64FsRedirection;out.argument_bytes=4;}
  else return false;
  return true;
 }
@@ -457,6 +484,43 @@ case pe32::ApiId::GetCurrentThread:c.r[EAX]=0xFFFFFFFEu;break;
 case pe32::ApiId::GetVersion:c.r[EAX]=0x4A65000Au;break;
 case pe32::ApiId::GetACP:c.r[EAX]=1252u;c.last_error=0;break;
 case pe32::ApiId::GetOEMCP:c.r[EAX]=437u;c.last_error=0;break;
+case pe32::ApiId::GetUserDefaultUILanguage:c.r[EAX]=0x0409u;c.last_error=0;break;
+case pe32::ApiId::GetLongPathNameW:{
+ uint32_t src=arg(0),dst=arg(1),capacity=arg(2);
+ try {std::string path=guest_wide_string(c,src,1024);uint32_t needed=uint32_t(path.size());
+  if(!dst||!capacity){c.r[EAX]=needed+1u;c.last_error=0;break;}
+  if(capacity<=needed){c.r[EAX]=needed+1u;c.last_error=0;break;}
+  guest_write_wide_string(c,dst,path,capacity);c.r[EAX]=needed;c.last_error=0;
+ } catch(...){c.r[EAX]=0;c.last_error=87;} break;
+}
+case pe32::ApiId::GetDiskFreeSpaceExW:{
+ uint32_t available=arg(1),total=arg(2),freeBytes=arg(3);
+ try {const uint64_t capacity=8ull*1024ull*1024ull*1024ull;
+  if(!c.guest||!available||!total||!freeBytes) {c.r[EAX]=0;c.last_error=87;break;}
+  for(uint32_t ptr:{available,total,freeBytes}) if(uint64_t(ptr)+8u>uint64_t(UINT32_MAX)+1u) throw std::runtime_error("buffer");
+  for(uint32_t ptr:{available,total,freeBytes}) {c.guest->write32(ptr,uint32_t(capacity));c.guest->write32(ptr+4,uint32_t(capacity>>32));}
+  c.r[EAX]=1;c.last_error=0;
+ } catch(...){c.r[EAX]=0;c.last_error=998;} break;
+}
+case pe32::ApiId::SetDllDirectoryW:{
+ try {std::string path=guest_wide_string(c,arg0,1024);(void)path;c.r[EAX]=1;c.last_error=0;}
+ catch(...){c.r[EAX]=0;c.last_error=87;} break;
+}
+case pe32::ApiId::SetSearchPathMode:{
+ uint32_t flags=arg0;const bool valid=(flags==1u||flags==0x10000u||flags==0x8001u||flags==0x18000u);
+ c.r[EAX]=valid?1u:0u;c.last_error=valid?0u:87u;break;
+}
+case pe32::ApiId::SetProcessDEPPolicy:{
+ uint32_t flags=arg0;c.r[EAX]=(flags==0u||flags==1u||flags==2u||flags==3u)?1u:0u;c.last_error=c.r[EAX]?0u:87u;break;
+}
+case pe32::ApiId::Wow64DisableWow64FsRedirection:{
+ uint32_t oldValue=arg0;
+ try {if(!c.guest||!oldValue||oldValue>UINT32_MAX-3u) throw std::runtime_error("cookie");c.guest->write32(oldValue,0xD0A70001u);c.r[EAX]=1;c.last_error=0;}
+ catch(...){c.r[EAX]=0;c.last_error=87;}break;
+}
+case pe32::ApiId::Wow64RevertWow64FsRedirection:{
+ uint32_t cookie=arg0;c.r[EAX]=(cookie==0xD0A70001u)?1u:0u;c.last_error=c.r[EAX]?0u:87u;break;
+}
 case pe32::ApiId::GetUserDefaultLCID:case pe32::ApiId::GetSystemDefaultLCID:c.r[EAX]=0x0409u;c.last_error=0;break;
 case pe32::ApiId::GetUserDefaultLangID:case pe32::ApiId::GetSystemDefaultLangID:c.r[EAX]=0x0409u;c.last_error=0;break;
 case pe32::ApiId::GetConsoleCP:case pe32::ApiId::GetConsoleOutputCP:c.r[EAX]=437u;c.last_error=0;break;

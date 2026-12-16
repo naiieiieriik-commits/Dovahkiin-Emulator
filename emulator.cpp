@@ -12,8 +12,9 @@
 #include "aarch64_jit.h"
 enum Reg { EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI };
 struct GuestFileHandle { std::string path; uint32_t position=0; uint64_t external_size=0; bool readable=false,writable=false,external=false; };
+struct GuestSyncObject { enum Type { Event, Mutex, Semaphore } type=Event; bool manual_reset=false,signaled=false; uint32_t count=0,maximum=0,owner=0,recursion=0; };
 static constexpr uint32_t MEM_SIZE=65536, STACK_TOP=0xF000;
-struct Cpu { JNIEnv* jni_env=nullptr; jobject activity=nullptr; uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false,df=false, halted=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,virtual_time_ms=0,qpc_reads=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game"; uint32_t module_base=0x400000u; bool process_data_ready=false; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
+struct Cpu { JNIEnv* jni_env=nullptr; jobject activity=nullptr; uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false,df=false, halted=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,virtual_time_ms=0,qpc_reads=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,GuestSyncObject> sync_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game"; uint32_t module_base=0x400000u; bool process_data_ready=false; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
 static uint8_t f8(Cpu&c){if(c.guest){uint8_t v=c.guest->read8(c.eip);if(c.eip==UINT32_MAX)throw std::runtime_error("EIP desbordado");++c.eip;return v;}if(c.eip>=MEM_SIZE)throw std::runtime_error("EIP fuera de memoria");return c.mem[c.eip++];}
 static uint32_t rd(const std::vector<uint8_t>&m,uint32_t a){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Lectura fuera de memoria");return uint32_t(m[a])|(uint32_t(m[a+1])<<8)|(uint32_t(m[a+2])<<16)|(uint32_t(m[a+3])<<24);}
 static void wr(std::vector<uint8_t>&m,uint32_t a,uint32_t v){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Escritura fuera de memoria");for(int i=0;i<4;i++)m[a+i]=uint8_t(v>>(i*8));}
@@ -138,6 +139,15 @@ static bool make_dynamic_api(const std::string& name,uint32_t address,pe32::ApiB
  else if(name=="GetThreadId"){out.id=pe32::ApiId::GetThreadId;out.argument_bytes=4;}
  else if(name=="GetExitCodeProcess"){out.id=pe32::ApiId::GetExitCodeProcess;out.argument_bytes=8;}
  else if(name=="GetExitCodeThread"){out.id=pe32::ApiId::GetExitCodeThread;out.argument_bytes=8;}
+ else if(name=="CreateEventA"){out.id=pe32::ApiId::CreateEventA;out.argument_bytes=16;}
+ else if(name=="SetEvent"){out.id=pe32::ApiId::SetEvent;out.argument_bytes=4;}
+ else if(name=="ResetEvent"){out.id=pe32::ApiId::ResetEvent;out.argument_bytes=4;}
+ else if(name=="CreateMutexA"){out.id=pe32::ApiId::CreateMutexA;out.argument_bytes=12;}
+ else if(name=="ReleaseMutex"){out.id=pe32::ApiId::ReleaseMutex;out.argument_bytes=4;}
+ else if(name=="CreateSemaphoreA"){out.id=pe32::ApiId::CreateSemaphoreA;out.argument_bytes=16;}
+ else if(name=="ReleaseSemaphore"){out.id=pe32::ApiId::ReleaseSemaphore;out.argument_bytes=12;}
+ else if(name=="WaitForSingleObject"){out.id=pe32::ApiId::WaitForSingleObject;out.argument_bytes=8;}
+ else if(name=="WaitForMultipleObjects"){out.id=pe32::ApiId::WaitForMultipleObjects;out.argument_bytes=16;}
  else if(name=="GetVersion")out.id=pe32::ApiId::GetVersion;
  else if(name=="GetACP")out.id=pe32::ApiId::GetACP;
  else if(name=="GetOEMCP")out.id=pe32::ApiId::GetOEMCP;
@@ -524,6 +534,59 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
                 else {c.r[EAX]=block->second;c.last_error=0;}
                 break;
             }
+            case pe32::ApiId::CreateEventA: {
+                GuestSyncObject object;object.type=GuestSyncObject::Event;object.manual_reset=arg(0)!=0;object.signaled=arg(1)!=0;
+                if(c.next_handle<0x100u||c.next_handle==UINT32_MAX){c.r[EAX]=0;c.last_error=8;break;}
+                uint32_t handle=c.next_handle++;c.sync_handles.emplace(handle,object);c.r[EAX]=handle;c.last_error=0;break;
+            }
+            case pe32::ApiId::SetEvent:case pe32::ApiId::ResetEvent: {
+                auto it=c.sync_handles.find(arg0);
+                if(it==c.sync_handles.end()||it->second.type!=GuestSyncObject::Event){c.r[EAX]=0;c.last_error=6;break;}
+                it->second.signaled=(api.id==pe32::ApiId::SetEvent);c.r[EAX]=1;c.last_error=0;break;
+            }
+            case pe32::ApiId::CreateMutexA: {
+                GuestSyncObject object;object.type=GuestSyncObject::Mutex;
+                if(arg(0)){object.owner=1;object.recursion=1;}
+                if(c.next_handle<0x100u||c.next_handle==UINT32_MAX){c.r[EAX]=0;c.last_error=8;break;}
+                uint32_t handle=c.next_handle++;c.sync_handles.emplace(handle,object);c.r[EAX]=handle;c.last_error=0;break;
+            }
+            case pe32::ApiId::ReleaseMutex: {
+                auto it=c.sync_handles.find(arg0);
+                if(it==c.sync_handles.end()||it->second.type!=GuestSyncObject::Mutex||it->second.owner!=1||!it->second.recursion){c.r[EAX]=0;c.last_error=288;}
+                else {if(--it->second.recursion==0)it->second.owner=0;c.r[EAX]=1;c.last_error=0;}break;
+            }
+            case pe32::ApiId::CreateSemaphoreA: {
+                uint32_t initial=arg(0),maximum=arg(1);
+                if(!maximum||initial>maximum){c.r[EAX]=0;c.last_error=87;break;}
+                GuestSyncObject object;object.type=GuestSyncObject::Semaphore;object.count=initial;object.maximum=maximum;
+                if(c.next_handle<0x100u||c.next_handle==UINT32_MAX){c.r[EAX]=0;c.last_error=8;break;}
+                uint32_t handle=c.next_handle++;c.sync_handles.emplace(handle,object);c.r[EAX]=handle;c.last_error=0;break;
+            }
+            case pe32::ApiId::ReleaseSemaphore: {
+                auto it=c.sync_handles.find(arg(0));uint32_t release=arg(1),previous=arg(2);
+                if(it==c.sync_handles.end()||it->second.type!=GuestSyncObject::Semaphore||!release||release>it->second.maximum-it->second.count){c.r[EAX]=0;c.last_error=298;break;}
+                try {if(previous){if(!c.guest)throw std::runtime_error("Guest memory missing");c.guest->write32(previous,it->second.count);}it->second.count+=release;c.r[EAX]=1;c.last_error=0;}
+                catch(...){c.r[EAX]=0;c.last_error=998;}break;
+            }
+            case pe32::ApiId::WaitForSingleObject:case pe32::ApiId::WaitForMultipleObjects: {
+                const bool multiple=api.id==pe32::ApiId::WaitForMultipleObjects;
+                uint32_t count=multiple?arg(0):1u,handles=multiple?arg(1):0u,wait_all=multiple?arg(2):0u,timeout=multiple?arg(3):arg(1);
+                if(!count||count>64u||(multiple&&!handles)){c.r[EAX]=0xFFFFFFFFu;c.last_error=87;break;}
+                std::vector<uint32_t> ids;ids.reserve(count);
+                try {for(uint32_t i=0;i<count;i++)ids.push_back(multiple?c.guest->read32(handles+i*4u):arg(0));}
+                catch(...){c.r[EAX]=0xFFFFFFFFu;c.last_error=998;break;}
+                auto ready=[&](uint32_t id)->bool {auto it=c.sync_handles.find(id);if(it==c.sync_handles.end())return false;const auto& o=it->second;if(o.type==GuestSyncObject::Event)return o.signaled;if(o.type==GuestSyncObject::Mutex)return o.owner==0||o.owner==1;return o.count>0;};
+                int selected=-1;bool all_ready=true;
+                for(uint32_t i=0;i<count;i++){bool ok=ready(ids[i]);if(!ok)all_ready=false;if(selected<0&&ok)selected=int(i);}
+                if((wait_all&&all_ready)||(!wait_all&&selected>=0)){
+                    auto consume=[&](uint32_t id){auto& o=c.sync_handles.at(id);if(o.type==GuestSyncObject::Event){if(!o.manual_reset)o.signaled=false;}else if(o.type==GuestSyncObject::Mutex){if(o.owner==0){o.owner=1;o.recursion=1;}else if(o.owner==1&&o.recursion<UINT32_MAX)++o.recursion;}else if(o.count)--o.count;};
+                    if(wait_all){for(uint32_t id:ids)consume(id);c.r[EAX]=0;}
+                    else {consume(ids[size_t(selected)]);c.r[EAX]=selected;}
+                    c.r[EAX]+=0u;c.r[EAX]=0u+(wait_all?0u:uint32_t(selected));c.last_error=0;
+                } else if(timeout==0xFFFFFFFFu){c.r[EAX]=0xFFFFFFFFu;c.last_error=50;}
+                else {if(timeout){c.virtual_time_ms+=timeout;c.tick_counter+=timeout;}c.r[EAX]=0x102u;c.last_error=0;}
+                break;
+            }
             case pe32::ApiId::GetCurrentProcessId:c.r[EAX]=1;break;
             case pe32::ApiId::GetCurrentThreadId:c.r[EAX]=1;break;
             case pe32::ApiId::GetProcessId:{uint32_t handle=arg0;c.r[EAX]=(handle==0xFFFFFFFFu)?1u:0u;c.last_error=(handle==0xFFFFFFFFu)?0u:6u;break;}
@@ -633,7 +696,7 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
             }
             case pe32::ApiId::CloseHandle: {
                 uint32_t id=arg0;
-                c.r[EAX]=c.file_handles.erase(id)?1u:0u;c.last_error=c.r[EAX]?0u:6u;
+                const bool file_closed=c.file_handles.erase(id)!=0;const bool sync_closed=c.sync_handles.erase(id)!=0;c.r[EAX]=(file_closed||sync_closed)?1u:0u;c.last_error=c.r[EAX]?0u:6u;
                 break;
             }
             case pe32::ApiId::SetFilePointer: {
@@ -1163,7 +1226,7 @@ bool winApiOk=win_cpu.halted&&qpf==10000000ull&&qpc>=1250000ull&&qpc<1250010ull&
  dpush(0x60015120);dynamic_code.push_back(0x53);demit_call(0x7FFE0810u);dynamic_code.push_back(0x89);dynamic_code.push_back(0xC6);dynamic_code.push_back(0xFF);dynamic_code.push_back(0xD6);dynamic_code.push_back(0xF4);
  dynamic_space.map(0x60015000,dynamic_code);Cpu dynamic_cpu;dynamic_cpu.guest=&dynamic_space;dynamic_cpu.api_bindings=&dynamic_apis;dynamic_cpu.stack_low=0x70000000;dynamic_cpu.stack_high=0x70010000;dynamic_cpu.r[ESP]=0x70010000;dynamic_cpu.eip=0x60015000;run(dynamic_cpu,64);
  bool dynamicApiOk=dynamic_cpu.halted&&dynamic_cpu.r[EBX]==0x76000000u&&dynamic_cpu.r[ESI]>=0x7FFE1000u&&dynamic_cpu.r[EAX]==16&&dynamic_cpu.tick_counter==16&&dynamic_apis.size()==4&&dynamic_apis.back().name=="GetTickCount";
- const std::vector<std::string> dynamic_catalog={"memcpy","memmove","memset","memcmp","strlen","strcpy","strcmp","malloc","calloc","realloc","free","DeleteFileA","SetFilePointer","SetEndOfFile","FlushFileBuffers","GetFileType","GetFileSizeEx","GetFullPathNameA","GetCurrentDirectoryA","SetCurrentDirectoryA","GetEnvironmentVariableA","SetEnvironmentVariableA","GetCommandLineA","GetModuleFileNameA","GetModuleHandleA","GetProcessHeap","LoadLibraryA","GetProcAddress","FreeLibrary","FormatMessageW","LocalFree","CreateHardLinkW","GetACP","GetOEMCP","GetUserDefaultLCID","GetSystemDefaultLCID","GetUserDefaultLangID","GetSystemDefaultLangID","GetConsoleCP","GetConsoleOutputCP","IsProcessorFeaturePresent","GetNativeSystemInfo","GetProcessId","GetThreadId","GetExitCodeProcess","GetExitCodeThread"};
+ const std::vector<std::string> dynamic_catalog={"memcpy","memmove","memset","memcmp","strlen","strcpy","strcmp","malloc","calloc","realloc","free","DeleteFileA","SetFilePointer","SetEndOfFile","FlushFileBuffers","GetFileType","GetFileSizeEx","GetFullPathNameA","GetCurrentDirectoryA","SetCurrentDirectoryA","GetEnvironmentVariableA","SetEnvironmentVariableA","GetCommandLineA","GetModuleFileNameA","GetModuleHandleA","GetProcessHeap","LoadLibraryA","GetProcAddress","FreeLibrary","FormatMessageW","LocalFree","CreateHardLinkW","GetACP","GetOEMCP","GetUserDefaultLCID","GetSystemDefaultLCID","GetUserDefaultLangID","GetSystemDefaultLangID","GetConsoleCP","GetConsoleOutputCP","IsProcessorFeaturePresent","GetNativeSystemInfo","GetProcessId","GetThreadId","GetExitCodeProcess","GetExitCodeThread","CreateEventA","SetEvent","ResetEvent","CreateMutexA","ReleaseMutex","CreateSemaphoreA","ReleaseSemaphore","WaitForSingleObject","WaitForMultipleObjects"};
  bool dynamicCatalogOk=true;for(const auto& name:dynamic_catalog){pe32::ApiBinding candidate;if(!make_dynamic_api(name,0x7FFE2000u,candidate)||candidate.name!=name)dynamicCatalogOk=false;if(name=="memcpy"||name=="malloc"||name=="free")if(candidate.callee_cleanup)dynamicCatalogOk=false;}
 
  // Regression: CRT cdecl calls, memory/string helpers and malloc/free.

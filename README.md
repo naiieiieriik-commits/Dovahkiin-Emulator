@@ -122,3 +122,10 @@ El análisis por sí solo no ejecuta el EXE. La prueba de arranque intenta ejecu
 - Valida la ruta UTF-16 cuando se proporciona y comprueba desbordamientos de direcciones antes de escribir los valores de 64 bits.
 - El espacio disponible sigue siendo un valor virtual fijo de 8 GiB; no representa el almacenamiento real del teléfono ni del árbol de archivos SAF.
 - Esta corrección mejora compatibilidad del instalador, pero no significa que el instalador o el juego ya se ejecuten.
+
+
+## v8.0 — pruebas de GetDiskFreeSpaceExW
+
+- Añade una prueba de ejecución para las ocho combinaciones de punteros de salida opcionales de `GetDiskFreeSpaceExW`.
+- Comprueba los valores de 64 bits escritos en cada salida y el rechazo de una ruta UTF-16 no mapeada.
+- La capacidad reportada sigue siendo virtual (8 GiB); no representa el almacenamiento real del teléfono ni demuestra que el instalador se ejecute.

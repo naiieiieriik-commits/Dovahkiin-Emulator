@@ -83,3 +83,12 @@ El análisis por sí solo no ejecuta el EXE. La prueba de arranque intenta ejecu
 - Mapea la imagen en memoria de análisis y extrae DLL, funciones importadas e importaciones por ordinal usando thunks de 64 bits.
 - El analizador distingue PE32 (I386) de PE32+ (AMD64). Los PE32+ se pueden inspeccionar, pero no se ejecutan.
 - La ejecución x86-64, el enlazador de DLL de 64 bits, el contexto de registros/stack x64 y sus APIs siguen pendientes. No se presenta la inspección como compatibilidad de ejecución.
+
+
+## v7.1 — reubicaciones AMD64
+
+- Implementa reubicaciones PE32+ tipo DIR64 al mapear una imagen en una base distinta a ImageBase.
+- Valida bloques, tamaños, RVA de destino, límites de memoria y desbordamientos de direcciones de 64 bits.
+- Rechaza explícitamente tipos de reubicación AMD64 no soportados en lugar de modificar memoria incorrectamente.
+- La prueba interna crea una imagen PE32+ sintética, aplica un desplazamiento de base y comprueba el puntero absoluto reubicado.
+- Sigue siendo una fase de análisis/carga en memoria: todavía no ejecuta código x86-64 ni enlaza sus DLL.

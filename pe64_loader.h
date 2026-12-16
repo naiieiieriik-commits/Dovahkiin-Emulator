@@ -168,4 +168,34 @@ inline std::vector<ImportSymbol> parse_imports(const LoadedImage& image) {
     if(!terminated) throw std::runtime_error("Directorio de importaciones PE32+ sin descriptor nulo");
     return result;
 }
+inline bool self_test() {
+    try {
+        std::vector<uint8_t> file(0x400,0);
+        auto w16=[&](size_t p,uint16_t v){file[p]=uint8_t(v);file[p+1]=uint8_t(v>>8);};
+        auto w32=[&](size_t p,uint32_t v){for(int i=0;i<4;i++)file[p+size_t(i)]=uint8_t(v>>(i*8));};
+        auto w64=[&](size_t p,uint64_t v){for(int i=0;i<8;i++)file[p+size_t(i)]=uint8_t(v>>(i*8));};
+        file[0]='M';file[1]='Z';w32(0x3c,0x80);
+        w32(0x80,0x00004550u);w16(0x84,0x8664u);w16(0x86,1);w16(0x94,0xF0);
+        const size_t opt=0x98;
+        w16(opt,0x020B);w32(opt+16,0x1000);w64(opt+24,0x0000000140000000ull);
+        w32(opt+32,0x1000);w32(opt+36,0x200);w32(opt+56,0x2000);w32(opt+60,0x200);
+        w32(opt+108,16);
+        const size_t section=opt+0xF0;
+        const char name[5]={'.','t','e','x','t'};
+        for(size_t i=0;i<5;i++)file[section+i]=uint8_t(name[i]);
+        w32(section+8,0x100);w32(section+12,0x1000);w32(section+16,0x200);
+        w32(section+20,0x200);w32(section+36,0x60000020u);
+        const Image meta=parse(file);
+        const LoadedImage mapped=map_image(file);
+        const auto imports=parse_imports(mapped);
+        if(meta.image_base!=0x0000000140000000ull || meta.entry_rva!=0x1000 ||
+           meta.section_count!=1 || mapped.memory.size()!=0x2000 || !imports.empty())
+            return false;
+        bool rejected=false;
+        try { (void)parse(std::vector<uint8_t>{'M','Z'}); }
+        catch(...) { rejected=true; }
+        return rejected;
+    } catch(...) { return false; }
+}
+
 }

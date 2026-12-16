@@ -122,6 +122,8 @@ static bool make_dynamic_api(const std::string& name,uint32_t address,pe32::ApiB
  else if(name=="IsDebuggerPresent")out.id=pe32::ApiId::IsDebuggerPresent;
  else if(name=="GetSystemInfo"){out.id=pe32::ApiId::GetSystemInfo;out.argument_bytes=4;}
  else if(name=="GetVersion")out.id=pe32::ApiId::GetVersion;
+ else if(name=="FormatMessageW"){out.id=pe32::ApiId::FormatMessageW;out.argument_bytes=28;}
+ else if(name=="LocalFree"){out.id=pe32::ApiId::LocalFree;out.argument_bytes=4;}
  else if(name=="GetCurrentProcessId")out.id=pe32::ApiId::GetCurrentProcessId;
  else if(name=="GetCurrentThreadId")out.id=pe32::ApiId::GetCurrentThreadId;
  else if(name=="GetModuleHandleA"){out.id=pe32::ApiId::GetModuleHandleA;out.argument_bytes=4;}
@@ -216,6 +218,45 @@ static bool dispatch_api(Cpu& c) {
                 catch(...){c.r[EAX]=0;c.last_error=87;}break;
             }
             case pe32::ApiId::FreeLibrary: {uint32_t module=arg0;c.r[EAX]=(module==0x76000000u||module==0x77000000u)?1u:0u;c.last_error=c.r[EAX]?0u:126u;break;}
+            case pe32::ApiId::LocalFree: { uint32_t address=arg0; c.r[EAX]=0; c.last_error=0; (void)address; break; }
+            case pe32::ApiId::FormatMessageW: {
+                uint32_t flags=arg(0), source=arg(1), message_id=arg(2), language=arg(3), buffer_arg=arg(4), capacity=arg(5);
+                (void)source; (void)language; (void)arg(6);
+                if(!c.guest || !buffer_arg) { c.r[EAX]=0; c.last_error=87; break; }
+                std::string message;
+                switch(message_id) {
+                    case 0: message="The operation completed successfully."; break;
+                    case 2: message="The system cannot find the file specified."; break;
+                    case 3: message="The system cannot find the path specified."; break;
+                    case 5: message="Access is denied."; break;
+                    case 6: message="The handle is invalid."; break;
+                    case 8: message="Not enough memory resources are available to process this command."; break;
+                    case 87: message="The parameter is incorrect."; break;
+                    case 126: message="The specified module could not be found."; break;
+                    case 127: message="The specified procedure could not be found."; break;
+                    case 183: message="Cannot create a file when that file already exists."; break;
+                    default: message="Unknown error."; break;
+                }
+                if((flags&0x00000200u)==0 && arg(6)!=0) { /* insertion arguments intentionally ignored in this subset */ }
+                uint32_t wide_buffer=buffer_arg;
+                if(flags&0x00000100u) {
+                    if(capacity==0) { c.r[EAX]=0; c.last_error=87; break; }
+                    uint32_t bytes_needed=uint32_t((message.size()+1)*2);
+                    uint32_t alloc=(c.next_alloc+15u)&~15u;
+                    uint64_t end=uint64_t(alloc)+std::max<uint32_t>(bytes_needed,512u);
+                    if(end>UINT32_MAX) { c.r[EAX]=0; c.last_error=8; break; }
+                    try { c.guest->map(alloc,std::vector<uint8_t>(std::max<uint32_t>(bytes_needed,512u),0)); c.next_alloc=uint32_t(end+4096u); c.guest->write32(buffer_arg,alloc); wide_buffer=alloc; capacity=uint32_t(std::max<uint32_t>(bytes_needed,512u)/2); }
+                    catch(...) { c.r[EAX]=0; c.last_error=8; break; }
+                }
+                if(!wide_buffer || !capacity) { c.r[EAX]=0; c.last_error=87; break; }
+                uint32_t count=uint32_t(std::min<size_t>(message.size(),capacity-1));
+                try {
+                    for(uint32_t i=0;i<count;i++) { c.guest->write8(wide_buffer+i*2,uint8_t(message[i])); c.guest->write8(wide_buffer+i*2+1,0); }
+                    c.guest->write8(wide_buffer+count*2,0); c.guest->write8(wide_buffer+count*2+1,0);
+                    c.r[EAX]=count; c.last_error=0;
+                } catch(...) { c.r[EAX]=0; c.last_error=998; }
+                break;
+            }
             case pe32::ApiId::GetProcAddress: {
                 uint32_t module=arg(0),name_ptr=arg(1);
                 if(module!=0x76000000u&&module!=0x77000000u){c.r[EAX]=0;c.last_error=126;break;}
@@ -927,7 +968,7 @@ bool winApiOk=win_cpu.halted&&qpf==10000000ull&&qpc>=1250000ull&&qpc<1250010ull&
  dpush(0x60015120);dynamic_code.push_back(0x53);demit_call(0x7FFE0810u);dynamic_code.push_back(0x89);dynamic_code.push_back(0xC6);dynamic_code.push_back(0xFF);dynamic_code.push_back(0xD6);dynamic_code.push_back(0xF4);
  dynamic_space.map(0x60015000,dynamic_code);Cpu dynamic_cpu;dynamic_cpu.guest=&dynamic_space;dynamic_cpu.api_bindings=&dynamic_apis;dynamic_cpu.stack_low=0x70000000;dynamic_cpu.stack_high=0x70010000;dynamic_cpu.r[ESP]=0x70010000;dynamic_cpu.eip=0x60015000;run(dynamic_cpu,64);
  bool dynamicApiOk=dynamic_cpu.halted&&dynamic_cpu.r[EBX]==0x76000000u&&dynamic_cpu.r[ESI]>=0x7FFE1000u&&dynamic_cpu.r[EAX]==16&&dynamic_cpu.tick_counter==16&&dynamic_apis.size()==4&&dynamic_apis.back().name=="GetTickCount";
- const std::vector<std::string> dynamic_catalog={"DeleteFileA","SetFilePointer","SetEndOfFile","FlushFileBuffers","GetFileType","GetFileSizeEx","GetFullPathNameA","GetCurrentDirectoryA","SetCurrentDirectoryA","GetEnvironmentVariableA","SetEnvironmentVariableA","GetCommandLineA","GetModuleFileNameA","GetModuleHandleA","GetProcessHeap","LoadLibraryA","GetProcAddress","FreeLibrary"};
+ const std::vector<std::string> dynamic_catalog={"DeleteFileA","SetFilePointer","SetEndOfFile","FlushFileBuffers","GetFileType","GetFileSizeEx","GetFullPathNameA","GetCurrentDirectoryA","SetCurrentDirectoryA","GetEnvironmentVariableA","SetEnvironmentVariableA","GetCommandLineA","GetModuleFileNameA","GetModuleHandleA","GetProcessHeap","LoadLibraryA","GetProcAddress","FreeLibrary","FormatMessageW","LocalFree"};
  bool dynamicCatalogOk=true;for(const auto& name:dynamic_catalog){pe32::ApiBinding candidate;if(!make_dynamic_api(name,0x7FFE2000u,candidate)||candidate.name!=name)dynamicCatalogOk=false;}
 
  bool armSelfOk=false,armExtendedOk=false,armRegisterOk=false,armImmediateOk=false,armBranchOk=false,armRejectOk=false,armSampleOk=false;

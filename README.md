@@ -1,4 +1,4 @@
-# Dovahkiin Emulator v8.2
+# Dovahkiin Emulator v8.4
 
 Proyecto Android experimental para construir un entorno propio de compatibilidad con ejecutables Windows x86 de 32 bits. El objetivo de referencia es The Elder Scrolls IV: Oblivion clásico.
 
@@ -156,3 +156,12 @@ El análisis por sí solo no ejecuta el EXE. La prueba de arranque intenta ejecu
 - CreateFileA conecta creación/apertura/truncado de archivos del VFS externo con el árbol SAF autorizado.
 - ReadFile externo conserva lectura por bloques; SetFilePointer/GetFileSize continúan usando el estado del handle.
 - Limitaciones: no se anuncia compatibilidad completa de CreateFileW, SetEndOfFile externo ni de todos los proveedores SAF. No es todavía un instalador Windows funcional ni ejecución de Oblivion.
+
+
+## v8.4 — identificación de ejecutables dentro del ISO
+- El inventario ISO inspecciona cabeceras DOS/PE de EXE/DLL por desplazamiento, sin cargar el ejecutable completo en RAM.
+- Distingue PE32 x86-32, PE32+ x86-64 y archivos sin cabecera PE válida.
+- Marca un archivo llamado `Oblivion.exe` como candidato, pero valida MZ/PE, máquina y formato antes de tratarlo como ejecutable.
+- Separa EXE, DLL, CAB y MSI para evitar pasar paquetes de instalación al cargador PE.
+- Solo al elegir un EXE PE32 x86-32 de hasta 128 MB se lee completo para obtener DLL y funciones importadas con el analizador nativo.
+- No añade soporte UDF-only, ISO multi-extent, extracción CAB/MSI ni ejecución completa de Oblivion.

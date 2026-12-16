@@ -80,9 +80,9 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             gravity = Gravity.TOP
             setPadding(28, 36, 28, 28)
         }
-        val title = TextView(this).apply { text = "Dovahkiin Emulator v8.3"; textSize = 24f }
+        val title = TextView(this).apply { text = "Dovahkiin Emulator v8.4"; textSize = 24f }
         val sub = TextView(this).apply {
-            text = "Núcleo x86-32 · análisis PE32 / PE32+ AMD64 · APIs Windows parciales · traductor AArch64 experimental"
+            text = "Núcleo x86-32 · inventario ISO y detección PE · análisis de DLL / APIs"
             textSize = 16f
             setPadding(0, 12, 0, 16)
         }
@@ -366,40 +366,88 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         if (requestCode == 611) {
             selectedIsoUri = uri
             val report = peReportView ?: return
-            report.text = "Leyendo tabla de archivos del ISO sin copiar todo el disco..."
+            selectedPeBytes = null
+            peRunButton.isEnabled = false
+            report.text = "Buscando ejecutables y leyendo únicamente sus cabeceras PE..."
             Thread {
                 try {
-                    val entries = Iso9660Reader(contentResolver, uri).use { it.scan() }
+                    val scanResult = Iso9660Reader(contentResolver, uri).use { reader ->
+                        val found = reader.scan()
+                        val headers = found.associateWith { entry ->
+                            val ext = entry.path.substringAfterLast('.', "").lowercase()
+                            if (ext == "exe" || ext == "dll") reader.inspectPe(entry) else null
+                        }
+                        Pair(found, headers)
+                    }
+                    val entries = scanResult.first
+                    val headers = scanResult.second
                     runOnUiThread {
                         if (entries.isEmpty()) {
-                            report.text = "ISO leído, pero no se encontraron EXE, DLL, CAB, MSI, INI o BSA. Puede ser un disco UDF o usar otro formato."
+                            report.text = "ISO leído, pero no se encontraron EXE, DLL, CAB, MSI, INI o BSA. Puede ser UDF-only o usar otro formato."
                         } else {
-                            val labels = entries.map { e -> e.path + " · " + (e.size / 1024) + " KB" }.toTypedArray()
+                            val labels = entries.map { entry ->
+                                val info = headers[entry]
+                                val marker = when {
+                                    entry.path.equals("Oblivion.exe", true) -> "★ CANDIDATO OBLIVION.EXE"
+                                    info?.architecture == "PE32 x86-32" && entry.path.endsWith(".exe", true) -> "PE32 x86-32"
+                                    info?.architecture == "PE32+ x86-64" -> "PE32+ x86-64"
+                                    info != null -> info.architecture
+                                    entry.path.endsWith(".cab", true) -> "PAQUETE CAB"
+                                    entry.path.endsWith(".msi", true) -> "INSTALADOR MSI"
+                                    entry.path.endsWith(".exe", true) -> "EXE SIN PE VÁLIDO"
+                                    else -> entry.path.substringAfterLast('.', "archivo").uppercase()
+                                }
+                                "$marker · ${entry.path} · ${entry.size / 1024} KB"
+                            }.toTypedArray()
                             AlertDialog.Builder(this)
-                                .setTitle("Archivos encontrados en el ISO")
+                                .setTitle("Inventario ISO · ${entries.size} archivos")
                                 .setItems(labels) { _, which ->
                                     val chosen = entries[which]
-                                    report.text = "Extrayendo " + chosen.path + "..."
+                                    val info = headers[chosen]
+                                    report.text = "Seleccionado: ${chosen.path}\nTamaño: ${chosen.size} bytes\nCabecera: ${info?.architecture ?: "no es un PE reconocido"}"
+                                    if (!chosen.path.endsWith(".exe", true)) {
+                                        report.append("\nNo es un EXE. CAB/MSI son paquetes de instalación, no ejecutables PE.")
+                                        return@setItems
+                                    }
+                                    if (info == null) {
+                                        report.append("\nNo se encontró una cabecera PE válida. No se intentará ejecutar este archivo.")
+                                        return@setItems
+                                    }
+                                    if (info.architecture != "PE32 x86-32") {
+                                        report.append("\nEl objetivo actual es x86-32; este archivo no se cargará como juego.")
+                                        return@setItems
+                                    }
+                                    if (chosen.size > 128L * 1024 * 1024) {
+                                        report.append("\nSupera el límite seguro actual de 128 MB. Se identificó sin cargarlo completo en RAM.")
+                                        return@setItems
+                                    }
+                                    report.append("\nLeyendo EXE para analizar sus DLL y funciones importadas...")
                                     Thread {
-                                        val message = try {
-                                            val bytes = Iso9660Reader(contentResolver, uri).use { reader -> reader.scan(); reader.readFile(chosen) }
-                                            if (!chosen.path.substringAfterLast('.', "").equals("exe", true)) {
-                                                "Archivo leído: " + chosen.path + " (" + bytes.size + " bytes). Selecciona un EXE para analizar PE32."
-                                            } else {
-                                                selectedPeBytes = bytes
-                                                runOnUiThread { peRunButton.isEnabled = true }
-                                                nativeInspectPe(bytes)
+                                        var errorText: String? = null
+                                        try {
+                                            val bytes = Iso9660Reader(contentResolver, uri).use { reader ->
+                                                val current = reader.scan().firstOrNull { it.path.equals(chosen.path, true) }
+                                                    ?: throw IllegalStateException("El archivo ya no aparece en el ISO.")
+                                                reader.readFile(current)
                                             }
-                                        } catch (e: Exception) { "Error al extraer " + chosen.path + ": " + (e.message ?: "desconocido") }
-                                        runOnUiThread { report.text = message }
+                                            selectedPeBytes = bytes
+                                            val nativeReport = nativeInspectPe(bytes)
+                                            runOnUiThread {
+                                                peRunButton.isEnabled = true
+                                                report.text = "ARCHIVO: ${chosen.path}\nCabecera: ${info.architecture} · secciones: ${info.sections} · Entry RVA: 0x${info.entryRva.toString(16)}\n\n$nativeReport"
+                                            }
+                                        } catch (e: Exception) {
+                                            errorText = "No se pudo analizar ${chosen.path}: ${e.message ?: "error desconocido"}"
+                                        }
+                                        if (errorText != null) runOnUiThread { report.text = errorText }
                                     }.start()
                                 }
-                                .setNegativeButton("Cancelar", null)
+                                .setNegativeButton("Cerrar", null)
                                 .show()
                         }
                     }
                 } catch (e: Exception) {
-                    runOnUiThread { report.text = "No se pudo leer el ISO: " + (e.message ?: "formato no compatible") }
+                    runOnUiThread { report.text = "No se pudo leer el ISO: ${e.message ?: "formato no compatible"}" }
                 }
             }.start()
             return

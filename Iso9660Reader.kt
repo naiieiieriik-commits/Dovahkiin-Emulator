@@ -11,6 +11,7 @@ import java.nio.channels.FileChannel
 /** Read-only ISO-9660/Joliet scanner; scans sectors without copying the disc image. */
 internal class Iso9660Reader(private val resolver: ContentResolver, private val uri: Uri) : AutoCloseable {
     data class Entry(val path: String, val size: Long, val extent: Long, val isDirectory: Boolean)
+    data class PeInfo(val architecture: String, val machine: Int, val optionalMagic: Int, val sections: Int, val entryRva: Long)
     private var pfd: ParcelFileDescriptor? = null
     private var input: FileInputStream? = null
     private var channel: FileChannel? = null
@@ -44,6 +45,31 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         val results = ArrayList<Entry>()
         walk(root, "", 0, HashSet(), results)
         return results.sortedBy { it.path.lowercase() }
+    }
+
+
+    /** Reads PE headers by ISO offset; does not load the complete executable. */
+    fun inspectPe(entry: Entry): PeInfo? {
+        if (entry.isDirectory || entry.size < 64L) return null
+        val base = entry.extent * sectorSize
+        val dos = readBytes(base, 64)
+        if (dos[0] != 'M'.code.toByte() || dos[1] != 'Z'.code.toByte()) return null
+        val peOffset = u32(dos, 0x3C)
+        if (peOffset < 64L || peOffset > 1024L * 1024L || peOffset + 26L > entry.size) return null
+        val coff = readBytes(base + peOffset, 24)
+        if (u32(coff, 0) != 0x00004550L) return null
+        val machine = u16(coff, 4)
+        val sections = u16(coff, 6)
+        val optionalSize = u16(coff, 20)
+        if (optionalSize < 20 || peOffset + 24L + optionalSize > entry.size) return null
+        val optional = readBytes(base + peOffset + 24L, 20)
+        val magic = u16(optional, 0)
+        val architecture = when {
+            machine == 0x014C && magic == 0x010B -> "PE32 x86-32"
+            machine == 0x8664 && magic == 0x020B -> "PE32+ x86-64"
+            else -> "PE no compatible (máquina 0x%04X, formato 0x%04X)".format(machine, magic)
+        }
+        return PeInfo(architecture, machine, magic, sections, u32(optional, 16))
     }
 
     fun readFile(entry: Entry, maxBytes: Long = 128L * 1024 * 1024): ByteArray {
@@ -97,6 +123,12 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         val decoded = if (joliet && raw.size % 2 == 0) String(raw, Charsets.UTF_16BE) else String(raw, Charsets.US_ASCII)
         return decoded.substringBefore(';').removeSuffix(".").trim()
     }
+
+    private fun u16(bytes: ByteArray, offset: Int): Int =
+        ByteBuffer.wrap(bytes, offset, 2).order(ByteOrder.LITTLE_ENDIAN).short.toInt() and 0xFFFF
+
+    private fun u32(bytes: ByteArray, offset: Int): Long =
+        ByteBuffer.wrap(bytes, offset, 4).order(ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xFFFFFFFFL
 
     private fun le32(bytes: ByteArray, offset: Int): Int =
         ByteBuffer.wrap(bytes, offset, 4).order(ByteOrder.LITTLE_ENDIAN).int

@@ -117,7 +117,7 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         fun cString(rva: Long, max: Int = 260): String {
             val out = ByteArrayOutputStreamCompat()
             for (i in 0 until max) {
-                val b = readRva(rvaOffset(rva, (i + 1).toLong()), 1)[0]
+                val b = readEntryBytes(entry, rvaOffset(rva + i.toLong(), 1L), 1)[0]
                 if (b.toInt() == 0) return out.toStringAscii()
                 out.add(b)
             }

@@ -39,6 +39,7 @@ import kotlin.math.sin
 
 class MainActivity : Activity(), Choreographer.FrameCallback {
     private external fun nativeSelfTest(): String
+    private external fun nativeGraphicsBackendInfo(): String
     private external fun nativeInspectPe(data: ByteArray): String
     private external fun nativeTryRunPe(data: ByteArray): String
     private external fun nativeTestGameFileBridge(relativePath: String): String
@@ -61,6 +62,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
     private lateinit var controllerInfo: TextView
     private lateinit var graphicsStats: TextView
     private lateinit var gpuInfo: TextView
+    private lateinit var graphicsBackendInfo: TextView
     private var running = false
     private var frames = 0
     private var lastCpuTime = 0L
@@ -96,19 +98,29 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         graphicsStats = TextView(this).apply {
             textSize = 14f
             setPadding(0, 4, 0, 12)
-            text = "FPS OpenGL: calculando..."
+            text = "FPS OpenGL ES: calculando..."
         }
         gpuInfo = TextView(this).apply {
             textSize = 13f
             setPadding(0, 0, 0, 14)
-            text = "GPU / OpenGL: consultando..."
+            text = "GPU / OpenGL ES 3: consultando..."
         }
+        graphicsBackendInfo = TextView(this).apply {
+            textSize = 13f
+            setPadding(0, 0, 0, 14)
+            text = "Backend Vulkan: comprobando GPU y cola gráfica..."
+        }
+        Thread {
+            val backend = try { nativeGraphicsBackendInfo() }
+            catch (e: Exception) { "Vulkan: error de consulta: ${e.message ?: "desconocido"}" }
+            runOnUiThread { graphicsBackendInfo.text = backend }
+        }.start()
         graphicsView.setGpuInfoListener { info ->
             runOnUiThread { gpuInfo.text = info }
         }
         graphicsView.setPerformanceListener { fps, frameMs ->
             runOnUiThread {
-                graphicsStats.text = String.format(Locale.US, "FPS del renderizador OpenGL: %.1f · tiempo medio de cuadro: %.2f ms", fps, frameMs)
+                graphicsStats.text = String.format(Locale.US, "FPS del renderizador OpenGL ES: %.1f · tiempo medio de cuadro: %.2f ms", fps, frameMs)
             }
         }
         graphicsView.setQualityPreset(presets[initial].name)
@@ -131,12 +143,12 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             }
         }
         val qualityNote = TextView(this).apply {
-            text = "La calidad cambia la resolución del búfer OpenGL; todavía no controla los gráficos de juegos Windows."
+            text = "La calidad cambia la resolución del búfer OpenGL ES; todavía no controla los gráficos de juegos Windows."
             textSize = 13f
             setPadding(0, 0, 0, 14)
         }
 
-        val graphicsTitle = TextView(this).apply { text = "Renderizador OpenGL ES 2.0 · prueba 3D"; textSize = 19f }
+        val graphicsTitle = TextView(this).apply { text = "Renderizador OpenGL ES 3.0 · prueba 3D"; textSize = 19f }
         val graphicsNote = TextView(this).apply {
             text = "Cubo 3D giratorio para comprobar la GPU y la superficie gráfica Android."
             textSize = 13f
@@ -316,6 +328,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         layout.addView(graphicsView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(240)))
         layout.addView(graphicsStats)
         layout.addView(gpuInfo)
+        layout.addView(graphicsBackendInfo)
         layout.addView(deviceInfo)
         layout.addView(displayTitle)
         layout.addView(displaySpinner, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))

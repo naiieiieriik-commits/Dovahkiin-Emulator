@@ -1,4 +1,6 @@
 #include <jni.h>
+#include <dlfcn.h>
+#include <vulkan/vulkan.h>
 #include <cstdint>
 #include <algorithm>
 #include <sstream>
@@ -1880,3 +1882,158 @@ constexpr bool arm64JitRequired=true;
 constexpr bool arm64JitRequired=false;
 #endif
 bool logicok=c.r[EBX]==0x179&&!c.zf&&c.halted&&c.r[EAX]==0x12345678&&mv==0x12345678&&sib.r[EBX]==0x12345678&&sv==0x12345678&&branch.r[EAX]==0&&branch.zf&&branch.halted&&flags.r[EAX]==0&&flags.cf&&flags.zf&&flags.halted;bool ok=utf16UnicodeOk&&wideEnvironmentOk&&diskSpaceApiOk&&pushaok&&bytearithok&&bytecarryok&&adcsbbok&&leaok&&divok&&idivok&&divzerook&&mulok&&imulok&&ext2ok&&c.r[EBX]==0x179&&!c.zf&&c.halted&&c.r[EAX]==0x12345678&&mv==0x12345678&&sib.r[EBX]==0x12345678&&sv==0x12345678&&branch.r[EAX]==0&&branch.zf&&branch.halted&&flags.r[EAX]==0&&flags.cf&&flags.zf&&flags.halted&&peok&&mapok&&badpe&&entryok&&peexecok&&vaok&&relocok&&importok&&apiok&&apiStateOk&&exitApiOk&&virtualMemOk&&fileApiOk&&fileExtraApiOk&&findApiOk&&heapApiOk&&processApiOk&&moduleApiOk&&fileMetaApiOk&&pathApiOk&&windowsPathOk&&guestmemok&&guestguardok&&guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok&&byteok&&stackok&&stackguard&&stackpopguard&&extraok&&shiftok&&stringok&&extraopsok&&cpuidok&&imulImmediateOk&&f7UnaryOk&&winApiOk&&user32ApiOk&&user32DynamicOk&&dynamicApiOk&&dynamicCatalogOk&&crtApiOk&&arm64TranslateOk&&(!arm64JitRequired||arm64JitOk);std::ostringstream o;o<<(ok?"PRUEBAS x86-32 v8.1: CORRECTAS\n":"PRUEBAS x86-32 v8.1: FALLO\n")<<"Memoria base+índice*escala (SIB): "<<(sib.r[EBX]==0x12345678?"OK":"FALLO")<<"\nInmediato sign-extend 8-bit (83): "<<(branch.r[EAX]==0?"OK":"FALLO")<<"\nJZ relativo 32-bit (0F 84): "<<(branch.halted?"OK":"FALLO")<<"\nAND / OR / XOR / CMP: "<<(logicok?"OK":"FALLO")<<"\n"<<std::dec<<"Lector PE32: "<<(peok?"cabeceras y sección .text OK":"FALLO")<<"\nResolución del punto de entrada PE32: "<<(entryok?"RVA 0x1000 y bytes OK":"FALLO")<<"\nReubicación PE32 HIGHLOW: "<<(relocok?"OK":"FALLO")<<"\nTabla de importaciones PE32: "<<(importok?"KERNEL32!GetTickCount OK":"FALLO")<<"\nEnlace IAT y llamada Kernel32: "<<(apiok?"GetTickCount OK":"FALLO")<<"\nMSVCRT cdecl (memcpy/memset/memcmp/strlen/malloc/free): "<<(crtApiOk?"OK":"FALLO")<<"\nGetEnvironmentVariableW / SetEnvironmentVariableW (UTF-16 Unicode): "<<(wideEnvironmentOk?"OK":"FALLO")<<"\nGetDiskFreeSpaceExW (8 combinaciones opcionales): "<<(diskSpaceApiOk?"OK":"FALLO")<<"\nGetLastError / SetLastError: "<<(apiStateOk?"OK":"FALLO")<<"\nExitProcess: "<<(exitApiOk?"OK":"FALLO")<<"\nVirtualAlloc / VirtualFree: "<<(virtualMemOk?"OK":"FALLO")<<"\nCreateFileA / ReadFile / WriteFile / CloseHandle / SetFilePointer / GetFileSize / DeleteFileA (VFS aislado): "<<(fileApiOk?"OK":"FALLO")<<"\nGetFileAttributesA / SetEndOfFile / FlushFileBuffers: "<<(fileExtraApiOk?"OK":"FALLO")<<"\nFindFirstFileA / FindNextFileA / FindClose (*, ?, rutas absolutas): "<<(findApiOk?"OK":"FALLO")<<"\nHeap APIs GetProcessHeap / HeapAlloc / HeapSize / HeapFree: "<<(heapApiOk?"OK":"FALLO")<<"\nDirectorios y entorno Kernel32: "<<(processApiOk?"OK":"FALLO")<<"\nLínea de comandos y módulos Kernel32: "<<(moduleApiOk?"OK":"FALLO")<<"\nMetadatos y rutas de archivos Kernel32: "<<(fileMetaApiOk?"OK":"FALLO")<<"\nNormalización de rutas y bloqueo traversal: "<<(pathApiOk?"OK":"FALLO")<<"\nRechazo de memoria no mapeada / desbordamiento: "<<(guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok?"OK":"FALLO")<<"\nRechazo de archivo inválido: "<<(badpe?"OK":"FALLO")<<"\nInstrucciones: "<<(n+sn+bn)<<"\nMOVZX / MOVSX / SETcc / CMOVcc: "<<(ext2ok?"OK":"FALLO")<<"\nEjecución PE32 en memoria virtual huésped: "<<(peexecok?"OK":"FALLO")<<"\nPUSHAD / POPAD: "<<(pushaok?"OK":"FALLO")<<"\nAritmética byte / registros altos: "<<(bytearithok?"OK":"FALLO")<<"\nADC / SBB byte: "<<(bytecarryok?"OK":"FALLO")<<"\nADC / SBB con acarreo y préstamo: "<<(adcsbbok?"OK":"FALLO")<<"\nCadenas x86 MOVS / STOS / REP / DF: "<<(stringok?"OK":"FALLO")<<"\nXADD / CMPXCHG / BSF / BSWAP: "<<(extraopsok?"OK":"FALLO")<<"\nCPUID huésped: "<<(cpuidok?"OK":"FALLO")<<"\nIMUL inmediato 6B / 69: "<<(imulImmediateOk?"OK":"FALLO")<<"\nTEST / NOT / NEG grupo F7: "<<(f7UnaryOk?"OK":"FALLO")<<"\nAPIs Windows reloj / sistema / procesos: "<<(winApiOk?"OK":"FALLO")<<"\nUSER32 consultas de ventana/entrada virtual: "<<(user32ApiOk&&user32DynamicOk?"OK":"FALLO")<<"\nLoadLibraryA / GetProcAddress / llamada dinámica: "<<(dynamicApiOk?"OK":"FALLO")<<"\nCatálogo ampliado de APIs dinámicas Windows: "<<(dynamicCatalogOk?"OK":"FALLO")<<"\nTraductor x86-32 a AArch64 (MOV/ALU/CMP/TEST/JZ/JNZ/INC/DEC): "<<(arm64TranslateOk?"OK":"FALLO")<<"\nTraductor detalle self_test: "<<(armSelfOk?"OK":"FALLO")<<"\nTraductor detalle extended_test: "<<(armExtendedOk?"OK":"FALLO")<<"\nTraductor detalle register_ops_test: "<<(armRegisterOk?"OK":"FALLO")<<"\nTraductor detalle immediate_test: "<<(armImmediateOk?"OK":"FALLO")<<"\nTraductor detalle branch_test: "<<(armBranchOk?"OK":"FALLO")<<"\nTraductor rechazo opcode no soportado: "<<(armRejectOk?"OK":"FALLO")<<"\nTraductor bloque de muestra: "<<(armSampleOk?"OK":"FALLO")<<"\nEjecución JIT nativa AArch64 (aritmética y saltos condicionales): "<<(arm64JitRequired?(arm64JitOk?"OK":"FALLO"):"NO EJECUTADO (ABI no ARM64)")<<"\nDiagnóstico adicional LEA: "<<(leaok?"OK":"FALLO")<<"\nDIV: "<<(divok?"OK":"FALLO")<<"\nIDIV: "<<(idivok?"OK":"FALLO")<<"\nDIV por cero: "<<(divzerook?"OK":"FALLO")<<"\nMUL: "<<(mulok?"OK":"FALLO")<<"\nIMUL: "<<(imulok?"OK":"FALLO")<<"\nOperaciones extendidas: "<<(ext2ok?"OK":"FALLO")<<"\nDesplazamientos: "<<(shiftok?"OK":"FALLO")<<"\nCadenas: "<<(stringok?"OK":"FALLO")<<"\nOperaciones extra: "<<(extraopsok?"OK":"FALLO")<<"\nCPUID: "<<(cpuidok?"OK":"FALLO")<<"\nPrueba rutas Windows: "<<(windowsPathOk?"OK":"FALLO")<<"\nProtección memoria huésped: "<<(guestmemok&&guestguardok&&guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok?"OK":"FALLO")<<"\nAviso: JIT limitado a bloques de prueba; no ejecuta Windows ni Oblivion.";return env->NewStringUTF(o.str().c_str());}catch(const std::exception&e){return env->NewStringUTF((std::string("Fallo de prueba: ")+e.what()).c_str());}}
+
+
+static std::string query_vulkan_backend() {
+    void* library = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+    if (!library) return "Vulkan: NO DISPONIBLE (libvulkan.so no se pudo cargar)";
+    auto close_library = [&]() { if (library) { dlclose(library); library = nullptr; } };
+    auto get_proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(library, "vkGetInstanceProcAddr"));
+    if (!get_proc) { close_library(); return "Vulkan: NO DISPONIBLE (vkGetInstanceProcAddr ausente)"; }
+    auto create_instance = reinterpret_cast<PFN_vkCreateInstance>(get_proc(VK_NULL_HANDLE, "vkCreateInstance"));
+    if (!create_instance) { close_library(); return "Vulkan: NO DISPONIBLE (vkCreateInstance ausente)"; }
+    VkApplicationInfo app{};
+    app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+    app.pApplicationName = "Dovahkiin Emulator";
+    app.applicationVersion = VK_MAKE_VERSION(0, 9, 0);
+    app.pEngineName = "Dovahkiin Graphics Backend";
+    app.engineVersion = VK_MAKE_VERSION(0, 1, 0);
+    app.apiVersion = VK_API_VERSION_1_0;
+    VkInstanceCreateInfo instance_info{};
+    instance_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    instance_info.pApplicationInfo = &app;
+    VkInstance instance = VK_NULL_HANDLE;
+    VkResult result = create_instance(&instance_info, nullptr, &instance);
+    if (result != VK_SUCCESS || instance == VK_NULL_HANDLE) {
+        close_library();
+        return "Vulkan: NO DISPONIBLE (no se pudo crear VkInstance; VkResult=" + std::to_string(result) + ")";
+    }
+    auto destroy_instance = reinterpret_cast<PFN_vkDestroyInstance>(get_proc(instance, "vkDestroyInstance"));
+    auto enumerate_devices = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(get_proc(instance, "vkEnumeratePhysicalDevices"));
+    auto get_properties = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(get_proc(instance, "vkGetPhysicalDeviceProperties"));
+    auto get_queue_families = reinterpret_cast<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(get_proc(instance, "vkGetPhysicalDeviceQueueFamilyProperties"));
+    auto create_device = reinterpret_cast<PFN_vkCreateDevice>(get_proc(instance, "vkCreateDevice"));
+    auto get_device_proc = reinterpret_cast<PFN_vkGetDeviceProcAddr>(get_proc(instance, "vkGetDeviceProcAddr"));
+    std::string report;
+    VkDevice device = VK_NULL_HANDLE;
+    VkCommandPool pool = VK_NULL_HANDLE;
+    if (!enumerate_devices || !get_properties || !get_queue_families || !create_device || !get_device_proc) {
+        report = "Vulkan: instancia creada, pero faltan funciones de enumeración";
+    } else {
+        uint32_t device_count = 0;
+        result = enumerate_devices(instance, &device_count, nullptr);
+        if (result != VK_SUCCESS || device_count == 0) {
+            report = "Vulkan: instancia creada; no se detectó GPU física";
+        } else {
+            std::vector<VkPhysicalDevice> devices(device_count);
+            result = enumerate_devices(instance, &device_count, devices.data());
+            VkPhysicalDevice chosen = VK_NULL_HANDLE;
+            VkPhysicalDeviceProperties properties{};
+            uint32_t graphics_family = UINT32_MAX;
+            for (uint32_t i = 0; result == VK_SUCCESS && i < device_count; ++i) {
+                VkPhysicalDeviceProperties candidate{};
+                get_properties(devices[i], &candidate);
+                uint32_t family_count = 0;
+                get_queue_families(devices[i], &family_count, nullptr);
+                std::vector<VkQueueFamilyProperties> families(family_count);
+                if (family_count) get_queue_families(devices[i], &family_count, families.data());
+                for (uint32_t q = 0; q < family_count; ++q) {
+                    if (families[q].queueCount && (families[q].queueFlags & VK_QUEUE_GRAPHICS_BIT)) {
+                        chosen = devices[i];
+                        properties = candidate;
+                        graphics_family = q;
+                        break;
+                    }
+                }
+                if (chosen != VK_NULL_HANDLE) break;
+            }
+            if (chosen == VK_NULL_HANDLE) {
+                report = "Vulkan: GPU detectada, pero no hay una cola gráfica disponible";
+            } else {
+                const float priority = 1.0f;
+                VkDeviceQueueCreateInfo queue_info{};
+                queue_info.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+                queue_info.queueFamilyIndex = graphics_family;
+                queue_info.queueCount = 1;
+                queue_info.pQueuePriorities = &priority;
+                VkDeviceCreateInfo device_info{};
+                device_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+                device_info.queueCreateInfoCount = 1;
+                device_info.pQueueCreateInfos = &queue_info;
+                result = create_device(chosen, &device_info, nullptr, &device);
+                if (result == VK_SUCCESS && device != VK_NULL_HANDLE) {
+                    auto destroy_device = reinterpret_cast<PFN_vkDestroyDevice>(get_device_proc(device, "vkDestroyDevice"));
+                    auto create_pool = reinterpret_cast<PFN_vkCreateCommandPool>(get_device_proc(device, "vkCreateCommandPool"));
+                    auto destroy_pool = reinterpret_cast<PFN_vkDestroyCommandPool>(get_device_proc(device, "vkDestroyCommandPool"));
+                    auto allocate_commands = reinterpret_cast<PFN_vkAllocateCommandBuffers>(get_device_proc(device, "vkAllocateCommandBuffers"));
+                    auto free_commands = reinterpret_cast<PFN_vkFreeCommandBuffers>(get_device_proc(device, "vkFreeCommandBuffers"));
+                    auto begin_command = reinterpret_cast<PFN_vkBeginCommandBuffer>(get_device_proc(device, "vkBeginCommandBuffer"));
+                    auto end_command = reinterpret_cast<PFN_vkEndCommandBuffer>(get_device_proc(device, "vkEndCommandBuffer"));
+                    auto get_queue = reinterpret_cast<PFN_vkGetDeviceQueue>(get_device_proc(device, "vkGetDeviceQueue"));
+                    auto queue_submit = reinterpret_cast<PFN_vkQueueSubmit>(get_device_proc(device, "vkQueueSubmit"));
+                    auto queue_wait = reinterpret_cast<PFN_vkQueueWaitIdle>(get_device_proc(device, "vkQueueWaitIdle"));
+                    VkQueue queue = VK_NULL_HANDLE;
+                    if (get_queue) get_queue(device, graphics_family, 0, &queue);
+                    bool command_test = false;
+                    if (create_pool && allocate_commands && begin_command && end_command && queue_submit && queue_wait && queue) {
+                        VkCommandPoolCreateInfo pool_info{};
+                        pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+                        pool_info.queueFamilyIndex = graphics_family;
+                        pool_info.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+                        if (create_pool(device, &pool_info, nullptr, &pool) == VK_SUCCESS) {
+                            VkCommandBufferAllocateInfo alloc_info{};
+                            alloc_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+                            alloc_info.commandPool = pool;
+                            alloc_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+                            alloc_info.commandBufferCount = 1;
+                            VkCommandBuffer command = VK_NULL_HANDLE;
+                            if (allocate_commands(device, &alloc_info, &command) == VK_SUCCESS) {
+                                VkCommandBufferBeginInfo begin_info{};
+                                begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+                                begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+                                if (begin_command(command, &begin_info) == VK_SUCCESS &&
+                                    end_command(command) == VK_SUCCESS) {
+                                    VkSubmitInfo submit{};
+                                    submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+                                    submit.commandBufferCount = 1;
+                                    submit.pCommandBuffers = &command;
+                                    command_test = queue_submit(queue, 1, &submit, VK_NULL_HANDLE) == VK_SUCCESS &&
+                                                   queue_wait(queue) == VK_SUCCESS;
+                                }
+                                if (free_commands) free_commands(device, pool, 1, &command);
+                            }
+                        }
+                    }
+                    report = "Vulkan: DISPOSITIVO LÓGICO CREADO\nGPU: " + std::string(properties.deviceName) +
+                        "\nAPI Vulkan: " + std::to_string(VK_VERSION_MAJOR(properties.apiVersion)) + "." +
+                        std::to_string(VK_VERSION_MINOR(properties.apiVersion)) + "." +
+                        std::to_string(VK_VERSION_PATCH(properties.apiVersion)) +
+                        "\nCola gráfica: " + std::string(queue ? "OK" : "NO DISPONIBLE") +
+                        "\nPrueba de command buffer: " + std::string(command_test ? "OK" : "NO COMPLETADA") +
+                        "\nLímite de imagen 2D: " + std::to_string(properties.limits.maxImageDimension2D) +
+                        "\nNota: aún no hay swapchain ni traducción D3D9/10/11.";
+                    if (pool && destroy_pool) destroy_pool(device, pool, nullptr);
+                    if (destroy_device) destroy_device(device, nullptr);
+                } else {
+                    report = "Vulkan: GPU encontrada, pero no se pudo crear VkDevice (VkResult=" + std::to_string(result) + ")";
+                }
+            }
+        }
+    }
+    if (destroy_instance) destroy_instance(instance, nullptr);
+    close_library();
+    return report;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_dovahkiin_emulator_MainActivity_nativeGraphicsBackendInfo(JNIEnv* env, jobject) {
+    try {
+        const std::string result = query_vulkan_backend();
+        return env->NewStringUTF(result.c_str());
+    } catch (const std::exception& e) {
+        const std::string result = std::string("Vulkan: error de diagnóstico: ") + e.what();
+        return env->NewStringUTF(result.c_str());
+    } catch (...) {
+        return env->NewStringUTF("Vulkan: error desconocido durante la inicialización");
+    }
+}

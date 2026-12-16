@@ -15,7 +15,7 @@ class EmulatorGraphicsView(context: Context) : GLSurfaceView(context) {
     @Volatile private var renderScale = 0.85f
 
     init {
-        setEGLContextClientVersion(2)
+        setEGLContextClientVersion(3)
         setRenderer(cubeRenderer)
         renderMode = RENDERMODE_CONTINUOUSLY
         preserveEGLContextOnPause = true
@@ -73,7 +73,13 @@ class EmulatorGraphicsView(context: Context) : GLSurfaceView(context) {
             val vendor = GLES20.glGetString(GLES20.GL_VENDOR) ?: "No disponible"
             val renderer = GLES20.glGetString(GLES20.GL_RENDERER) ?: "No disponible"
             val version = GLES20.glGetString(GLES20.GL_VERSION) ?: "No disponible"
-            gpuInfoText = "GPU: $renderer\nFabricante: $vendor\nOpenGL ES: $version"
+            val maxTexture = IntArray(1)
+            val maxAttribs = IntArray(1)
+            val maxUnits = IntArray(1)
+            GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, maxTexture, 0)
+            GLES20.glGetIntegerv(GLES20.GL_MAX_VERTEX_ATTRIBS, maxAttribs, 0)
+            GLES20.glGetIntegerv(GLES20.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, maxUnits, 0)
+            gpuInfoText = "GPU: $renderer\nFabricante: $vendor\nOpenGL ES: $version\nTextura máxima: ${maxTexture[0]} px\nAtributos de vértice: ${maxAttribs[0]}\nUnidades de textura: ${maxUnits[0]}\nETC2: disponible por OpenGL ES 3.0"
             gpuInfoListener?.invoke(gpuInfoText!!)
             GLES20.glEnable(GLES20.GL_DEPTH_TEST)
             val vertexShader = compileShader(GLES20.GL_VERTEX_SHADER,

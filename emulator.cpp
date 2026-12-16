@@ -17,7 +17,7 @@ struct GuestSyncObject { enum Type { Event, Mutex, Semaphore } type=Event; bool 
 struct GuestFindEntry { std::string name; uint32_t attributes=0; uint64_t size=0; };
 struct GuestFindHandle { std::vector<GuestFindEntry> entries; size_t next_index=0; };
 static constexpr uint32_t MEM_SIZE=65536, STACK_TOP=0xF000;
-struct Cpu { JNIEnv* jni_env=nullptr; jobject activity=nullptr; uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false,df=false, halted=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,virtual_time_ms=0,qpc_reads=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_set<std::string> virtual_directories; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,GuestSyncObject> sync_handles; std::unordered_map<uint32_t,GuestFindHandle> find_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game"; uint32_t module_base=0x400000u; bool process_data_ready=false; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
+struct Cpu { JNIEnv* jni_env=nullptr; jobject activity=nullptr; uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false,df=false, halted=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,virtual_time_ms=0,qpc_reads=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_set<std::string> virtual_directories; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,GuestSyncObject> sync_handles; std::unordered_map<uint32_t,GuestFindHandle> find_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game",dll_directory; uint32_t search_path_mode=1u,dep_policy_flags=0u,next_redirection_cookie=0xD0A70002u; std::vector<uint32_t> wow64_redirection_cookies; uint32_t module_base=0x400000u; bool process_data_ready=false; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
 static uint8_t f8(Cpu&c){if(c.guest){uint8_t v=c.guest->read8(c.eip);if(c.eip==UINT32_MAX)throw std::runtime_error("EIP desbordado");++c.eip;return v;}if(c.eip>=MEM_SIZE)throw std::runtime_error("EIP fuera de memoria");return c.mem[c.eip++];}
 static uint32_t rd(const std::vector<uint8_t>&m,uint32_t a){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Lectura fuera de memoria");return uint32_t(m[a])|(uint32_t(m[a+1])<<8)|(uint32_t(m[a+2])<<16)|(uint32_t(m[a+3])<<24);}
 static void wr(std::vector<uint8_t>&m,uint32_t a,uint32_t v){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Escritura fuera de memoria");for(int i=0;i<4;i++)m[a+i]=uint8_t(v>>(i*8));}
@@ -497,23 +497,30 @@ case pe32::ApiId::GetDiskFreeSpaceExW:{
  } catch(...){c.r[EAX]=0;c.last_error=998;} break;
 }
 case pe32::ApiId::SetDllDirectoryW:{
- try {std::string path=guest_wide_string(c,arg0,1024);(void)path;c.r[EAX]=1;c.last_error=0;}
+ try {std::string path=arg0?guest_wide_string(c,arg0,1024):std::string();c.dll_directory=path;c.r[EAX]=1;c.last_error=0;}
  catch(...){c.r[EAX]=0;c.last_error=87;} break;
 }
 case pe32::ApiId::SetSearchPathMode:{
  uint32_t flags=arg0;const bool valid=(flags==1u||flags==0x10000u||flags==0x8001u||flags==0x18000u);
- c.r[EAX]=valid?1u:0u;c.last_error=valid?0u:87u;break;
+ if(valid){c.search_path_mode=flags;c.r[EAX]=1;c.last_error=0;}else{c.r[EAX]=0;c.last_error=87;}break;
 }
 case pe32::ApiId::SetProcessDEPPolicy:{
- uint32_t flags=arg0;c.r[EAX]=(flags==0u||flags==1u||flags==2u||flags==3u)?1u:0u;c.last_error=c.r[EAX]?0u:87u;break;
+ uint32_t flags=arg0;
+ if(flags<=3u){c.dep_policy_flags=flags;c.r[EAX]=1;c.last_error=0;}
+ else{c.r[EAX]=0;c.last_error=87;}break;
 }
 case pe32::ApiId::Wow64DisableWow64FsRedirection:{
  uint32_t oldValue=arg0;
- try {if(!c.guest||!oldValue||oldValue>UINT32_MAX-3u) throw std::runtime_error("cookie");c.guest->write32(oldValue,0xD0A70001u);c.r[EAX]=1;c.last_error=0;}
- catch(...){c.r[EAX]=0;c.last_error=87;}break;
+ try {
+  if(!c.guest||!oldValue||oldValue>UINT32_MAX-3u||c.next_redirection_cookie==0u)throw std::runtime_error("cookie");
+  uint32_t cookie=c.next_redirection_cookie++;if(c.next_redirection_cookie==0u)c.next_redirection_cookie=0xD0A70002u;
+  c.guest->write32(oldValue,cookie);c.wow64_redirection_cookies.push_back(cookie);c.r[EAX]=1;c.last_error=0;
+ }catch(...){c.r[EAX]=0;c.last_error=87;}break;
 }
 case pe32::ApiId::Wow64RevertWow64FsRedirection:{
- uint32_t cookie=arg0;c.r[EAX]=(cookie==0xD0A70001u)?1u:0u;c.last_error=c.r[EAX]?0u:87u;break;
+ uint32_t cookie=arg0;auto it=std::find(c.wow64_redirection_cookies.begin(),c.wow64_redirection_cookies.end(),cookie);
+ if(it!=c.wow64_redirection_cookies.end()){c.wow64_redirection_cookies.erase(it);c.r[EAX]=1;c.last_error=0;}
+ else{c.r[EAX]=0;c.last_error=87;}break;
 }
 case pe32::ApiId::GetUserDefaultLCID:case pe32::ApiId::GetSystemDefaultLCID:c.r[EAX]=0x0409u;c.last_error=0;break;
 case pe32::ApiId::GetUserDefaultLangID:case pe32::ApiId::GetSystemDefaultLangID:c.r[EAX]=0x0409u;c.last_error=0;break;

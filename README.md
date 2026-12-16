@@ -1,4 +1,4 @@
-# Dovahkiin Emulator v8.1
+# Dovahkiin Emulator v8.2
 
 Proyecto Android experimental para construir un entorno propio de compatibilidad con ejecutables Windows x86 de 32 bits. El objetivo de referencia es The Elder Scrolls IV: Oblivion clásico.
 
@@ -138,3 +138,12 @@ El análisis por sí solo no ejecuta el EXE. La prueba de arranque intenta ejecu
 - GetLongPathNameW informa longitud en unidades UTF-16.
 - Pruebas de ida y vuelta con texto japonés y un carácter suplementario.
 - La escritura SAF y la extracción del instalador siguen pendientes.
+
+
+## v8.2 — estado de compatibilidad Win32
+
+- SetDllDirectoryW conserva la ruta configurada por el proceso; pasar NULL restaura el valor vacío.
+- SetSearchPathMode conserva los flags válidos en el estado del proceso.
+- SetProcessDEPPolicy conserva la política solicitada como estado virtual; todavía no aplica protecciones DEP reales a páginas huésped.
+- Wow64DisableWow64FsRedirection genera cookies únicos por llamada y Wow64RevertWow64FsRedirection solo acepta cookies activas.
+- La redirección WOW64 del sistema Android/SAF no se modifica: esta compatibilidad es estado interno del proceso emulado.

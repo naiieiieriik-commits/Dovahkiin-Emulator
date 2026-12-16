@@ -153,7 +153,8 @@ static bool make_dynamic_api(const std::string& name,uint32_t address,pe32::ApiB
  else if(name=="calloc"){out.id=pe32::ApiId::MsvcrtCalloc;out.argument_bytes=8;out.callee_cleanup=false;}
  else if(name=="realloc"){out.id=pe32::ApiId::MsvcrtRealloc;out.argument_bytes=8;out.callee_cleanup=false;}
  else if(name=="free"){out.id=pe32::ApiId::MsvcrtFree;out.argument_bytes=4;out.callee_cleanup=false;}
- else if(name=="GetCPInfo"){out.id=pe32::ApiId::GetCPInfo;out.argument_bytes=8;}\n else if(name=="InitCommonControls"){out.id=pe32::ApiId::InitCommonControls;out.argument_bytes=0;}
+ else if(name=="GetCPInfo"){out.id=pe32::ApiId::GetCPInfo;out.argument_bytes=8;}
+ else if(name=="InitCommonControls"){out.id=pe32::ApiId::InitCommonControls;out.argument_bytes=0;}
  else if(name=="GetTickCount")out.id=pe32::ApiId::GetTickCount;
  else if(name=="Sleep"){out.id=pe32::ApiId::Sleep;out.argument_bytes=4;}
  else if(name=="GetTickCount64")out.id=pe32::ApiId::GetTickCount64;
@@ -487,6 +488,7 @@ static bool dispatch_api(Cpu& c) {
                     if(slash!=std::string::npos)library=library.substr(slash+1);
                     if(library=="kernel32.dll"){c.r[EAX]=0x76000000u;c.last_error=0;}
                     else if(library=="advapi32.dll"){c.r[EAX]=0x74000000u;c.last_error=0;}
+                    else if(library=="comctl32.dll"){c.r[EAX]=0x73000000u;c.last_error=0;}
                     else if(library=="kernelbase.dll"){c.r[EAX]=0x77000000u;c.last_error=0;}
                     else if(library=="msvcrt.dll"||library=="msvcr71.dll"||library=="msvcr80.dll"||
                             library=="msvcr90.dll"||library=="msvcr100.dll"||library=="msvcr110.dll"||
@@ -495,7 +497,7 @@ static bool dispatch_api(Cpu& c) {
                     } else {c.r[EAX]=0;c.last_error=126;}}
                 catch(...){c.r[EAX]=0;c.last_error=87;}break;
             }
-            case pe32::ApiId::FreeLibrary: {uint32_t module=arg0;c.r[EAX]=(module==0x76000000u||module==0x77000000u||module==0x75000000u||module==0x74000000u)?1u:0u;c.last_error=c.r[EAX]?0u:126u;break;}
+            case pe32::ApiId::FreeLibrary: {uint32_t module=arg0;c.r[EAX]=(module==0x76000000u||module==0x77000000u||module==0x75000000u||module==0x74000000u||module==0x73000000u)?1u:0u;c.last_error=c.r[EAX]?0u:126u;break;}
             case pe32::ApiId::LocalFree: { uint32_t address=arg0; c.r[EAX]=0; c.last_error=0; (void)address; break; }
             case pe32::ApiId::CreateHardLinkW: {
                 // SAF/virtual files are not backed by a shared inode yet. Fail with
@@ -544,7 +546,7 @@ static bool dispatch_api(Cpu& c) {
             }
             case pe32::ApiId::GetProcAddress: {
                 uint32_t module=arg(0),name_ptr=arg(1);
-                if(module!=0x76000000u&&module!=0x77000000u&&module!=0x75000000u&&module!=0x74000000u){c.r[EAX]=0;c.last_error=126;break;}
+                if(module!=0x76000000u&&module!=0x77000000u&&module!=0x75000000u&&module!=0x74000000u&&module!=0x73000000u){c.r[EAX]=0;c.last_error=126;break;}
                 if(name_ptr<=0xFFFFu){c.r[EAX]=0;c.last_error=127;break;}
                 try {std::string name=guest_string(c,name_ptr);uint32_t address=0;
                     for(const auto& candidate:*c.api_bindings)if(candidate.name==name){address=candidate.address;break;}

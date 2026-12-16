@@ -214,7 +214,8 @@ static std::vector<ApiBinding> bind_imports(LoadedImage& image,uint32_t stub_bas
         else if(is_crt && symbol.name=="realloc") {binding.id=ApiId::MsvcrtRealloc;binding.argument_bytes=8;}
         else if(is_crt && symbol.name=="free") {binding.id=ApiId::MsvcrtFree;binding.argument_bytes=4;}
         else if (symbol.name=="GetCPInfo") {binding.id=ApiId::GetCPInfo;binding.argument_bytes=8;}
-        else if (library=="comctl32.dll" && symbol.name=="InitCommonControls") {binding.id=ApiId::InitCommonControls;binding.argument_bytes=0;}\n        else if (library=="advapi32.dll" && symbol.name=="RegOpenKeyExW") {binding.id=ApiId::RegOpenKeyExW;binding.argument_bytes=20;}
+        else if (library=="comctl32.dll" && symbol.name=="InitCommonControls") {binding.id=ApiId::InitCommonControls;binding.argument_bytes=0;}
+        else if (library=="advapi32.dll" && symbol.name=="RegOpenKeyExW") {binding.id=ApiId::RegOpenKeyExW;binding.argument_bytes=20;}
         else if (library=="advapi32.dll" && symbol.name=="RegQueryValueExW") {binding.id=ApiId::RegQueryValueExW;binding.argument_bytes=24;}
         else if (library=="advapi32.dll" && symbol.name=="RegCloseKey") {binding.id=ApiId::RegCloseKey;binding.argument_bytes=4;}
         else if (library=="advapi32.dll" && symbol.name=="OpenProcessToken") {binding.id=ApiId::OpenProcessToken;binding.argument_bytes=12;}

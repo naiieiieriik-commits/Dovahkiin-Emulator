@@ -165,6 +165,17 @@ static bool make_dynamic_api(const std::string& name,uint32_t address,pe32::ApiB
  else if(name=="GetCursorPos"){out.id=pe32::ApiId::GetCursorPos;out.argument_bytes=4;}
  else if(name=="SetCursorPos"){out.id=pe32::ApiId::SetCursorPos;out.argument_bytes=8;}
  else if(name=="GetDoubleClickTime"){out.id=pe32::ApiId::GetDoubleClickTime;out.argument_bytes=0;}
+ else if(name=="CreateFileW"){out.id=pe32::ApiId::CreateFileW;out.argument_bytes=28;}
+ else if(name=="DeleteFileW"){out.id=pe32::ApiId::DeleteFileW;out.argument_bytes=4;}
+ else if(name=="GetFileAttributesW"){out.id=pe32::ApiId::GetFileAttributesW;out.argument_bytes=4;}
+ else if(name=="CreateDirectoryW"){out.id=pe32::ApiId::CreateDirectoryW;out.argument_bytes=8;}
+ else if(name=="RemoveDirectoryW"){out.id=pe32::ApiId::RemoveDirectoryW;out.argument_bytes=4;}
+ else if(name=="GetCurrentDirectoryW"){out.id=pe32::ApiId::GetCurrentDirectoryW;out.argument_bytes=8;}
+ else if(name=="SetCurrentDirectoryW"){out.id=pe32::ApiId::SetCurrentDirectoryW;out.argument_bytes=4;}
+ else if(name=="GetEnvironmentVariableW"){out.id=pe32::ApiId::GetEnvironmentVariableW;out.argument_bytes=12;}
+ else if(name=="SetEnvironmentVariableW"){out.id=pe32::ApiId::SetEnvironmentVariableW;out.argument_bytes=8;}
+ else if(name=="GetModuleFileNameW"){out.id=pe32::ApiId::GetModuleFileNameW;out.argument_bytes=12;}
+ else if(name=="GetFullPathNameW"){out.id=pe32::ApiId::GetFullPathNameW;out.argument_bytes=16;}
  else if(name=="GetTickCount")out.id=pe32::ApiId::GetTickCount;
  else if(name=="Sleep"){out.id=pe32::ApiId::Sleep;out.argument_bytes=4;}
  else if(name=="GetTickCount64")out.id=pe32::ApiId::GetTickCount64;
@@ -653,13 +664,14 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
                 catch(...) {c.r[EAX]=0;c.last_error=8;}
                 break;
             }
-            case pe32::ApiId::GetModuleFileNameA: {
+            case pe32::ApiId::GetModuleFileNameA:
+            case pe32::ApiId::GetModuleFileNameW: {
                 try {
                     uint32_t module=arg(0),buffer=arg(1),size=arg(2);
                     if(module && module!=c.module_base) {c.r[EAX]=0;c.last_error=6;break;}
                     if(!buffer || !size) {c.r[EAX]=0;c.last_error=122;break;}
-                    guest_write_string(c,buffer,c.module_path,size);
-                    uint32_t length=uint32_t(c.module_path.size());
+                    if(api.id==pe32::ApiId::GetModuleFileNameW)guest_write_wide_string(c,buffer,c.module_path,size);else guest_write_string(c,buffer,c.module_path,size);
+                    uint32_t length=api.id==pe32::ApiId::GetModuleFileNameW?utf16_length(c.module_path):uint32_t(c.module_path.size());
                     c.r[EAX]=length>=size?size:length;
                     c.last_error=length>=size?122u:0u;
                 } catch(...) {c.r[EAX]=0;c.last_error=998;}
@@ -680,40 +692,44 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
                 break;
             }
             
-            case pe32::ApiId::GetCurrentDirectoryA: {
-                uint32_t size=arg(0),buffer=arg(1),required=uint32_t(c.current_directory.size()+1);
+            case pe32::ApiId::GetCurrentDirectoryA:
+            case pe32::ApiId::GetCurrentDirectoryW: {
+                uint32_t size=arg(0),buffer=arg(1),required=uint32_t(c.current_directory.size()+1); if(api.id==pe32::ApiId::GetCurrentDirectoryW) required=utf16_length(c.current_directory)+1;
                 if(!c.guest || !buffer || size<required) {c.r[EAX]=required;c.last_error=122;break;}
-                try {guest_write_string(c,buffer,c.current_directory,size);c.r[EAX]=required-1;c.last_error=0;}
+                try {if(api.id==pe32::ApiId::GetCurrentDirectoryW)guest_write_wide_string(c,buffer,c.current_directory,size);else guest_write_string(c,buffer,c.current_directory,size);c.r[EAX]=required-1;c.last_error=0;}
                 catch(...) {c.r[EAX]=0;c.last_error=998;}
                 break;
             }
-            case pe32::ApiId::SetCurrentDirectoryA: {
+            case pe32::ApiId::SetCurrentDirectoryA:
+            case pe32::ApiId::SetCurrentDirectoryW: {
                 try {
-                    std::string path=guest_string(c,arg0);
+                    std::string path=(api.id==pe32::ApiId::SetCurrentDirectoryW)?guest_wide_string(c,arg0):guest_string(c,arg0);
                     if(path.empty() || path.size()>240 || path.find("..")!=std::string::npos) {c.r[EAX]=0;c.last_error=87;break;}
                     for(char& ch:path) if(ch=='/') ch='\\';
                     c.current_directory=path;c.r[EAX]=1;c.last_error=0;
                 } catch(...) {c.r[EAX]=0;c.last_error=87;}
                 break;
             }
-            case pe32::ApiId::GetEnvironmentVariableA: {
+            case pe32::ApiId::GetEnvironmentVariableA:
+            case pe32::ApiId::GetEnvironmentVariableW: {
                 try {
-                    std::string key=env_key(guest_string(c,arg(0)));
+                    std::string key=env_key(api.id==pe32::ApiId::GetEnvironmentVariableW?guest_wide_string(c,arg(0)):guest_string(c,arg(0)));
                     auto found=c.environment.find(key);
                     if(found==c.environment.end()) {c.r[EAX]=0;c.last_error=203;break;}
-                    uint32_t size=arg(2),buffer=arg(1),required=uint32_t(found->second.size()+1);
+                    uint32_t size=arg(2),buffer=arg(1),required=uint32_t(found->second.size()+1); if(api.id==pe32::ApiId::GetEnvironmentVariableW) required=utf16_length(found->second)+1;
                     if(!buffer || size<required) {c.r[EAX]=required;c.last_error=122;break;}
-                    guest_write_string(c,buffer,found->second,size);c.r[EAX]=required-1;c.last_error=0;
+                    if(api.id==pe32::ApiId::GetEnvironmentVariableW)guest_write_wide_string(c,buffer,found->second,size);else guest_write_string(c,buffer,found->second,size);c.r[EAX]=required-1;c.last_error=0;
                 } catch(...) {c.r[EAX]=0;c.last_error=998;}
                 break;
             }
-            case pe32::ApiId::SetEnvironmentVariableA: {
+            case pe32::ApiId::SetEnvironmentVariableA:
+            case pe32::ApiId::SetEnvironmentVariableW: {
                 try {
-                    std::string key=env_key(guest_string(c,arg(0)));
+                    std::string key=env_key(api.id==pe32::ApiId::SetEnvironmentVariableW?guest_wide_string(c,arg(0)):guest_string(c,arg(0)));
                     uint32_t value_ptr=arg(1);
                     if(key.empty() || key.size()>128) {c.r[EAX]=0;c.last_error=87;break;}
                     if(!value_ptr) c.environment.erase(key);
-                    else {std::string value=guest_string(c,value_ptr);if(value.size()>2048) {c.r[EAX]=0;c.last_error=87;break;}c.environment[key]=value;}
+                    else {std::string value=api.id==pe32::ApiId::SetEnvironmentVariableW?guest_wide_string(c,value_ptr):guest_string(c,value_ptr);if(value.size()>2048) {c.r[EAX]=0;c.last_error=87;break;}c.environment[key]=value;}
                     c.r[EAX]=1;c.last_error=0;
                 } catch(...) {c.r[EAX]=0;c.last_error=87;}
                 break;
@@ -883,9 +899,10 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
                 catch(...) {c.r[EAX]=0;c.last_error=487;}
                 break;
             }
-            case pe32::ApiId::CreateFileA: {
+            case pe32::ApiId::CreateFileA:
+            case pe32::ApiId::CreateFileW: {
                 try {
-                    std::string raw_path=guest_string(c,arg(0));
+                    std::string raw_path=(api.id==pe32::ApiId::CreateFileW)?guest_wide_string(c,arg(0)):guest_string(c,arg(0));
                     std::string path;
                     try { path=canonical_virtual_path(raw_path); } catch(...) { path=canonical_game_path(raw_path); }
                     uint32_t access=arg(1),disposition=arg(4);
@@ -1044,25 +1061,27 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
                 } catch(...) {c.r[EAX]=0;c.last_error=998;}
                 break;
             }
-            case pe32::ApiId::GetFullPathNameA: {
+            case pe32::ApiId::GetFullPathNameA:
+            case pe32::ApiId::GetFullPathNameW: {
                 try {
-                    std::string path=canonical_virtual_path(guest_string(c,arg(0)));
+                    std::string path=canonical_virtual_path(api.id==pe32::ApiId::GetFullPathNameW?guest_wide_string(c,arg(0)):guest_string(c,arg(0)));
                     for(char& ch:path) if(ch=='/') ch='\\';
                     std::string full=c.current_directory;
                     if(full.empty() || (full.back()!='\\' && full.back()!='/')) full+='\\';
                     full+=path;
-                    uint32_t size=arg(1),buffer=arg(2),part=arg(3),required=uint32_t(full.size()+1);
+                    uint32_t size=arg(1),buffer=arg(2),part=arg(3),required=uint32_t(full.size()+1); if(api.id==pe32::ApiId::GetFullPathNameW)required=utf16_length(full)+1;
                     if(!buffer || !size || size<required) {c.r[EAX]=required;c.last_error=122;break;}
-                    guest_write_string(c,buffer,full,size);
+                    if(api.id==pe32::ApiId::GetFullPathNameW)guest_write_wide_string(c,buffer,full,size);else guest_write_string(c,buffer,full,size);
                     size_t slash=full.find_last_of("\\/");
                     if(part) {uint32_t offset=uint32_t(slash==std::string::npos?0:slash+1);if(buffer>UINT32_MAX-offset) throw std::runtime_error("Puntero de nombre de archivo desbordado");c.guest->write32(part,buffer+offset);}
                     c.r[EAX]=required-1;c.last_error=0;
                 } catch(...) {c.r[EAX]=0;c.last_error=998;}
                 break;
             }
-            case pe32::ApiId::GetFileAttributesA: {
+            case pe32::ApiId::GetFileAttributesA:
+            case pe32::ApiId::GetFileAttributesW: {
                 try {
-                    std::string raw_path=guest_string(c,arg0);
+                    std::string raw_path=api.id==pe32::ApiId::GetFileAttributesW?guest_wide_string(c,arg0):guest_string(c,arg0);
                     std::string path;
                     try { path=canonical_virtual_path(raw_path); } catch(...) { path=canonical_game_path(raw_path); }
                     auto file=c.virtual_files.find(path);
@@ -1073,9 +1092,10 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
                 } catch(...) {c.r[EAX]=UINT32_MAX;c.last_error=87;}
                 break;
             }
-            case pe32::ApiId::CreateDirectoryA: {
+            case pe32::ApiId::CreateDirectoryA:
+            case pe32::ApiId::CreateDirectoryW: {
                 try {
-                    std::string path=canonical_virtual_path(guest_string(c,arg(0)));
+                    std::string path=canonical_virtual_path(api.id==pe32::ApiId::CreateDirectoryW?guest_wide_string(c,arg(0)):guest_string(c,arg(0)));
                     if(c.virtual_files.count(path)||c.virtual_directories.count(path)) {c.r[EAX]=0;c.last_error=183;break;}
                     size_t slash=path.find_last_of('/');
                     if(slash!=std::string::npos && !c.virtual_directories.count(path.substr(0,slash))) {c.r[EAX]=0;c.last_error=3;break;}
@@ -1083,9 +1103,10 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
                 } catch(...) {c.r[EAX]=0;c.last_error=87;}
                 break;
             }
-            case pe32::ApiId::RemoveDirectoryA: {
+            case pe32::ApiId::RemoveDirectoryA:
+            case pe32::ApiId::RemoveDirectoryW: {
                 try {
-                    std::string path=canonical_virtual_path(guest_string(c,arg(0)));
+                    std::string path=canonical_virtual_path(api.id==pe32::ApiId::RemoveDirectoryW?guest_wide_string(c,arg(0)):guest_string(c,arg(0)));
                     if(!c.virtual_directories.count(path)) {c.r[EAX]=0;c.last_error=3;break;}
                     const std::string prefix=path+"/";
                     bool has_child=false;
@@ -1214,9 +1235,10 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
                 c.r[EAX]=valid?1u:0u;c.last_error=valid?0u:(handle==c.file_handles.end()?6u:5u);
                 break;
             }
-            case pe32::ApiId::DeleteFileA: {
+            case pe32::ApiId::DeleteFileA:
+            case pe32::ApiId::DeleteFileW: {
                 try {
-                    std::string path=canonical_virtual_path(guest_string(c,arg0));
+                    std::string path=canonical_virtual_path(api.id==pe32::ApiId::DeleteFileW?guest_wide_string(c,arg0):guest_string(c,arg0));
                     bool opened=false;for(const auto& item:c.file_handles)if(item.second.path==path){opened=true;break;}
                     if(opened) {c.r[EAX]=0;c.last_error=5;} else if(c.virtual_files.erase(path)==0) {c.r[EAX]=0;c.last_error=2;}
                     else {c.r[EAX]=1;c.last_error=0;}

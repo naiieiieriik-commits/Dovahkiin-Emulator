@@ -235,7 +235,7 @@ static bool dispatch_api(Cpu& c) {
             case pe32::ApiId::MsvcrtMemcpy:
             case pe32::ApiId::MsvcrtMemmove: {
                 const uint32_t destination=arg(0),source=arg(1),count=arg(2);
-                if(!c.guest || count>16u*1024u*1024u || (!destination&&count) || (!source&&count)) {c.r[EAX]=0;c.last_error=87;break;}
+                if(!c.guest || count>16u*1024u*1024u || (!destination&&count) || (!source&&count) || uint64_t(destination)+count>uint64_t(UINT32_MAX)+1 || uint64_t(source)+count>uint64_t(UINT32_MAX)+1) {c.r[EAX]=0;c.last_error=87;break;}
                 try {
                     std::vector<uint8_t> bytes(count);
                     for(uint32_t i=0;i<count;i++) bytes[i]=c.guest->read8(source+i);
@@ -246,14 +246,14 @@ static bool dispatch_api(Cpu& c) {
             }
             case pe32::ApiId::MsvcrtMemset: {
                 const uint32_t destination=arg(0),value=arg(1)&0xFFu,count=arg(2);
-                if(!c.guest || count>16u*1024u*1024u || (!destination&&count)) {c.r[EAX]=0;c.last_error=87;break;}
+                if(!c.guest || count>16u*1024u*1024u || (!destination&&count) || uint64_t(destination)+count>uint64_t(UINT32_MAX)+1) {c.r[EAX]=0;c.last_error=87;break;}
                 try {for(uint32_t i=0;i<count;i++) c.guest->write8(destination+i,uint8_t(value));c.r[EAX]=destination;c.last_error=0;}
                 catch(...) {c.r[EAX]=0;c.last_error=998;}
                 break;
             }
             case pe32::ApiId::MsvcrtMemcmp: {
                 const uint32_t left=arg(0),right=arg(1),count=arg(2);
-                if(!c.guest || count>16u*1024u*1024u) {c.r[EAX]=0xFFFFFFFFu;c.last_error=87;break;}
+                if(!c.guest || count>16u*1024u*1024u || uint64_t(left)+count>uint64_t(UINT32_MAX)+1 || uint64_t(right)+count>uint64_t(UINT32_MAX)+1) {c.r[EAX]=0xFFFFFFFFu;c.last_error=87;break;}
                 try {
                     int result=0;
                     for(uint32_t i=0;i<count;i++){const uint8_t a=c.guest->read8(left+i),b=c.guest->read8(right+i);if(a!=b){result=a<b?-1:1;break;}}
@@ -267,7 +267,7 @@ static bool dispatch_api(Cpu& c) {
                 break;
             }
             case pe32::ApiId::MsvcrtStrcpy: {
-                try {const uint32_t destination=arg(0);const std::string value=guest_string(c,arg(1));guest_write_string(c,destination,value,uint32_t(value.size()+1));c.r[EAX]=destination;c.last_error=0;}
+                try {const uint32_t destination=arg(0);const std::string value=guest_string(c,arg(1));if(uint64_t(destination)+value.size()+1>uint64_t(UINT32_MAX)+1) throw std::runtime_error("strcpy desbordado");guest_write_string(c,destination,value,uint32_t(value.size()+1));c.r[EAX]=destination;c.last_error=0;}
                 catch(...) {c.r[EAX]=0;c.last_error=998;}
                 break;
             }

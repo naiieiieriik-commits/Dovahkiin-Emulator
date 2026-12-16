@@ -177,7 +177,7 @@ static std::vector<ImportSymbol> parse_imports(const LoadedImage& image) {
     if (!terminated) throw std::runtime_error("Directorio de importaciones sin descriptor nulo");
     return result;
 }
-enum class ApiId { GetTickCount, GetCurrentProcessId, GetCurrentThreadId, GetLastError, SetLastError, ExitProcess, VirtualAlloc, VirtualFree, CreateFileA, ReadFile, WriteFile, CloseHandle, SetFilePointer, GetFileSize, DeleteFileA, GetFileAttributesA, SetEndOfFile, FlushFileBuffers, GetProcessHeap, HeapAlloc, HeapFree, HeapSize, GetCurrentDirectoryA, SetCurrentDirectoryA, GetEnvironmentVariableA, SetEnvironmentVariableA, GetCommandLineA, GetModuleFileNameA, GetModuleHandleA, GetFileType, GetFileSizeEx, GetFullPathNameA, Sleep, QueryPerformanceCounter, QueryPerformanceFrequency, GetTickCount64, GetSystemTimeAsFileTime, IsDebuggerPresent, GetCurrentProcess, GetCurrentThread, GetSystemInfo, GetVersion, FormatMessageW, LocalFree, CreateHardLinkW, LoadLibraryA, GetProcAddress, FreeLibrary };
+enum class ApiId { MsvcrtMemcpy, MsvcrtMemmove, MsvcrtMemset, MsvcrtMemcmp, MsvcrtStrlen, MsvcrtStrcpy, MsvcrtStrcmp, MsvcrtMalloc, MsvcrtCalloc, MsvcrtRealloc, MsvcrtFree, GetTickCount, GetCurrentProcessId, GetCurrentThreadId, GetLastError, SetLastError, ExitProcess, VirtualAlloc, VirtualFree, CreateFileA, ReadFile, WriteFile, CloseHandle, SetFilePointer, GetFileSize, DeleteFileA, GetFileAttributesA, SetEndOfFile, FlushFileBuffers, GetProcessHeap, HeapAlloc, HeapFree, HeapSize, GetCurrentDirectoryA, SetCurrentDirectoryA, GetEnvironmentVariableA, SetEnvironmentVariableA, GetCommandLineA, GetModuleFileNameA, GetModuleHandleA, GetFileType, GetFileSizeEx, GetFullPathNameA, Sleep, QueryPerformanceCounter, QueryPerformanceFrequency, GetTickCount64, GetSystemTimeAsFileTime, IsDebuggerPresent, GetCurrentProcess, GetCurrentThread, GetSystemInfo, GetVersion, FormatMessageW, LocalFree, CreateHardLinkW, LoadLibraryA, GetProcAddress, FreeLibrary };
 struct ApiBinding {
     ApiId id;
     uint32_t address=0;
@@ -194,11 +194,25 @@ static std::vector<ApiBinding> bind_imports(LoadedImage& image,uint32_t stub_bas
     for (const ImportSymbol& symbol:imports) {
         if (symbol.by_ordinal) throw std::runtime_error("Importación por ordinal aún no compatible");
         const std::string library=lower_ascii(symbol.library);
-        if (library!="kernel32.dll" && library!="kernelbase.dll")
+        const bool is_crt=(library=="msvcrt.dll" || library=="msvcr100.dll" ||
+            library=="msvcr110.dll" || library=="msvcr120.dll" ||
+            library=="msvcr140.dll" || library=="ucrtbase.dll");
+        if ((library!="kernel32.dll" && library!="kernelbase.dll" && !is_crt))
             throw std::runtime_error("Biblioteca Windows aún no compatible: "+symbol.library);
         ApiBinding binding;
         binding.name=symbol.name;
-        if (symbol.name=="GetTickCount") binding.id=ApiId::GetTickCount;
+        if(is_crt && symbol.name=="memcpy") {binding.id=ApiId::MsvcrtMemcpy;binding.argument_bytes=12;}
+        else if(is_crt && symbol.name=="memmove") {binding.id=ApiId::MsvcrtMemmove;binding.argument_bytes=12;}
+        else if(is_crt && symbol.name=="memset") {binding.id=ApiId::MsvcrtMemset;binding.argument_bytes=12;}
+        else if(is_crt && symbol.name=="memcmp") {binding.id=ApiId::MsvcrtMemcmp;binding.argument_bytes=12;}
+        else if(is_crt && symbol.name=="strlen") {binding.id=ApiId::MsvcrtStrlen;binding.argument_bytes=4;}
+        else if(is_crt && symbol.name=="strcpy") {binding.id=ApiId::MsvcrtStrcpy;binding.argument_bytes=8;}
+        else if(is_crt && symbol.name=="strcmp") {binding.id=ApiId::MsvcrtStrcmp;binding.argument_bytes=8;}
+        else if(is_crt && symbol.name=="malloc") {binding.id=ApiId::MsvcrtMalloc;binding.argument_bytes=4;}
+        else if(is_crt && symbol.name=="calloc") {binding.id=ApiId::MsvcrtCalloc;binding.argument_bytes=8;}
+        else if(is_crt && symbol.name=="realloc") {binding.id=ApiId::MsvcrtRealloc;binding.argument_bytes=8;}
+        else if(is_crt && symbol.name=="free") {binding.id=ApiId::MsvcrtFree;binding.argument_bytes=4;}
+        else if (symbol.name=="GetTickCount") binding.id=ApiId::GetTickCount;
         else if (symbol.name=="GetCurrentProcessId") binding.id=ApiId::GetCurrentProcessId;
         else if (symbol.name=="GetCurrentThreadId") binding.id=ApiId::GetCurrentThreadId;
         else if (symbol.name=="GetLastError") binding.id=ApiId::GetLastError;

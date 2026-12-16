@@ -493,7 +493,7 @@ static bool dispatch_api(Cpu& c) {
                     } else {c.r[EAX]=0;c.last_error=126;}}
                 catch(...){c.r[EAX]=0;c.last_error=87;}break;
             }
-            case pe32::ApiId::FreeLibrary: {uint32_t module=arg0;c.r[EAX]=(module==0x76000000u||module==0x77000000u||module==0x75000000u)?1u:0u;c.last_error=c.r[EAX]?0u:126u;break;}
+            case pe32::ApiId::FreeLibrary: {uint32_t module=arg0;c.r[EAX]=(module==0x76000000u||module==0x77000000u||module==0x75000000u||module==0x74000000u)?1u:0u;c.last_error=c.r[EAX]?0u:126u;break;}
             case pe32::ApiId::LocalFree: { uint32_t address=arg0; c.r[EAX]=0; c.last_error=0; (void)address; break; }
             case pe32::ApiId::CreateHardLinkW: {
                 // SAF/virtual files are not backed by a shared inode yet. Fail with

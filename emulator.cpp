@@ -922,7 +922,23 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
                     const std::string pattern=slash==std::string::npos?raw:raw.substr(slash+1);
                     if(pattern.empty()||pattern.find(':')!=std::string::npos||pattern=="..") {c.r[EAX]=UINT32_MAX;c.last_error=87;break;}
                     std::string directory;
-                    if(!parent.empty()) directory=canonical_virtual_path(parent);
+                    if(!parent.empty()) {
+                        const bool absolute_windows=(parent.size()>=2 &&
+                            ((parent[0]>='A'&&parent[0]<='Z')||(parent[0]>='a'&&parent[0]<='z')) &&
+                            parent[1]==':') || parent[0]=='/';
+                        if(absolute_windows) {
+                            // Convert C:\\Game\\Data to a path relative to the
+                            // emulated process working directory (normally C:\\Game).
+                            std::string absolute=canonical_game_path(parent);
+                            std::string working=canonical_game_path(c.current_directory);
+                            if(absolute==working) directory.clear();
+                            else if(absolute.size()>working.size() &&
+                                    absolute.compare(0,working.size(),working)==0 &&
+                                    absolute[working.size()]=='/')
+                                directory=absolute.substr(working.size()+1);
+                            else directory=absolute;
+                        } else directory=canonical_virtual_path(parent);
+                    }
                     if(!directory.empty()&&!c.virtual_directories.count(directory)) {c.r[EAX]=UINT32_MAX;c.last_error=3;break;}
                     GuestFindHandle found;
                     auto add=[&](const std::string& full,const std::string& name,uint32_t attributes,uint64_t size) {
@@ -943,10 +959,10 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
                     std::sort(found.entries.begin(),found.entries.end(),[](const GuestFindEntry& a,const GuestFindEntry& b){return a.name<b.name;});
                     if(found.entries.empty()) {c.r[EAX]=UINT32_MAX;c.last_error=2;break;}
                     const uint32_t output=arg(1);
+                    if(c.next_handle<0x100u||c.next_handle==UINT32_MAX) {c.r[EAX]=UINT32_MAX;c.last_error=8;break;}
+                    const uint32_t id=c.next_handle++;
                     write_find_data(c,output,found.entries[0]);
                     found.next_index=1;
-                    uint32_t id=c.next_handle++;
-                    if(id<0x100u||id==UINT32_MAX) {c.r[EAX]=UINT32_MAX;c.last_error=8;break;}
                     c.find_handles.emplace(id,std::move(found));c.r[EAX]=id;c.last_error=0;
                 } catch(...) {c.r[EAX]=UINT32_MAX;c.last_error=87;}
                 break;

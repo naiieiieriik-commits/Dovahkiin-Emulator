@@ -177,7 +177,7 @@ static std::vector<ImportSymbol> parse_imports(const LoadedImage& image) {
     if (!terminated) throw std::runtime_error("Directorio de importaciones sin descriptor nulo");
     return result;
 }
-enum class ApiId { GetTickCount, GetCurrentProcessId, GetCurrentThreadId, GetLastError, SetLastError, ExitProcess, VirtualAlloc, VirtualFree, CreateFileA, ReadFile, WriteFile, CloseHandle, SetFilePointer, GetFileSize, DeleteFileA, GetFileAttributesA, SetEndOfFile, FlushFileBuffers, GetProcessHeap, HeapAlloc, HeapFree, HeapSize, GetCurrentDirectoryA, SetCurrentDirectoryA, GetEnvironmentVariableA, SetEnvironmentVariableA, GetCommandLineA, GetModuleFileNameA, GetModuleHandleA, GetFileType, GetFileSizeEx, GetFullPathNameA, Sleep, QueryPerformanceCounter, QueryPerformanceFrequency, GetTickCount64, GetSystemTimeAsFileTime, IsDebuggerPresent, GetCurrentProcess, GetCurrentThread, GetSystemInfo, GetVersion, FormatMessageW, LocalFree, LoadLibraryA, GetProcAddress, FreeLibrary };
+enum class ApiId { GetTickCount, GetCurrentProcessId, GetCurrentThreadId, GetLastError, SetLastError, ExitProcess, VirtualAlloc, VirtualFree, CreateFileA, ReadFile, WriteFile, CloseHandle, SetFilePointer, GetFileSize, DeleteFileA, GetFileAttributesA, SetEndOfFile, FlushFileBuffers, GetProcessHeap, HeapAlloc, HeapFree, HeapSize, GetCurrentDirectoryA, SetCurrentDirectoryA, GetEnvironmentVariableA, SetEnvironmentVariableA, GetCommandLineA, GetModuleFileNameA, GetModuleHandleA, GetFileType, GetFileSizeEx, GetFullPathNameA, Sleep, QueryPerformanceCounter, QueryPerformanceFrequency, GetTickCount64, GetSystemTimeAsFileTime, IsDebuggerPresent, GetCurrentProcess, GetCurrentThread, GetSystemInfo, GetVersion, FormatMessageW, LocalFree, CreateHardLinkW, LoadLibraryA, GetProcAddress, FreeLibrary };
 struct ApiBinding {
     ApiId id;
     uint32_t address=0;
@@ -242,6 +242,7 @@ static std::vector<ApiBinding> bind_imports(LoadedImage& image,uint32_t stub_bas
         else if (symbol.name=="GetVersion") binding.id=ApiId::GetVersion;
         else if (symbol.name=="FormatMessageW") {binding.id=ApiId::FormatMessageW;binding.argument_bytes=28;}
         else if (symbol.name=="LocalFree") {binding.id=ApiId::LocalFree;binding.argument_bytes=4;}
+        else if (symbol.name=="CreateHardLinkW") {binding.id=ApiId::CreateHardLinkW;binding.argument_bytes=12;}
         else if (symbol.name=="LoadLibraryA") {binding.id=ApiId::LoadLibraryA;binding.argument_bytes=4;}
         else if (symbol.name=="GetProcAddress") {binding.id=ApiId::GetProcAddress;binding.argument_bytes=8;}
         else if (symbol.name=="FreeLibrary") {binding.id=ApiId::FreeLibrary;binding.argument_bytes=4;}

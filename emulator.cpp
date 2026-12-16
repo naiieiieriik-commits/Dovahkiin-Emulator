@@ -570,21 +570,67 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
             }
             case pe32::ApiId::WaitForSingleObject:case pe32::ApiId::WaitForMultipleObjects: {
                 const bool multiple=api.id==pe32::ApiId::WaitForMultipleObjects;
-                uint32_t count=multiple?arg(0):1u,handles=multiple?arg(1):0u,wait_all=multiple?arg(2):0u,timeout=multiple?arg(3):arg(1);
-                if(!count||count>64u||(multiple&&!handles)){c.r[EAX]=0xFFFFFFFFu;c.last_error=87;break;}
+                const uint32_t count=multiple?arg(0):1u;
+                const uint32_t handles=multiple?arg(1):0u;
+                const uint32_t wait_all=multiple?arg(2):0u;
+                const uint32_t timeout=multiple?arg(3):arg(1);
+                if(!count||count>64u||(multiple&&(!handles||wait_all>1u))) {
+                    c.r[EAX]=0xFFFFFFFFu;c.last_error=87;break;
+                }
                 std::vector<uint32_t> ids;ids.reserve(count);
-                try {for(uint32_t i=0;i<count;i++)ids.push_back(multiple?c.guest->read32(handles+i*4u):arg(0));}
-                catch(...){c.r[EAX]=0xFFFFFFFFu;c.last_error=998;break;}
-                auto ready=[&](uint32_t id)->bool {auto it=c.sync_handles.find(id);if(it==c.sync_handles.end())return false;const auto& o=it->second;if(o.type==GuestSyncObject::Event)return o.signaled;if(o.type==GuestSyncObject::Mutex)return o.owner==0||o.owner==1;return o.count>0;};
+                try {
+                    for(uint32_t i=0;i<count;i++) {
+                        if(multiple) {
+                            const uint64_t slot=uint64_t(handles)+uint64_t(i)*4u;
+                            if(!c.guest||slot>UINT32_MAX-3u) throw std::runtime_error("Array de handles fuera del espacio huésped");
+                            ids.push_back(c.guest->read32(uint32_t(slot)));
+                        } else ids.push_back(arg(0));
+                    }
+                } catch(...) {c.r[EAX]=0xFFFFFFFFu;c.last_error=998;break;}
+                bool valid_handles=true;
+                for(size_t i=0;i<ids.size();i++) {
+                    if(c.sync_handles.find(ids[i])==c.sync_handles.end()) {
+                        c.r[EAX]=0xFFFFFFFFu;c.last_error=6;valid_handles=false;break;
+                    }
+                    if(std::find(ids.begin(),ids.begin()+static_cast<std::ptrdiff_t>(i),ids[i])!=ids.begin()+static_cast<std::ptrdiff_t>(i)) {
+                        c.r[EAX]=0xFFFFFFFFu;c.last_error=87;valid_handles=false;break;
+                    }
+                }
+                if(!valid_handles) break;
+                auto ready=[&](uint32_t id)->bool {
+                    const auto& o=c.sync_handles.at(id);
+                    if(o.type==GuestSyncObject::Event) return o.signaled;
+                    if(o.type==GuestSyncObject::Mutex) return o.owner==0||o.owner==1;
+                    return o.count>0;
+                };
                 int selected=-1;bool all_ready=true;
-                for(uint32_t i=0;i<count;i++){bool ok=ready(ids[i]);if(!ok)all_ready=false;if(selected<0&&ok)selected=int(i);}
-                if((wait_all&&all_ready)||(!wait_all&&selected>=0)){
-                    auto consume=[&](uint32_t id){auto& o=c.sync_handles.at(id);if(o.type==GuestSyncObject::Event){if(!o.manual_reset)o.signaled=false;}else if(o.type==GuestSyncObject::Mutex){if(o.owner==0){o.owner=1;o.recursion=1;}else if(o.owner==1&&o.recursion<UINT32_MAX)++o.recursion;}else if(o.count)--o.count;};
-                    if(wait_all){for(uint32_t id:ids)consume(id);c.r[EAX]=0;}
-                    else {consume(ids[size_t(selected)]);c.r[EAX]=selected;}
-                    c.r[EAX]+=0u;c.r[EAX]=0u+(wait_all?0u:uint32_t(selected));c.last_error=0;
-                } else if(timeout==0xFFFFFFFFu){c.r[EAX]=0xFFFFFFFFu;c.last_error=50;}
-                else {if(timeout){c.virtual_time_ms+=timeout;c.tick_counter+=timeout;}c.r[EAX]=0x102u;c.last_error=0;}
+                for(uint32_t i=0;i<count;i++) {
+                    const bool is_ready=ready(ids[i]);
+                    if(!is_ready) all_ready=false;
+                    if(selected<0&&is_ready) selected=int(i);
+                }
+                if((wait_all&&all_ready)||(!wait_all&&selected>=0)) {
+                    auto consume=[&](uint32_t id) {
+                        auto& o=c.sync_handles.at(id);
+                        if(o.type==GuestSyncObject::Event) {if(!o.manual_reset)o.signaled=false;}
+                        else if(o.type==GuestSyncObject::Mutex) {
+                            if(o.owner==0) {o.owner=1;o.recursion=1;}
+                            else if(o.owner==1&&o.recursion<UINT32_MAX) ++o.recursion;
+                        } else if(o.count) --o.count;
+                    };
+                    if(wait_all) {
+                        for(uint32_t id:ids) consume(id);
+                        c.r[EAX]=0; // WAIT_OBJECT_0
+                    } else {
+                        consume(ids[size_t(selected)]);
+                        c.r[EAX]=uint32_t(selected); // WAIT_OBJECT_0 + index
+                    }
+                } else if(timeout==0xFFFFFFFFu) {
+                    c.r[EAX]=0xFFFFFFFFu;c.last_error=50; // El motor aún no puede bloquear un hilo indefinidamente.
+                } else {
+                    if(timeout) {c.virtual_time_ms+=timeout;c.tick_counter+=timeout;}
+                    c.r[EAX]=0x102u; // WAIT_TIMEOUT en el modelo cooperativo actual.
+                }
                 break;
             }
             case pe32::ApiId::GetCurrentProcessId:c.r[EAX]=1;break;

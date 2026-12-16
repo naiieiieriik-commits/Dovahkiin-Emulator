@@ -133,6 +133,11 @@ static bool make_dynamic_api(const std::string& name,uint32_t address,pe32::ApiB
  else if(name=="GetSystemTimeAsFileTime"){out.id=pe32::ApiId::GetSystemTimeAsFileTime;out.argument_bytes=4;}
  else if(name=="IsDebuggerPresent")out.id=pe32::ApiId::IsDebuggerPresent;
  else if(name=="GetSystemInfo"){out.id=pe32::ApiId::GetSystemInfo;out.argument_bytes=4;}
+ else if(name=="GetNativeSystemInfo"){out.id=pe32::ApiId::GetNativeSystemInfo;out.argument_bytes=4;}
+ else if(name=="GetProcessId"){out.id=pe32::ApiId::GetProcessId;out.argument_bytes=4;}
+ else if(name=="GetThreadId"){out.id=pe32::ApiId::GetThreadId;out.argument_bytes=4;}
+ else if(name=="GetExitCodeProcess"){out.id=pe32::ApiId::GetExitCodeProcess;out.argument_bytes=8;}
+ else if(name=="GetExitCodeThread"){out.id=pe32::ApiId::GetExitCodeThread;out.argument_bytes=8;}
  else if(name=="GetVersion")out.id=pe32::ApiId::GetVersion;
  else if(name=="GetACP")out.id=pe32::ApiId::GetACP;
  else if(name=="GetOEMCP")out.id=pe32::ApiId::GetOEMCP;
@@ -416,7 +421,7 @@ case pe32::ApiId::GetUserDefaultLCID:case pe32::ApiId::GetSystemDefaultLCID:c.r[
 case pe32::ApiId::GetUserDefaultLangID:case pe32::ApiId::GetSystemDefaultLangID:c.r[EAX]=0x0409u;c.last_error=0;break;
 case pe32::ApiId::GetConsoleCP:case pe32::ApiId::GetConsoleOutputCP:c.r[EAX]=437u;c.last_error=0;break;
 case pe32::ApiId::IsProcessorFeaturePresent:{uint32_t feature=arg0;c.r[EAX]=(feature==0u||feature==6u)?1u:0u;c.last_error=0;break;}
-case pe32::ApiId::GetSystemInfo:{uint32_t output=arg0;if(!c.guest||!output||output>UINT32_MAX-35u){c.last_error=87;break;}try{c.guest->write8(output,0);c.guest->write8(output+1,0);c.guest->write32(output+4,4096);c.guest->write32(output+8,0x00010000u);c.guest->write32(output+12,0x7FFEFFFFu);c.guest->write32(output+16,1);c.guest->write32(output+20,1);c.guest->write32(output+24,586);c.guest->write32(output+28,65536);c.guest->write8(output+32,6);c.guest->write8(output+33,0);c.guest->write8(output+34,0);c.guest->write8(output+35,0);c.last_error=0;}catch(...){c.last_error=998;}break;}
+case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t output=arg0;if(!c.guest||!output||output>UINT32_MAX-35u){c.last_error=87;break;}try{c.guest->write8(output,0);c.guest->write8(output+1,0);c.guest->write32(output+4,4096);c.guest->write32(output+8,0x00010000u);c.guest->write32(output+12,0x7FFEFFFFu);c.guest->write32(output+16,1);c.guest->write32(output+20,1);c.guest->write32(output+24,586);c.guest->write32(output+28,65536);c.guest->write8(output+32,6);c.guest->write8(output+33,0);c.guest->write8(output+34,0);c.guest->write8(output+35,0);c.last_error=0;}catch(...){c.last_error=998;}break;}
 
             case pe32::ApiId::GetCommandLineA: {
                 try {ensure_process_data();c.r[EAX]=0x7FFD0000u;c.last_error=0;}
@@ -521,6 +526,9 @@ case pe32::ApiId::GetSystemInfo:{uint32_t output=arg0;if(!c.guest||!output||outp
             }
             case pe32::ApiId::GetCurrentProcessId:c.r[EAX]=1;break;
             case pe32::ApiId::GetCurrentThreadId:c.r[EAX]=1;break;
+            case pe32::ApiId::GetProcessId:{uint32_t handle=arg0;c.r[EAX]=(handle==0xFFFFFFFFu)?1u:0u;c.last_error=(handle==0xFFFFFFFFu)?0u:6u;break;}
+            case pe32::ApiId::GetThreadId:{uint32_t handle=arg0;c.r[EAX]=(handle==0xFFFFFFFEu)?1u:0u;c.last_error=(handle==0xFFFFFFFEu)?0u:6u;break;}
+            case pe32::ApiId::GetExitCodeProcess:case pe32::ApiId::GetExitCodeThread:{uint32_t handle=arg(0),output=arg(1);bool valid=(api.id==pe32::ApiId::GetExitCodeProcess)?(handle==0xFFFFFFFFu):(handle==0xFFFFFFFEu);if(!valid||!c.guest||!output){c.r[EAX]=0;c.last_error=6;break;}try{c.guest->write32(output,259u);c.r[EAX]=1;c.last_error=0;}catch(...){c.r[EAX]=0;c.last_error=998;}break;}
             case pe32::ApiId::GetLastError:c.r[EAX]=c.last_error;break;
             case pe32::ApiId::SetLastError:c.last_error=arg0;break;
             case pe32::ApiId::ExitProcess:c.exit_code=arg0;c.halted=true;break;
@@ -1155,7 +1163,7 @@ bool winApiOk=win_cpu.halted&&qpf==10000000ull&&qpc>=1250000ull&&qpc<1250010ull&
  dpush(0x60015120);dynamic_code.push_back(0x53);demit_call(0x7FFE0810u);dynamic_code.push_back(0x89);dynamic_code.push_back(0xC6);dynamic_code.push_back(0xFF);dynamic_code.push_back(0xD6);dynamic_code.push_back(0xF4);
  dynamic_space.map(0x60015000,dynamic_code);Cpu dynamic_cpu;dynamic_cpu.guest=&dynamic_space;dynamic_cpu.api_bindings=&dynamic_apis;dynamic_cpu.stack_low=0x70000000;dynamic_cpu.stack_high=0x70010000;dynamic_cpu.r[ESP]=0x70010000;dynamic_cpu.eip=0x60015000;run(dynamic_cpu,64);
  bool dynamicApiOk=dynamic_cpu.halted&&dynamic_cpu.r[EBX]==0x76000000u&&dynamic_cpu.r[ESI]>=0x7FFE1000u&&dynamic_cpu.r[EAX]==16&&dynamic_cpu.tick_counter==16&&dynamic_apis.size()==4&&dynamic_apis.back().name=="GetTickCount";
- const std::vector<std::string> dynamic_catalog={"memcpy","memmove","memset","memcmp","strlen","strcpy","strcmp","malloc","calloc","realloc","free","DeleteFileA","SetFilePointer","SetEndOfFile","FlushFileBuffers","GetFileType","GetFileSizeEx","GetFullPathNameA","GetCurrentDirectoryA","SetCurrentDirectoryA","GetEnvironmentVariableA","SetEnvironmentVariableA","GetCommandLineA","GetModuleFileNameA","GetModuleHandleA","GetProcessHeap","LoadLibraryA","GetProcAddress","FreeLibrary","FormatMessageW","LocalFree","CreateHardLinkW","GetACP","GetOEMCP","GetUserDefaultLCID","GetSystemDefaultLCID","GetUserDefaultLangID","GetSystemDefaultLangID","GetConsoleCP","GetConsoleOutputCP","IsProcessorFeaturePresent"};
+ const std::vector<std::string> dynamic_catalog={"memcpy","memmove","memset","memcmp","strlen","strcpy","strcmp","malloc","calloc","realloc","free","DeleteFileA","SetFilePointer","SetEndOfFile","FlushFileBuffers","GetFileType","GetFileSizeEx","GetFullPathNameA","GetCurrentDirectoryA","SetCurrentDirectoryA","GetEnvironmentVariableA","SetEnvironmentVariableA","GetCommandLineA","GetModuleFileNameA","GetModuleHandleA","GetProcessHeap","LoadLibraryA","GetProcAddress","FreeLibrary","FormatMessageW","LocalFree","CreateHardLinkW","GetACP","GetOEMCP","GetUserDefaultLCID","GetSystemDefaultLCID","GetUserDefaultLangID","GetSystemDefaultLangID","GetConsoleCP","GetConsoleOutputCP","IsProcessorFeaturePresent","GetNativeSystemInfo","GetProcessId","GetThreadId","GetExitCodeProcess","GetExitCodeThread"};
  bool dynamicCatalogOk=true;for(const auto& name:dynamic_catalog){pe32::ApiBinding candidate;if(!make_dynamic_api(name,0x7FFE2000u,candidate)||candidate.name!=name)dynamicCatalogOk=false;if(name=="memcpy"||name=="malloc"||name=="free")if(candidate.callee_cleanup)dynamicCatalogOk=false;}
 
  // Regression: CRT cdecl calls, memory/string helpers and malloc/free.

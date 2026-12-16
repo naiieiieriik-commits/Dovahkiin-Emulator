@@ -124,6 +124,7 @@ static bool make_dynamic_api(const std::string& name,uint32_t address,pe32::ApiB
  else if(name=="GetVersion")out.id=pe32::ApiId::GetVersion;
  else if(name=="FormatMessageW"){out.id=pe32::ApiId::FormatMessageW;out.argument_bytes=28;}
  else if(name=="LocalFree"){out.id=pe32::ApiId::LocalFree;out.argument_bytes=4;}
+  else if(name=="CreateHardLinkW"){out.id=pe32::ApiId::CreateHardLinkW;out.argument_bytes=12;}
  else if(name=="GetCurrentProcessId")out.id=pe32::ApiId::GetCurrentProcessId;
  else if(name=="GetCurrentThreadId")out.id=pe32::ApiId::GetCurrentThreadId;
  else if(name=="GetModuleHandleA"){out.id=pe32::ApiId::GetModuleHandleA;out.argument_bytes=4;}
@@ -219,6 +220,12 @@ static bool dispatch_api(Cpu& c) {
             }
             case pe32::ApiId::FreeLibrary: {uint32_t module=arg0;c.r[EAX]=(module==0x76000000u||module==0x77000000u)?1u:0u;c.last_error=c.r[EAX]?0u:126u;break;}
             case pe32::ApiId::LocalFree: { uint32_t address=arg0; c.r[EAX]=0; c.last_error=0; (void)address; break; }
+            case pe32::ApiId::CreateHardLinkW: {
+                // SAF/virtual files are not backed by a shared inode yet. Fail with
+                // ERROR_NOT_SUPPORTED so callers can take their documented fallback.
+                (void)arg(0); (void)arg(1); (void)arg(2);
+                c.r[EAX]=0; c.last_error=50; break;
+            }
             case pe32::ApiId::FormatMessageW: {
                 uint32_t flags=arg(0), source=arg(1), message_id=arg(2), language=arg(3), buffer_arg=arg(4), capacity=arg(5);
                 (void)source; (void)language; (void)arg(6);
@@ -234,7 +241,8 @@ static bool dispatch_api(Cpu& c) {
                     case 87: message="The parameter is incorrect."; break;
                     case 126: message="The specified module could not be found."; break;
                     case 127: message="The specified procedure could not be found."; break;
-                    case 183: message="Cannot create a file when that file already exists."; break;
+                    case 50: message="The request is not supported."; break;
+                     case 183: message="Cannot create a file when that file already exists."; break;
                     default: message="Unknown error."; break;
                 }
                 if((flags&0x00000200u)==0 && arg(6)!=0) { /* insertion arguments intentionally ignored in this subset */ }
@@ -764,7 +772,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
    "HeapSize","GetCurrentDirectoryA","SetCurrentDirectoryA","GetEnvironmentVariableA","SetEnvironmentVariableA",
    "GetCommandLineA","GetModuleFileNameA","GetModuleHandleA","GetFileType","GetFileSizeEx","GetFullPathNameA",
    "Sleep","QueryPerformanceCounter","QueryPerformanceFrequency","GetTickCount64","GetSystemTimeAsFileTime",
-   "IsDebuggerPresent","GetCurrentProcess","GetCurrentThread","GetSystemInfo","GetVersion",
+   "IsDebuggerPresent","GetCurrentProcess","GetCurrentThread","GetSystemInfo","GetVersion","CreateHardLinkW",
    "LoadLibraryA","GetProcAddress","FreeLibrary"
   };
   auto lower=[](std::string value){for(char& c:value)if(c>='A'&&c<='Z')c=char(c-'A'+'a');return value;};
@@ -968,7 +976,7 @@ bool winApiOk=win_cpu.halted&&qpf==10000000ull&&qpc>=1250000ull&&qpc<1250010ull&
  dpush(0x60015120);dynamic_code.push_back(0x53);demit_call(0x7FFE0810u);dynamic_code.push_back(0x89);dynamic_code.push_back(0xC6);dynamic_code.push_back(0xFF);dynamic_code.push_back(0xD6);dynamic_code.push_back(0xF4);
  dynamic_space.map(0x60015000,dynamic_code);Cpu dynamic_cpu;dynamic_cpu.guest=&dynamic_space;dynamic_cpu.api_bindings=&dynamic_apis;dynamic_cpu.stack_low=0x70000000;dynamic_cpu.stack_high=0x70010000;dynamic_cpu.r[ESP]=0x70010000;dynamic_cpu.eip=0x60015000;run(dynamic_cpu,64);
  bool dynamicApiOk=dynamic_cpu.halted&&dynamic_cpu.r[EBX]==0x76000000u&&dynamic_cpu.r[ESI]>=0x7FFE1000u&&dynamic_cpu.r[EAX]==16&&dynamic_cpu.tick_counter==16&&dynamic_apis.size()==4&&dynamic_apis.back().name=="GetTickCount";
- const std::vector<std::string> dynamic_catalog={"DeleteFileA","SetFilePointer","SetEndOfFile","FlushFileBuffers","GetFileType","GetFileSizeEx","GetFullPathNameA","GetCurrentDirectoryA","SetCurrentDirectoryA","GetEnvironmentVariableA","SetEnvironmentVariableA","GetCommandLineA","GetModuleFileNameA","GetModuleHandleA","GetProcessHeap","LoadLibraryA","GetProcAddress","FreeLibrary","FormatMessageW","LocalFree"};
+ const std::vector<std::string> dynamic_catalog={"DeleteFileA","SetFilePointer","SetEndOfFile","FlushFileBuffers","GetFileType","GetFileSizeEx","GetFullPathNameA","GetCurrentDirectoryA","SetCurrentDirectoryA","GetEnvironmentVariableA","SetEnvironmentVariableA","GetCommandLineA","GetModuleFileNameA","GetModuleHandleA","GetProcessHeap","LoadLibraryA","GetProcAddress","FreeLibrary","FormatMessageW","LocalFree","CreateHardLinkW"};
  bool dynamicCatalogOk=true;for(const auto& name:dynamic_catalog){pe32::ApiBinding candidate;if(!make_dynamic_api(name,0x7FFE2000u,candidate)||candidate.name!=name)dynamicCatalogOk=false;}
 
  bool armSelfOk=false,armExtendedOk=false,armRegisterOk=false,armImmediateOk=false,armBranchOk=false,armRejectOk=false,armSampleOk=false;

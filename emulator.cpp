@@ -1798,16 +1798,16 @@ bool winApiOk=win_cpu.halted&&qpf==10000000ull&&qpc>=1250000ull&&qpc<1250010ull&
  bool wideEnvironmentOk=false;
  try {
   pe32::GuestAddressSpace ws;ws.map(0x70000000u,std::vector<uint8_t>(0x4000,0));
-  Cpu wc;wc.guest=&ws;wc.stack_low=0x70000000u;wc.stack_high=0x70004000u;wc.r[ESP]=0x70001000u;
+  Cpu wc;wc.guest=&ws;wc.stack_low=0x70000000u;wc.stack_high=0x70004000u;wc.r[ESP]=0x70000FFCu;
   std::vector<pe32::ApiBinding> wideApis={{pe32::ApiId::SetEnvironmentVariableW,0x7FFE3100u,8,"SetEnvironmentVariableW"},{pe32::ApiId::GetEnvironmentVariableW,0x7FFE3110u,12,"GetEnvironmentVariableW"}};
   wc.api_bindings=&wideApis;
   const uint16_t key[]={u'T',u'E',u'M',u'P',u'_','D',u'V',u'K',0};
   const uint16_t value[]={u'C',u':',u'\\',u'G',u'a',u'm',u'e',u'_',u'測',0};
   for(uint32_t i=0;i<9;i++){ws.write8(0x70000100u+i*2u,uint8_t(key[i]));ws.write8(0x70000101u+i*2u,uint8_t(key[i]>>8));}
   for(uint32_t i=0;i<10;i++){ws.write8(0x70000140u+i*2u,uint8_t(value[i]));ws.write8(0x70000141u+i*2u,uint8_t(value[i]>>8));}
-  ws.write32(0x70001000u,0x70000100u);ws.write32(0x70001004u,0x70000140u);wc.eip=0x7FFE3100u;
+  ws.write32(0x70000FFCu,0x60000000u);ws.write32(0x70001000u,0x70000100u);ws.write32(0x70001004u,0x70000140u);wc.eip=0x7FFE3100u;
   bool setOk=dispatch_api(wc)&&wc.r[EAX]==1u&&wc.last_error==0u;
-  ws.write32(0x70001000u,0x70000100u);ws.write32(0x70001004u,0x70000200u);ws.write32(0x70001008u,32u);wc.eip=0x7FFE3110u;
+  wc.r[ESP]=0x70000FFCu;ws.write32(0x70000FFCu,0x60000000u);ws.write32(0x70001000u,0x70000100u);ws.write32(0x70001004u,0x70000200u);ws.write32(0x70001008u,32u);wc.eip=0x7FFE3110u;
   bool getOk=dispatch_api(wc)&&wc.r[EAX]==9u&&wc.last_error==0u;
   wideEnvironmentOk=setOk&&getOk&&guest_wide_string(wc,0x70000200u,32)=="C:\\Game_測";
  }catch(...){wideEnvironmentOk=false;}

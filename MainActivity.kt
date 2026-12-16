@@ -237,9 +237,10 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             setOnClickListener {
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "application/octet-stream"
+                    type = "*/*"
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
                 }
-                startActivityForResult(intent, 611)
+                startActivityForResult(Intent.createChooser(intent, "Selecciona el disco ISO de Oblivion"), 611)
             }
         }
 

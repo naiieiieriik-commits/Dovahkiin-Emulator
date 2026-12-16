@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 #include <unordered_map>
+#include <unordered_set>
 #include "pe32_loader.h"
 #include "pe64_loader.h"
 #include "aarch64_backend.h"
@@ -14,7 +15,7 @@ enum Reg { EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI };
 struct GuestFileHandle { std::string path; uint32_t position=0; uint64_t external_size=0; bool readable=false,writable=false,external=false; };
 struct GuestSyncObject { enum Type { Event, Mutex, Semaphore } type=Event; bool manual_reset=false,signaled=false; uint32_t count=0,maximum=0,owner=0,recursion=0; };
 static constexpr uint32_t MEM_SIZE=65536, STACK_TOP=0xF000;
-struct Cpu { JNIEnv* jni_env=nullptr; jobject activity=nullptr; uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false,df=false, halted=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,virtual_time_ms=0,qpc_reads=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,GuestSyncObject> sync_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game"; uint32_t module_base=0x400000u; bool process_data_ready=false; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
+struct Cpu { JNIEnv* jni_env=nullptr; jobject activity=nullptr; uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false,df=false, halted=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,virtual_time_ms=0,qpc_reads=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_set<std::string> virtual_directories; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,GuestSyncObject> sync_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game"; uint32_t module_base=0x400000u; bool process_data_ready=false; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
 static uint8_t f8(Cpu&c){if(c.guest){uint8_t v=c.guest->read8(c.eip);if(c.eip==UINT32_MAX)throw std::runtime_error("EIP desbordado");++c.eip;return v;}if(c.eip>=MEM_SIZE)throw std::runtime_error("EIP fuera de memoria");return c.mem[c.eip++];}
 static uint32_t rd(const std::vector<uint8_t>&m,uint32_t a){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Lectura fuera de memoria");return uint32_t(m[a])|(uint32_t(m[a+1])<<8)|(uint32_t(m[a+2])<<16)|(uint32_t(m[a+3])<<24);}
 static void wr(std::vector<uint8_t>&m,uint32_t a,uint32_t v){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Escritura fuera de memoria");for(int i=0;i<4;i++)m[a+i]=uint8_t(v>>(i*8));}
@@ -175,6 +176,10 @@ static bool make_dynamic_api(const std::string& name,uint32_t address,pe32::ApiB
  else if(name=="WriteFile"){out.id=pe32::ApiId::WriteFile;out.argument_bytes=20;}
  else if(name=="CloseHandle"){out.id=pe32::ApiId::CloseHandle;out.argument_bytes=4;}
  else if(name=="GetFileAttributesA"){out.id=pe32::ApiId::GetFileAttributesA;out.argument_bytes=4;}
+ else if(name=="CreateDirectoryA"){out.id=pe32::ApiId::CreateDirectoryA;out.argument_bytes=8;}
+ else if(name=="RemoveDirectoryA"){out.id=pe32::ApiId::RemoveDirectoryA;out.argument_bytes=4;}
+ else if(name=="MoveFileA"){out.id=pe32::ApiId::MoveFileA;out.argument_bytes=8;}
+ else if(name=="CopyFileA"){out.id=pe32::ApiId::CopyFileA;out.argument_bytes=12;}
  else if(name=="GetFileSize"){out.id=pe32::ApiId::GetFileSize;out.argument_bytes=8;}
  else if(name=="DeleteFileA"){out.id=pe32::ApiId::DeleteFileA;out.argument_bytes=4;}
  else if(name=="SetFilePointer"){out.id=pe32::ApiId::SetFilePointer;out.argument_bytes=16;}
@@ -825,10 +830,59 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
                     std::string path;
                     try { path=canonical_virtual_path(raw_path); } catch(...) { path=canonical_game_path(raw_path); }
                     auto file=c.virtual_files.find(path);
-                    if(file!=c.virtual_files.end()) {c.r[EAX]=0x80u;c.last_error=0;}
+                    if(c.virtual_directories.count(path)) {c.r[EAX]=0x10u;c.last_error=0;}
+                    else if(file!=c.virtual_files.end()) {c.r[EAX]=0x80u;c.last_error=0;}
                     else if(java_game_file_size(c,path)>=0) {c.r[EAX]=0x80u;c.last_error=0;}
                     else {c.r[EAX]=UINT32_MAX;c.last_error=2;}
                 } catch(...) {c.r[EAX]=UINT32_MAX;c.last_error=87;}
+                break;
+            }
+            case pe32::ApiId::CreateDirectoryA: {
+                try {
+                    std::string path=canonical_virtual_path(guest_string(c,arg(0)));
+                    if(c.virtual_files.count(path)||c.virtual_directories.count(path)) {c.r[EAX]=0;c.last_error=183;break;}
+                    size_t slash=path.find_last_of('/');
+                    if(slash!=std::string::npos && !c.virtual_directories.count(path.substr(0,slash))) {c.r[EAX]=0;c.last_error=3;break;}
+                    c.virtual_directories.insert(path);c.r[EAX]=1;c.last_error=0;
+                } catch(...) {c.r[EAX]=0;c.last_error=87;}
+                break;
+            }
+            case pe32::ApiId::RemoveDirectoryA: {
+                try {
+                    std::string path=canonical_virtual_path(guest_string(c,arg(0)));
+                    if(!c.virtual_directories.count(path)) {c.r[EAX]=0;c.last_error=3;break;}
+                    const std::string prefix=path+"/";
+                    bool has_child=false;
+                    for(const auto& item:c.virtual_directories) if(item.size()>prefix.size()&&item.compare(0,prefix.size(),prefix)==0) {has_child=true;break;}
+                    if(!has_child) for(const auto& item:c.virtual_files) if(item.first.size()>prefix.size()&&item.first.compare(0,prefix.size(),prefix)==0) {has_child=true;break;}
+                    if(has_child) {c.r[EAX]=0;c.last_error=145;break;}
+                    c.virtual_directories.erase(path);c.r[EAX]=1;c.last_error=0;
+                } catch(...) {c.r[EAX]=0;c.last_error=87;}
+                break;
+            }
+            case pe32::ApiId::MoveFileA:case pe32::ApiId::CopyFileA: {
+                try {
+                    std::string source=canonical_virtual_path(guest_string(c,arg(0)));
+                    std::string destination=canonical_virtual_path(guest_string(c,arg(1)));
+                    auto file=c.virtual_files.find(source);
+                    if(file==c.virtual_files.end()) {c.r[EAX]=0;c.last_error=2;break;}
+                    bool source_open=false;
+                    for(const auto& item:c.file_handles) if(item.second.path==source) {source_open=true;break;}
+                    if(source_open) {c.r[EAX]=0;c.last_error=5;break;}
+                    if(api.id==pe32::ApiId::MoveFileA) {
+                        if(c.virtual_files.count(destination)||c.virtual_directories.count(destination)) {c.r[EAX]=0;c.last_error=80;break;}
+                        size_t slash=destination.find_last_of('/');
+                        if(slash!=std::string::npos&&!c.virtual_directories.count(destination.substr(0,slash))) {c.r[EAX]=0;c.last_error=3;break;}
+                        c.virtual_files.emplace(destination,std::move(file->second));c.virtual_files.erase(file);
+                    } else {
+                        const bool fail_if_exists=arg(2)!=0;
+                        if(c.virtual_directories.count(destination)||(fail_if_exists&&c.virtual_files.count(destination))) {c.r[EAX]=0;c.last_error=80;break;}
+                        size_t slash=destination.find_last_of('/');
+                        if(slash!=std::string::npos&&!c.virtual_directories.count(destination.substr(0,slash))) {c.r[EAX]=0;c.last_error=3;break;}
+                        c.virtual_files[destination]=file->second;
+                    }
+                    c.r[EAX]=1;c.last_error=0;
+                } catch(...) {c.r[EAX]=0;c.last_error=87;}
                 break;
             }
             case pe32::ApiId::SetEndOfFile: {
@@ -1272,7 +1326,7 @@ bool winApiOk=win_cpu.halted&&qpf==10000000ull&&qpc>=1250000ull&&qpc<1250010ull&
  dpush(0x60015120);dynamic_code.push_back(0x53);demit_call(0x7FFE0810u);dynamic_code.push_back(0x89);dynamic_code.push_back(0xC6);dynamic_code.push_back(0xFF);dynamic_code.push_back(0xD6);dynamic_code.push_back(0xF4);
  dynamic_space.map(0x60015000,dynamic_code);Cpu dynamic_cpu;dynamic_cpu.guest=&dynamic_space;dynamic_cpu.api_bindings=&dynamic_apis;dynamic_cpu.stack_low=0x70000000;dynamic_cpu.stack_high=0x70010000;dynamic_cpu.r[ESP]=0x70010000;dynamic_cpu.eip=0x60015000;run(dynamic_cpu,64);
  bool dynamicApiOk=dynamic_cpu.halted&&dynamic_cpu.r[EBX]==0x76000000u&&dynamic_cpu.r[ESI]>=0x7FFE1000u&&dynamic_cpu.r[EAX]==16&&dynamic_cpu.tick_counter==16&&dynamic_apis.size()==4&&dynamic_apis.back().name=="GetTickCount";
- const std::vector<std::string> dynamic_catalog={"memcpy","memmove","memset","memcmp","strlen","strcpy","strcmp","malloc","calloc","realloc","free","DeleteFileA","SetFilePointer","SetEndOfFile","FlushFileBuffers","GetFileType","GetFileSizeEx","GetFullPathNameA","GetCurrentDirectoryA","SetCurrentDirectoryA","GetEnvironmentVariableA","SetEnvironmentVariableA","GetCommandLineA","GetModuleFileNameA","GetModuleHandleA","GetProcessHeap","LoadLibraryA","GetProcAddress","FreeLibrary","FormatMessageW","LocalFree","CreateHardLinkW","GetACP","GetOEMCP","GetUserDefaultLCID","GetSystemDefaultLCID","GetUserDefaultLangID","GetSystemDefaultLangID","GetConsoleCP","GetConsoleOutputCP","IsProcessorFeaturePresent","GetNativeSystemInfo","GetProcessId","GetThreadId","GetExitCodeProcess","GetExitCodeThread","CreateEventA","SetEvent","ResetEvent","CreateMutexA","ReleaseMutex","CreateSemaphoreA","ReleaseSemaphore","WaitForSingleObject","WaitForMultipleObjects"};
+ const std::vector<std::string> dynamic_catalog={"memcpy","memmove","memset","memcmp","strlen","strcpy","strcmp","malloc","calloc","realloc","free","DeleteFileA","CreateDirectoryA","RemoveDirectoryA","MoveFileA","CopyFileA","SetFilePointer","SetEndOfFile","FlushFileBuffers","GetFileType","GetFileSizeEx","GetFullPathNameA","GetCurrentDirectoryA","SetCurrentDirectoryA","GetEnvironmentVariableA","SetEnvironmentVariableA","GetCommandLineA","GetModuleFileNameA","GetModuleHandleA","GetProcessHeap","LoadLibraryA","GetProcAddress","FreeLibrary","FormatMessageW","LocalFree","CreateHardLinkW","GetACP","GetOEMCP","GetUserDefaultLCID","GetSystemDefaultLCID","GetUserDefaultLangID","GetSystemDefaultLangID","GetConsoleCP","GetConsoleOutputCP","IsProcessorFeaturePresent","GetNativeSystemInfo","GetProcessId","GetThreadId","GetExitCodeProcess","GetExitCodeThread","CreateEventA","SetEvent","ResetEvent","CreateMutexA","ReleaseMutex","CreateSemaphoreA","ReleaseSemaphore","WaitForSingleObject","WaitForMultipleObjects"};
  bool dynamicCatalogOk=true;for(const auto& name:dynamic_catalog){pe32::ApiBinding candidate;if(!make_dynamic_api(name,0x7FFE2000u,candidate)||candidate.name!=name)dynamicCatalogOk=false;if(name=="memcpy"||name=="malloc"||name=="free")if(candidate.callee_cleanup)dynamicCatalogOk=false;}
 
  // Regression: CRT cdecl calls, memory/string helpers and malloc/free.

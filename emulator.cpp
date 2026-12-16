@@ -496,7 +496,7 @@ case pe32::ApiId::GetCurrentProcess:c.r[EAX]=0xFFFFFFFFu;break;
 case pe32::ApiId::GetCurrentThread:c.r[EAX]=0xFFFFFFFEu;break;
 case pe32::ApiId::GetVersion:c.r[EAX]=0x4A65000Au;break;
 case pe32::ApiId::GetACP:c.r[EAX]=1252u;c.last_error=0;break;
- case pe32::ApiId::GetCPInfo:{uint32_t codepage=arg(0),output=arg(1);if(!c.guest||!output||uint64_t(output)+17u>uint64_t(UINT32_MAX)+1u||(codepage!=0u&&codepage!=1252u&&codepage!=437u&&codepage!=65001u)){c.r[EAX]=0;c.last_error=87;break;}try{uint32_t max_char=(codepage==65001u)?4u:1u;c.guest->write32(output,max_char);for(uint32_t i=4;i<17;i++)c.guest->write8(output+i,0);c.r[EAX]=1;c.last_error=0;}catch(...){c.r[EAX]=0;c.last_error=998;}break;}
+ case pe32::ApiId::GetCPInfo:{uint32_t codepage=arg(0),output=arg(1);if(!c.guest||!output||uint64_t(output)+18u>uint64_t(UINT32_MAX)+1u||(codepage!=0u&&codepage!=1252u&&codepage!=437u&&codepage!=65001u)){c.r[EAX]=0;c.last_error=87;break;}try{uint32_t max_char=(codepage==65001u)?4u:1u;c.guest->write32(output,max_char);for(uint32_t i=4;i<18;i++)c.guest->write8(output+i,0);c.r[EAX]=1;c.last_error=0;}catch(...){c.r[EAX]=0;c.last_error=998;}break;}
 case pe32::ApiId::GetOEMCP:c.r[EAX]=437u;c.last_error=0;break;
 case pe32::ApiId::GetUserDefaultUILanguage:c.r[EAX]=0x0409u;c.last_error=0;break;
 case pe32::ApiId::GetLongPathNameW:{

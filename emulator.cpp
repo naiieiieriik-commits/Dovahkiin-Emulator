@@ -210,7 +210,104 @@ static bool dispatch_api(Cpu& c) {
                 c.process_data_ready=true;
             }
         };
+        auto allocate_guest_block=[&](uint32_t requested)->uint32_t {
+            if(!c.guest) throw std::runtime_error("Heap huésped no disponible");
+            const uint32_t size=requested?requested:1u;
+            if(size>16u*1024u*1024u) throw std::runtime_error("Bloque CRT supera 16 MB");
+            const uint64_t rounded=(uint64_t(size)+15u)&~uint64_t(15u);
+            if(uint64_t(c.next_alloc)+rounded+4096u>UINT32_MAX)
+                throw std::runtime_error("Heap huésped agotado");
+            const uint32_t address=c.next_alloc;
+            c.guest->map(address,std::vector<uint8_t>(size_t(rounded),0));
+            c.heap_blocks.emplace(address,size);
+            c.next_alloc=uint32_t(uint64_t(address)+rounded+4096u);
+            return address;
+        };
+        auto release_guest_block=[&](uint32_t address)->bool {
+            if(!address) return true;
+            auto found=c.heap_blocks.find(address);
+            if(found==c.heap_blocks.end() || !c.guest) return false;
+            c.guest->unmap(address);
+            c.heap_blocks.erase(found);
+            return true;
+        };
         switch(api.id) {
+            case pe32::ApiId::MsvcrtMemcpy:
+            case pe32::ApiId::MsvcrtMemmove: {
+                const uint32_t destination=arg(0),source=arg(1),count=arg(2);
+                if(!c.guest || count>16u*1024u*1024u || (!destination&&count) || (!source&&count)) {c.r[EAX]=0;c.last_error=87;break;}
+                try {
+                    std::vector<uint8_t> bytes(count);
+                    for(uint32_t i=0;i<count;i++) bytes[i]=c.guest->read8(source+i);
+                    for(uint32_t i=0;i<count;i++) c.guest->write8(destination+i,bytes[i]);
+                    c.r[EAX]=destination;c.last_error=0;
+                } catch(...) {c.r[EAX]=0;c.last_error=998;}
+                break;
+            }
+            case pe32::ApiId::MsvcrtMemset: {
+                const uint32_t destination=arg(0),value=arg(1)&0xFFu,count=arg(2);
+                if(!c.guest || count>16u*1024u*1024u || (!destination&&count)) {c.r[EAX]=0;c.last_error=87;break;}
+                try {for(uint32_t i=0;i<count;i++) c.guest->write8(destination+i,uint8_t(value));c.r[EAX]=destination;c.last_error=0;}
+                catch(...) {c.r[EAX]=0;c.last_error=998;}
+                break;
+            }
+            case pe32::ApiId::MsvcrtMemcmp: {
+                const uint32_t left=arg(0),right=arg(1),count=arg(2);
+                if(!c.guest || count>16u*1024u*1024u) {c.r[EAX]=0xFFFFFFFFu;c.last_error=87;break;}
+                try {
+                    int result=0;
+                    for(uint32_t i=0;i<count;i++){const uint8_t a=c.guest->read8(left+i),b=c.guest->read8(right+i);if(a!=b){result=a<b?-1:1;break;}}
+                    c.r[EAX]=uint32_t(result);c.last_error=0;
+                } catch(...) {c.r[EAX]=0xFFFFFFFFu;c.last_error=998;}
+                break;
+            }
+            case pe32::ApiId::MsvcrtStrlen: {
+                try {const std::string value=guest_string(c,arg0);c.r[EAX]=uint32_t(value.size());c.last_error=0;}
+                catch(...) {c.r[EAX]=0xFFFFFFFFu;c.last_error=998;}
+                break;
+            }
+            case pe32::ApiId::MsvcrtStrcpy: {
+                try {const uint32_t destination=arg(0);const std::string value=guest_string(c,arg(1));guest_write_string(c,destination,value,uint32_t(value.size()+1));c.r[EAX]=destination;c.last_error=0;}
+                catch(...) {c.r[EAX]=0;c.last_error=998;}
+                break;
+            }
+            case pe32::ApiId::MsvcrtStrcmp: {
+                try {const std::string left=guest_string(c,arg(0)),right=guest_string(c,arg(1));c.r[EAX]=uint32_t(left<right?-1:(left>right?1:0));c.last_error=0;}
+                catch(...) {c.r[EAX]=0xFFFFFFFFu;c.last_error=998;}
+                break;
+            }
+            case pe32::ApiId::MsvcrtMalloc: {
+                try {c.r[EAX]=allocate_guest_block(arg0);c.last_error=0;}
+                catch(...) {c.r[EAX]=0;c.last_error=8;}
+                break;
+            }
+            case pe32::ApiId::MsvcrtCalloc: {
+                const uint32_t count=arg(0),size=arg(1);
+                if(count && size>16u*1024u*1024u/count) {c.r[EAX]=0;c.last_error=8;break;}
+                try {c.r[EAX]=allocate_guest_block(count*size);c.last_error=0;}
+                catch(...) {c.r[EAX]=0;c.last_error=8;}
+                break;
+            }
+            case pe32::ApiId::MsvcrtRealloc: {
+                const uint32_t old_address=arg(0),new_size=arg(1);
+                if(!old_address) {try {c.r[EAX]=allocate_guest_block(new_size);c.last_error=0;}catch(...){c.r[EAX]=0;c.last_error=8;}break;}
+                auto old=c.heap_blocks.find(old_address);
+                if(old==c.heap_blocks.end() || !c.guest) {c.r[EAX]=0;c.last_error=87;break;}
+                if(!new_size) {try {release_guest_block(old_address);c.r[EAX]=0;c.last_error=0;}catch(...){c.r[EAX]=0;c.last_error=8;}break;}
+                const uint32_t old_size=old->second;
+                try {
+                    const uint32_t replacement=allocate_guest_block(new_size);
+                    const uint32_t amount=std::min(old_size,new_size);
+                    for(uint32_t i=0;i<amount;i++) c.guest->write8(replacement+i,c.guest->read8(old_address+i));
+                    release_guest_block(old_address);c.r[EAX]=replacement;c.last_error=0;
+                } catch(...) {c.r[EAX]=0;c.last_error=8;}
+                break;
+            }
+            case pe32::ApiId::MsvcrtFree: {
+                try {if(!release_guest_block(arg0)) {c.last_error=87;} else c.last_error=0;}
+                catch(...) {c.last_error=87;}
+                break;
+            }
             case pe32::ApiId::LoadLibraryA: {
                 try {std::string library=env_key(guest_string(c,arg0));size_t slash=library.find_last_of("\\\\/");
                     if(slash!=std::string::npos)library=library.substr(slash+1);

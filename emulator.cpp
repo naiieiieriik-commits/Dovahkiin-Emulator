@@ -1578,8 +1578,8 @@ bool winApiOk=win_cpu.halted&&qpf==10000000ull&&qpc>=1250000ull&&qpc<1250010ull&
    space.map(0x70000000u,std::vector<uint8_t>(0x2000,0));
    space.map(0x71000000u,std::vector<uint8_t>(0x1000,0));
    const uint32_t path=0x71000100u;
-   const char16_t chars[]={u'C',u':',u'\\',u'\\0'};
-   for(uint32_t k=0;k<4;k++){space.write8(path+k*2u,uint8_t(chars[k]));space.write8(path+k*2u+1u,uint8_t(chars[k]>>8));}
+   const char16_t chars[]={u'C',u':',u'\\'};
+   for(uint32_t k=0;k<3;k++){space.write8(path+k*2u,uint8_t(chars[k]));space.write8(path+k*2u+1u,uint8_t(chars[k]>>8));}
    std::vector<pe32::ApiBinding> bindings={{pe32::ApiId::GetDiskFreeSpaceExW,0x7FFE0900u,16,"GetDiskFreeSpaceExW"}};
    Cpu cpu;cpu.guest=&space;cpu.api_bindings=&bindings;cpu.stack_low=0x70000000u;cpu.stack_high=0x70002000u;cpu.r[ESP]=0x70000100u;cpu.eip=0x7FFE0900u;
    const uint32_t outputs[]={0x71000000u,0x71000010u,0x71000020u};

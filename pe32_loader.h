@@ -415,7 +415,7 @@ public:
             throw std::runtime_error("Región fuera del espacio x86-32");
         for (const Region& region:regions) {
             const uint64_t a=base,b=end,c=region.base,d=c+region.bytes.size();
-            if (a<d && c<b) throw std::runtime_error("Regiones huésped superpuestas");
+            if (a<d && c<b) { const uint64_t overlap_begin=std::max(a,c); const uint64_t overlap_end=std::min(b,d); throw std::runtime_error(std::string("Regiones huésped superpuestas: nueva [0x")+[] (uint64_t v){ static const char* h="0123456789ABCDEF"; std::string s; do { s.insert(s.begin(),h[v&15u]); v>>=4; } while(v); return s; }(a)+"..0x"+[] (uint64_t v){ static const char* h="0123456789ABCDEF"; std::string s; do { s.insert(s.begin(),h[v&15u]); v>>=4; } while(v); return s; }(b)+"), existente [0x"+[] (uint64_t v){ static const char* h="0123456789ABCDEF"; std::string s; do { s.insert(s.begin(),h[v&15u]); v>>=4; } while(v); return s; }(c)+"..0x"+[] (uint64_t v){ static const char* h="0123456789ABCDEF"; std::string s; do { s.insert(s.begin(),h[v&15u]); v>>=4; } while(v); return s; }(d)+"), intersección [0x"+[] (uint64_t v){ static const char* h="0123456789ABCDEF"; std::string s; do { s.insert(s.begin(),h[v&15u]); v>>=4; } while(v); return s; }(overlap_begin)+"..0x"+[] (uint64_t v){ static const char* h="0123456789ABCDEF"; std::string s; do { s.insert(s.begin(),h[v&15u]); v>>=4; } while(v); return s; }(overlap_end)+")"); }
         }
         regions.push_back({base,bytes});
     }

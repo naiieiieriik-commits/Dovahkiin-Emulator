@@ -1,4 +1,4 @@
-# Dovahkiin Emulator v6.7
+# Dovahkiin Emulator v7.0
 
 Proyecto Android experimental para construir un entorno propio de compatibilidad con ejecutables Windows x86 de 32 bits. El objetivo de referencia es The Elder Scrolls IV: Oblivion clásico.
 
@@ -74,3 +74,12 @@ El análisis por sí solo no ejecuta el EXE. La prueba de arranque intenta ejecu
 - El entorno huésped prepara una dirección de retorno en la pila del proceso y un centinela `HLT` dentro de la región de stubs reservada. Esto permite distinguir un retorno normal del punto de entrada de una parada del programa.
 - El presupuesto de ejecución de la prueba se amplía a 1.000.000 de despachos y el informe muestra registros EAX/ECX/EDX/ESP.
 - El arranque continúa limitado al intérprete x86-32 y al catálogo parcial de APIs Kernel32/KernelBase. No implementa todavía el entorno completo de Windows, CRT, DirectX ni ejecución gráfica de juegos.
+
+
+## v7.0 — análisis PE32+ AMD64 (preparación x86-64)
+
+- Se añade un lector PE32+ independiente para ejecutables AMD64 de 64 bits.
+- Valida cabeceras DOS/NT, máquina AMD64, formato opcional PE32+, directorios de importación/reubicación, rangos de secciones, solapamientos, punto de entrada ejecutable y límites de memoria.
+- Mapea la imagen en memoria de análisis y extrae DLL, funciones importadas e importaciones por ordinal usando thunks de 64 bits.
+- El analizador distingue PE32 (I386) de PE32+ (AMD64). Los PE32+ se pueden inspeccionar, pero no se ejecutan.
+- La ejecución x86-64, el enlazador de DLL de 64 bits, el contexto de registros/stack x64 y sus APIs siguen pendientes. No se presenta la inspección como compatibilidad de ejecución.

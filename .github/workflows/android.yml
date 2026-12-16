@@ -45,7 +45,7 @@ jobs:
           cp EmulatorGraphicsView.kt "$APP_DIR/src/main/java/com/dovahkiin/emulator/EmulatorGraphicsView.kt"
           cp pe32_loader.h "$APP_DIR/src/main/cpp/pe32_loader.h"
           cp pe64_loader.h "$APP_DIR/src/main/cpp/pe64_loader.h"
-          sed -i 's/versionCode = 7/versionCode = 73/; s/versionName = "0.7"/versionName = "7.3"/' "$APP_DIR/build.gradle.kts"
+          sed -i 's/versionCode = 7/versionCode = 75/; s/versionName = "0.7"/versionName = "7.5"/' "$APP_DIR/build.gradle.kts"
       - name: Align Java and Kotlin JVM targets
         run: |
           cat > /tmp/dovahkiin-jvm-target.gradle <<'EOF'

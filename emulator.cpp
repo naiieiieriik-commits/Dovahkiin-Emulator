@@ -7,6 +7,7 @@
 #include <vector>
 #include <unordered_map>
 #include "pe32_loader.h"
+#include "pe64_loader.h"
 #include "aarch64_backend.h"
 #include "aarch64_jit.h"
 enum Reg { EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI };
@@ -761,6 +762,52 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
   std::vector<uint8_t> bytes(static_cast<size_t>(length));
   env->GetByteArrayRegion(input,0,length,reinterpret_cast<jbyte*>(bytes.data()));
   if(env->ExceptionCheck()) { env->ExceptionClear(); throw std::runtime_error("No se pudo leer el archivo seleccionado."); }
+  // PE32+ AMD64: análisis de arquitectura e importaciones solamente.
+  // La ejecución x86-64 queda bloqueada hasta disponer de CPU, ABI y APIs de 64 bits reales.
+  if(bytes.size()>=0x40 && bytes[0]=='M' && bytes[1]=='Z') {
+   const uint32_t pe_offset=pe64::u32(bytes,0x3c);
+   if(pe_offset<=bytes.size() && bytes.size()-pe_offset>=6 &&
+      pe64::u32(bytes,pe_offset)==0x00004550u && pe64::u16(bytes,size_t(pe_offset)+4)==0x8664u) {
+    const pe64::Image meta64=pe64::parse(bytes);
+    const pe64::LoadedImage image64=pe64::map_image(bytes);
+    const auto imports64=pe64::parse_imports(image64);
+    std::vector<std::string> libraries64;
+    std::vector<std::string> unresolved64;
+    size_t ordinal64=0;
+    for(const auto& symbol:imports64) {
+     if(std::find(libraries64.begin(),libraries64.end(),symbol.library)==libraries64.end())
+      libraries64.push_back(symbol.library);
+     if(symbol.by_ordinal) ++ordinal64;
+     const std::string item=symbol.library+"!"+
+       (symbol.by_ordinal?("ordinal "+std::to_string(symbol.ordinal)):symbol.name);
+     if(std::find(unresolved64.begin(),unresolved64.end(),item)==unresolved64.end())
+      unresolved64.push_back(item);
+    }
+    std::ostringstream report64;
+    report64<<"ANÁLISIS PE32+ COMPLETADO\n";
+    report64<<"Arquitectura: x86-64 AMD64 (PE32+)\n";
+    report64<<"ImageBase: 0x"<<std::hex<<meta64.image_base
+      <<" · Entry RVA: 0x"<<meta64.entry_rva
+      <<" · Entry VA: 0x"<<(meta64.image_base+meta64.entry_rva)<<std::dec<<"\n";
+    report64<<"Secciones: "<<meta64.section_count<<" · Imagen virtual: "
+      <<(meta64.size_of_image/1024)<<" KB\n";
+    report64<<"DLL importadas: "<<libraries64.size()
+      <<" · símbolos importados: "<<imports64.size()
+      <<" · importaciones por ordinal: "<<ordinal64<<"\n";
+    report64<<"DLL detectadas:\n";
+    for(const auto& lib:libraries64) report64<<" • "<<lib<<"\n";
+    if(!unresolved64.empty()) {
+     report64<<"IMPORTACIONES DETECTADAS (aún sin enlazador x64):\n";
+     const size_t shown=std::min<size_t>(unresolved64.size(),80);
+     for(size_t i=0;i<shown;i++) report64<<" • "<<unresolved64[i]<<"\n";
+     if(unresolved64.size()>shown) report64<<" • ... y "<<(unresolved64.size()-shown)<<" más\n";
+    }
+    report64<<"RESULTADO: PE32+ válido; formato, secciones e importaciones analizados.\n";
+    report64<<"EJECUCIÓN: NO DISPONIBLE. Este análisis no carga DLL, no enlaza APIs x64 y no ejecuta el programa.";
+    const std::string text64=report64.str();
+    return env->NewStringUTF(text64.c_str());
+   }
+  }
   const pe32::Image meta=pe32::parse(bytes);
   pe32::LoadedImage image=pe32::map_image(bytes);
   const pe32::EntryPoint entry=pe32::resolve_entry_point(image);

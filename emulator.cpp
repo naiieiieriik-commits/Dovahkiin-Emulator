@@ -912,6 +912,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
   const pe32::EntryPoint entry=pe32::resolve_entry_point(image);
   const auto imports=pe32::parse_imports(image);
   const std::vector<std::string> supported={
+   "memcpy","memmove","memset","memcmp","strlen","strcpy","strcmp","malloc","calloc","realloc","free",
    "GetTickCount","GetCurrentProcessId","GetCurrentThreadId","GetLastError","SetLastError","ExitProcess",
    "VirtualAlloc","VirtualFree","CreateFileA","ReadFile","WriteFile","CloseHandle","SetFilePointer","GetFileSize",
    "DeleteFileA","GetFileAttributesA","SetEndOfFile","FlushFileBuffers","GetProcessHeap","HeapAlloc","HeapFree",
@@ -928,8 +929,10 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
   for(const auto& symbol:imports){
    const std::string lib=lower(symbol.library);
    if(std::find(libraries.begin(),libraries.end(),symbol.library)==libraries.end()) libraries.push_back(symbol.library);
-   bool ok=(lib=="kernel32.dll"||lib=="kernelbase.dll")&&!symbol.by_ordinal&&
-       std::find(supported.begin(),supported.end(),symbol.name)!=supported.end();
+   const bool crt=(lib=="msvcrt.dll"||lib=="msvcr100.dll"||lib=="msvcr110.dll"||
+       lib=="msvcr120.dll"||lib=="msvcr140.dll"||lib=="ucrtbase.dll");
+   bool ok=((lib=="kernel32.dll"||lib=="kernelbase.dll"||crt)&&!symbol.by_ordinal&&
+       std::find(supported.begin(),supported.end(),symbol.name)!=supported.end());
    if(ok) ++supported_count;
    else {
     if(symbol.by_ordinal) ++ordinal_count;

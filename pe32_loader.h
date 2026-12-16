@@ -198,7 +198,7 @@ static std::vector<ApiBinding> bind_imports(LoadedImage& image,uint32_t stub_bas
         const bool is_crt=(library=="msvcrt.dll" || library=="msvcr71.dll" || library=="msvcr80.dll" ||
             library=="msvcr90.dll" || library=="msvcr100.dll" || library=="msvcr110.dll" || library=="msvcr120.dll" ||
             library=="msvcr140.dll" || library=="ucrtbase.dll");
-        if ((library!="kernel32.dll" && library!="kernelbase.dll" && library!="advapi32.dll" && library!="comctl32.dll" && !is_crt))
+        if ((library!="kernel32.dll" && library!="kernelbase.dll" && library!="advapi32.dll" && library!="comctl32.dll" && library!="user32.dll" && !is_crt))
             throw std::runtime_error("Biblioteca Windows aún no compatible: "+symbol.library);
         ApiBinding binding;
         binding.name=symbol.name;
@@ -215,6 +215,16 @@ static std::vector<ApiBinding> bind_imports(LoadedImage& image,uint32_t stub_bas
         else if(is_crt && symbol.name=="free") {binding.id=ApiId::MsvcrtFree;binding.argument_bytes=4;}
         else if (symbol.name=="GetCPInfo") {binding.id=ApiId::GetCPInfo;binding.argument_bytes=8;}
         else if (library=="comctl32.dll" && symbol.name=="InitCommonControls") {binding.id=ApiId::InitCommonControls;binding.argument_bytes=0;}
+        else if (library=="user32.dll" && symbol.name=="GetDesktopWindow") {binding.id=ApiId::GetDesktopWindow;binding.argument_bytes=0;}
+        else if (library=="user32.dll" && symbol.name=="GetActiveWindow") {binding.id=ApiId::GetActiveWindow;binding.argument_bytes=0;}
+        else if (library=="user32.dll" && symbol.name=="GetForegroundWindow") {binding.id=ApiId::GetForegroundWindow;binding.argument_bytes=0;}
+        else if (library=="user32.dll" && symbol.name=="IsWindow") {binding.id=ApiId::IsWindow;binding.argument_bytes=4;}
+        else if (library=="user32.dll" && symbol.name=="GetWindowThreadProcessId") {binding.id=ApiId::GetWindowThreadProcessId;binding.argument_bytes=8;}
+        else if (library=="user32.dll" && symbol.name=="GetKeyState") {binding.id=ApiId::GetKeyState;binding.argument_bytes=4;}
+        else if (library=="user32.dll" && symbol.name=="GetAsyncKeyState") {binding.id=ApiId::GetAsyncKeyState;binding.argument_bytes=4;}
+        else if (library=="user32.dll" && symbol.name=="GetCursorPos") {binding.id=ApiId::GetCursorPos;binding.argument_bytes=4;}
+        else if (library=="user32.dll" && symbol.name=="SetCursorPos") {binding.id=ApiId::SetCursorPos;binding.argument_bytes=8;}
+        else if (library=="user32.dll" && symbol.name=="GetDoubleClickTime") {binding.id=ApiId::GetDoubleClickTime;binding.argument_bytes=0;}
         else if (library=="advapi32.dll" && symbol.name=="RegOpenKeyExW") {binding.id=ApiId::RegOpenKeyExW;binding.argument_bytes=20;}
         else if (library=="advapi32.dll" && symbol.name=="RegQueryValueExW") {binding.id=ApiId::RegQueryValueExW;binding.argument_bytes=24;}
         else if (library=="advapi32.dll" && symbol.name=="RegCloseKey") {binding.id=ApiId::RegCloseKey;binding.argument_bytes=4;}

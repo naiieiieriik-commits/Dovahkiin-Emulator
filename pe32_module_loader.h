@@ -205,6 +205,21 @@ public:
             throw;
         }
     }
+    uint32_t resolve_import(const ImportSymbol& symbol) {
+        const bool outer=transaction_.empty();
+        try {
+            Module& loaded=load_internal(symbol.library);
+            const uint32_t result=resolve_export(loaded,symbol.name,symbol.ordinal,
+                                                 symbol.by_ordinal,0);
+            if(!result) throw std::runtime_error("No se encontró exportación "+symbol.library+"!"+
+                (symbol.by_ordinal?("#"+std::to_string(symbol.ordinal)):symbol.name));
+            if(outer) commit();
+            return result;
+        } catch(...) {
+            if(outer) rollback();
+            throw;
+        }
+    }
     uint32_t resolve(const std::string& module,const std::string& name) {
         const bool outer=transaction_.empty();
         try {

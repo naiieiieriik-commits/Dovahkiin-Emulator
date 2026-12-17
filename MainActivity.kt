@@ -476,10 +476,10 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                             }
                         }
                         val hash = digest.digest().joinToString("") { "%02x".format(it) }
-                        "Exportación terminada.\nArchivo: setup.exe\nTamaño: \${entry.size} bytes\nSHA-256: $hash\n\nEl archivo se copió sin ejecutar el instalador ni modificar el ISO. Compártelo aquí como archivo adjunto para analizar su versión y estructura."
+                        "Exportación terminada.\nArchivo: setup.exe\nTamaño: ${entry.size} bytes\nSHA-256: $hash\n\nEl archivo se copió sin ejecutar el instalador ni modificar el ISO. Compártelo aquí como archivo adjunto para analizar su versión y estructura."
                     }
                 } catch (e: Exception) {
-                    "No se pudo exportar setup.exe: \${e.message ?: "error desconocido"}"
+                    "No se pudo exportar setup.exe: ${e.message ?: "error desconocido"}"
                 }
                 runOnUiThread { report.text = output }
             }.start()

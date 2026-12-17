@@ -165,8 +165,8 @@ private:
     void commit() {
         if(register_) for(const std::string& key:transaction_) {
             const Module& module=modules_.at(key);
-            register_(module.path,module.base,module.image.metadata.entry_rva,module.image.metadata.size_of_image);
             registered_.push_back(key);
+            register_(module.path,module.base,module.image.metadata.entry_rva,module.image.metadata.size_of_image);
         }
         transaction_.clear();
         registered_.clear();
@@ -210,7 +210,7 @@ public:
         try {
             Module& loaded=load_internal(module);
             uint32_t result=resolve_export(loaded,name,0,false,0);
-            if(outer) transaction_.clear();
+            if(outer) commit();
             return result;
         } catch(...) {
             if(outer) rollback();

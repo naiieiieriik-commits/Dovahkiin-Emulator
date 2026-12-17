@@ -17,6 +17,7 @@ public:
     using FileReader = std::function<std::vector<uint8_t>(const std::string&)>;
     using BuiltinResolver = std::function<uint32_t(const ImportSymbol&)>;
     using ModuleRegistrar = std::function<void(const std::string&,uint32_t,uint32_t,uint32_t)>;
+    using ModuleUnregistrar = std::function<void(const std::string&,uint32_t)>;
 
     struct Module {
         enum State { Loading, Loaded } state=Loading;
@@ -31,6 +32,8 @@ private:
     FileReader read_file_;
     BuiltinResolver builtin_;
     ModuleRegistrar register_;
+    ModuleUnregistrar unregister_;
+    std::vector<std::string> registered_;
     std::map<std::string,Module> modules_;
     std::vector<std::string> transaction_;
     std::set<std::string> resolving_;
@@ -112,8 +115,6 @@ private:
                 current.image.memory[symbol.iat_rva+3u]=uint8_t(address>>24);
             }
             current.state=Module::Loaded;
-            if(register_) register_(current.path,current.base,current.image.metadata.entry_rva,
-                                    current.image.metadata.size_of_image);
             return current;
         } catch(...) {
             auto it=modules_.find(key);
@@ -131,7 +132,8 @@ private:
         const std::string token=module.name+"!"+(by_ordinal?("#"+std::to_string(ordinal)):name);
         if(!resolving_.insert(token).second)
             throw std::runtime_error("Ciclo de forwarders PE32 detectado: "+token);
-        const size_t dot=symbol->forwarder.find('.');
+        const size_t dll_dot=symbol->forwarder.find(".dll.");
+        const size_t dot=dll_dot==std::string::npos?symbol->forwarder.find('.'):dll_dot+4u;
         if(dot==std::string::npos || dot==0 || dot+1>=symbol->forwarder.size()) {
             resolving_.erase(token);
             throw std::runtime_error("Forwarder PE32 mal formado: "+symbol->forwarder);
@@ -160,7 +162,21 @@ private:
         resolving_.erase(token);
         return result;
     }
+    void commit() {
+        if(register_) for(const std::string& key:transaction_) {
+            const Module& module=modules_.at(key);
+            register_(module.path,module.base,module.image.metadata.entry_rva,module.image.metadata.size_of_image);
+            registered_.push_back(key);
+        }
+        transaction_.clear();
+        registered_.clear();
+    }
     void rollback() {
+        for(auto it=registered_.rbegin();it!=registered_.rend();++it) {
+            auto found=modules_.find(*it);
+            if(found!=modules_.end() && unregister_) { try { unregister_(found->second.path,found->second.base); } catch(...) {} }
+        }
+        registered_.clear();
         for(auto it=transaction_.rbegin();it!=transaction_.rend();++it) {
             auto found=modules_.find(*it);
             if(found!=modules_.end()) {
@@ -174,15 +190,15 @@ private:
 
 public:
     ModuleLoader(GuestAddressSpace& guest,FileReader reader,
-                 BuiltinResolver builtin={},ModuleRegistrar registrar={})
+                 BuiltinResolver builtin={},ModuleRegistrar registrar={},ModuleUnregistrar unregistrar={})
         : guest_(guest),read_file_(std::move(reader)),builtin_(std::move(builtin)),
-          register_(std::move(registrar)) {}
+          register_(std::move(registrar)),unregister_(std::move(unregistrar)) {}
 
     const Module& load(const std::string& name) {
         const bool outer=transaction_.empty();
         try {
             Module& result=load_internal(name);
-            if(outer) transaction_.clear();
+            if(outer) commit();
             return result;
         } catch(...) {
             if(outer) rollback();

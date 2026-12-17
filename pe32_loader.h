@@ -177,6 +177,36 @@ static std::vector<ImportSymbol> parse_imports(const LoadedImage& image) {
     if (!terminated) throw std::runtime_error("Directorio de importaciones sin descriptor nulo");
     return result;
 }
+
+struct ExportSymbol { std::string name; uint16_t ordinal=0; uint32_t rva=0; bool forwarded=false; std::string forwarder; };
+static std::vector<ExportSymbol> parse_exports(const LoadedImage& image) {
+ std::vector<ExportSymbol> out; const uint32_t dir=image.metadata.export_rva,size=image.metadata.export_size;
+ if(!dir||!size)return out; if(size<40)throw std::runtime_error("Directorio de exportaciones PE32 demasiado pequeño");
+ const uint32_t base=image_u32(image,dir+16),fc=image_u32(image,dir+20),nc=image_u32(image,dir+24),fa=image_u32(image,dir+28),na=image_u32(image,dir+32),oa=image_u32(image,dir+36);
+ if(fc>100000u||nc>fc)throw std::runtime_error("Cantidad de exportaciones PE32 no válida");
+ auto fits=[&](uint32_t r,uint32_t n,uint32_t w){return r<image.memory.size()&&uint64_t(r)+uint64_t(n)*w<=image.memory.size();};
+ if(fc&&!fits(fa,fc,4))throw std::runtime_error("Tabla de funciones exportadas fuera de imagen");
+ if(nc&&(!fits(na,nc,4)||!fits(oa,nc,2)))throw std::runtime_error("Tablas de nombres exportados fuera de imagen");
+ std::vector<std::string> by_index(fc);
+ for(uint32_t i=0;i<nc;i++){uint32_t nr=image_u32(image,na+i*4u);uint16_t ix=u16(image.memory,oa+i*2u);if(ix>=fc)throw std::runtime_error("Índice ordinal de exportación fuera de rango");by_index[ix]=image_string(image,nr);}
+ for(uint32_t i=0;i<fc;i++){uint32_t r=image_u32(image,fa+i*4u);if(!r)continue;if(uint64_t(base)+i>0xFFFFu)throw std::runtime_error("Ordinal exportado excede 16 bits");ExportSymbol e;e.name=by_index[i];e.ordinal=uint16_t(base+i);e.rva=r;
+  if(r>=dir&&uint64_t(r)<uint64_t(dir)+size){e.forwarded=true;e.forwarder=image_string(image,r);if(e.forwarder.empty()||e.forwarder.find('.')==std::string::npos)throw std::runtime_error("Reenvío de exportación PE32 no válido");}
+  else if(r>=image.memory.size())throw std::runtime_error("RVA de función exportada fuera de imagen");out.push_back(std::move(e));}
+ return out;
+}
+static const ExportSymbol* find_export(const std::vector<ExportSymbol>& exports,const std::string& name,uint16_t ordinal,bool by_ordinal){
+ for(const auto& e:exports)if(by_ordinal?e.ordinal==ordinal:e.name==name)return &e;return nullptr;
+}
+static bool self_test_exports(){
+ try{LoadedImage im;im.metadata.size_of_image=0x1000;im.metadata.export_rva=0x100;im.metadata.export_size=0x100;im.memory.assign(0x1000,0);
+ auto put=[&](uint32_t p,uint32_t v){for(uint32_t i=0;i<4;i++)im.memory[p+i]=uint8_t(v>>(i*8));};
+ auto str=[&](uint32_t p,const char*s){while(*s)im.memory[p++]=uint8_t(*s++);im.memory[p]=0;};
+ put(0x110,1);put(0x114,2);put(0x118,1);put(0x11C,0x180);put(0x120,0x188);put(0x124,0x18C);put(0x180,0x300);put(0x184,0x140);put(0x188,0x190);im.memory[0x18C]=0;str(0x190,"TestFunction");str(0x140,"KERNEL32.Sleep");
+ auto ex=parse_exports(im);auto n=find_export(ex,"TestFunction",0,false);auto o=find_export(ex,"",2,true);
+ return ex.size()==2&&n&&n->rva==0x300&&o&&o->forwarded&&o->forwarder=="KERNEL32.Sleep";
+ }catch(...){return false;}
+}
+
 enum class ApiId { InterlockedExchange, InterlockedCompareExchange, MsvcrtMemcpy, MsvcrtMemmove, MsvcrtMemset, MsvcrtMemcmp, MsvcrtStrlen, MsvcrtStrcpy, MsvcrtStrcmp, MsvcrtMalloc, MsvcrtCalloc, MsvcrtRealloc, MsvcrtFree, GetTickCount, GetCurrentProcessId, GetCurrentThreadId, GetLastError, SetLastError, ExitProcess, VirtualAlloc, VirtualFree, CreateFileA, ReadFile, WriteFile, CloseHandle, SetFilePointer, GetFileSize, DeleteFileA, GetFileAttributesA, CreateDirectoryA, RemoveDirectoryA, MoveFileA, CopyFileA, FindFirstFileA, FindNextFileA, FindClose, SetEndOfFile, FlushFileBuffers, GetProcessHeap, HeapAlloc, HeapFree, HeapSize, GetCurrentDirectoryA, SetCurrentDirectoryA, GetEnvironmentVariableA, SetEnvironmentVariableA, GetCommandLineA, GetCommandLineW, GetEnvironmentStringsA, GetEnvironmentStringsW, FreeEnvironmentStringsA, FreeEnvironmentStringsW, GetModuleFileNameA, GetModuleHandleA, GetFileType, GetFileSizeEx, GetFullPathNameA, Sleep, QueryPerformanceCounter, QueryPerformanceFrequency, GetTickCount64, GetSystemTimeAsFileTime, IsDebuggerPresent, GetCurrentProcess, GetCurrentThread, GetSystemInfo, GetNativeSystemInfo, GetProcessId, GetThreadId, GetExitCodeProcess, GetExitCodeThread, CreateEventA, CreateEventW, SetEvent, ResetEvent, CreateMutexA, CreateMutexW, ReleaseMutex, CreateSemaphoreA, CreateSemaphoreW, ReleaseSemaphore, WaitForSingleObject, WaitForMultipleObjects, GetVersion, GetACP, GetOEMCP, GetUserDefaultLCID, GetSystemDefaultLCID, GetUserDefaultLangID, GetSystemDefaultLangID, GetConsoleCP, GetConsoleOutputCP, IsProcessorFeaturePresent, FormatMessageW, LocalFree, CreateHardLinkW, LoadLibraryA, GetProcAddress, FreeLibrary, GetLongPathNameW, GetDiskFreeSpaceExW, GetUserDefaultUILanguage, SetDllDirectoryW, SetSearchPathMode, SetProcessDEPPolicy, Wow64DisableWow64FsRedirection, Wow64RevertWow64FsRedirection, GetCPInfo, RegOpenKeyExW, RegQueryValueExW, RegCloseKey, OpenProcessToken, LookupPrivilegeValueW, AdjustTokenPrivileges, InitCommonControls, GetDesktopWindow, GetActiveWindow, GetForegroundWindow, IsWindow, GetWindowThreadProcessId, GetKeyState, GetAsyncKeyState, GetCursorPos, SetCursorPos, GetDoubleClickTime, CreateFileW, DeleteFileW, GetFileAttributesW, CreateDirectoryW, RemoveDirectoryW, GetCurrentDirectoryW, SetCurrentDirectoryW, GetEnvironmentVariableW, SetEnvironmentVariableW, GetModuleFileNameW, GetFullPathNameW, LoadLibraryW, GetModuleHandleW };
 struct ApiBinding {
     ApiId id;

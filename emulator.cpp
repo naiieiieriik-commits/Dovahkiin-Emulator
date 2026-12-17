@@ -10,6 +10,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include "pe32_loader.h"
+#include "win32_process_environment.h"
 #include "pe64_loader.h"
 #include "aarch64_backend.h"
 #include "aarch64_jit.h"
@@ -1362,6 +1363,9 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
   guest.map_image(image);
   guest.map(0x70000000u,std::vector<uint8_t>(0x00100000u,0));
   guest.map(0x7FFE0000u,std::vector<uint8_t>(0x00010000u,0));
+  const auto process_environment=win32env::initialize(
+      guest,image.metadata.image_base,"C:\\Game\\selected.exe",
+      "\"C:\\Game\\selected.exe\"","C:\\Game");
   Cpu cpu;
   cpu.jni_env=env;cpu.activity=thiz;
   cpu.guest=&guest;
@@ -1380,6 +1384,8 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
   cpu.module_path="C:\\Game\\selected.exe";
   cpu.command_line="\"C:\\Game\\selected.exe\"";
   cpu.current_directory="C:\\Game";
+  cpu.process_data_ready=true;
+  (void)process_environment;
   const uint32_t budget=1000000u;
   const uint32_t executed=run(cpu,budget);
   std::ostringstream out;

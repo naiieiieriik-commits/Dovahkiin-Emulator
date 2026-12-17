@@ -43,6 +43,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
     private external fun nativeInspectPe(data: ByteArray): String
     private external fun nativeTryRunPe(data: ByteArray): String
     private external fun nativeTestGameFileBridge(relativePath: String): String
+    private external fun nativeTestDllLoader(relativePath: String): String
     private var peReportView: TextView? = null
     private lateinit var peRunButton: Button
     private var selectedPeBytes: ByteArray? = null
@@ -291,6 +292,31 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             }
         }
 
+        val dllLoaderButton = Button(this).apply {
+            text = "Probar cargador real de DLL de Oblivion"
+            setOnClickListener {
+                isEnabled = false
+                val exePath = synchronized(gameFileUris) {
+                    gameFileUris.keys.firstOrNull { it.endsWith("oblivion.exe") }
+                        ?: gameFileUris.keys.firstOrNull { it.endsWith(".exe") }
+                }
+                if (exePath == null) {
+                    peReportView?.text = "No se encontró EXE. Selecciona primero la carpeta de instalación de Oblivion."
+                    isEnabled = true
+                } else {
+                    peReportView?.text = "Leyendo EXE y cargando dependencias DLL mediante SAF..."
+                    Thread {
+                        val output = try { nativeTestDllLoader(exePath) }
+                        catch (e: Exception) { "Prueba de cargador DLL: ${e.message ?: "error desconocido"}" }
+                        runOnUiThread {
+                            peReportView?.text = output
+                            isEnabled = true
+                        }
+                    }.start()
+                }
+            }
+        }
+
         peRunButton = Button(this).apply {
             text = "Intentar arranque x86-32 limitado"
             isEnabled = false
@@ -353,6 +379,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         layout.addView(isoButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(folderButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(bridgeTestButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        layout.addView(dllLoaderButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(peRunButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(peReportView)
         layout.addView(copyButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))

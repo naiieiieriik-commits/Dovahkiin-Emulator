@@ -12,6 +12,10 @@ static constexpr uint32_t PEB_ADDRESS=0x7FFD0000u;
 static constexpr uint32_t TEB_ADDRESS=0x7FFD1000u;
 static constexpr uint32_t PARAMETERS_ADDRESS=0x7FFD2000u;
 static constexpr uint32_t STRINGS_ADDRESS=0x7FFD3000u;
+// Minimal x86 loader data for the main executable. DLL image mapping and
+// FS:[0x30] access are separate runtime stages and are not implied here.
+static constexpr uint32_t LDR_DATA_ADDRESS=0x7FFC0000u;
+static constexpr uint32_t MAIN_LDR_ENTRY_ADDRESS=0x7FFC1000u;
 
 struct ProcessEnvironment {
     uint32_t peb=PEB_ADDRESS;
@@ -63,11 +67,14 @@ inline void write_unicode_string(pe32::GuestAddressSpace& guest,uint32_t descrip
 // runtime work and are deliberately not claimed as implemented here.
 inline ProcessEnvironment initialize(pe32::GuestAddressSpace& guest,uint32_t image_base,
                                      const std::string& image_path,const std::string& command_line,
-                                     const std::string& current_directory) {
+                                     const std::string& current_directory,
+                                     uint32_t image_entry_rva=0,uint32_t image_size=0) {
     guest.map(PEB_ADDRESS,std::vector<uint8_t>(0x1000u,0));
     guest.map(TEB_ADDRESS,std::vector<uint8_t>(0x1000u,0));
     guest.map(PARAMETERS_ADDRESS,std::vector<uint8_t>(0x1000u,0));
     guest.map(STRINGS_ADDRESS,std::vector<uint8_t>(0x8000u,0));
+    guest.map(LDR_DATA_ADDRESS,std::vector<uint8_t>(0x1000u,0));
+    guest.map(MAIN_LDR_ENTRY_ADDRESS,std::vector<uint8_t>(0x1000u,0));
 
     // TEB: NtTib.Self and ProcessEnvironmentBlock.
     guest.write32(TEB_ADDRESS+0x18u,TEB_ADDRESS);
@@ -77,6 +84,25 @@ inline ProcessEnvironment initialize(pe32::GuestAddressSpace& guest,uint32_t ima
     guest.write8(PEB_ADDRESS+0x02u,0);
     guest.write32(PEB_ADDRESS+0x08u,image_base);
     guest.write32(PEB_ADDRESS+0x10u,PARAMETERS_ADDRESS);
+
+    // PEB.Ldr -> PEB_LDR_DATA. The load-order list contains the main EXE.
+    // x86 LIST_ENTRY is a pair of 32-bit Flink/Blink pointers.
+    guest.write32(PEB_ADDRESS+0x0Cu,LDR_DATA_ADDRESS);
+    guest.write32(LDR_DATA_ADDRESS+0x00u,0x24u);
+    guest.write8(LDR_DATA_ADDRESS+0x04u,1u);
+    guest.write32(LDR_DATA_ADDRESS+0x0Cu,MAIN_LDR_ENTRY_ADDRESS);
+    guest.write32(LDR_DATA_ADDRESS+0x10u,MAIN_LDR_ENTRY_ADDRESS);
+    guest.write32(MAIN_LDR_ENTRY_ADDRESS+0x00u,LDR_DATA_ADDRESS+0x0Cu);
+    guest.write32(MAIN_LDR_ENTRY_ADDRESS+0x04u,LDR_DATA_ADDRESS+0x0Cu);
+    guest.write32(MAIN_LDR_ENTRY_ADDRESS+0x18u,image_base);
+    guest.write32(MAIN_LDR_ENTRY_ADDRESS+0x1Cu,image_entry_rva?image_base+image_entry_rva:0u);
+    guest.write32(MAIN_LDR_ENTRY_ADDRESS+0x20u,image_size);
+    const uint32_t full_name_buffer=STRINGS_ADDRESS+0x7000u;
+    const uint32_t base_name_buffer=STRINGS_ADDRESS+0x7800u;
+    write_unicode_string(guest,MAIN_LDR_ENTRY_ADDRESS+0x24u,full_name_buffer,image_path);
+    const size_t slash=image_path.find_last_of("\\\\/");
+    const std::string base_name=slash==std::string::npos?image_path:image_path.substr(slash+1u);
+    write_unicode_string(guest,MAIN_LDR_ENTRY_ADDRESS+0x2Cu,base_name_buffer,base_name);
 
     // RTL_USER_PROCESS_PARAMETERS (x86): CurrentDirectory, ImagePathName,
     // CommandLine and Environment. The UNICODE_STRING descriptors are inline.

@@ -506,7 +506,14 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                                                         append("Bloques zlb localizados: ${installer.zlbCount} · archivos de datos externos: ${installer.externalSliceCount}\n")
                                                         append("Loader antiguo Inno: ${installer.hasLegacyLoaderMagic}\n")
                                                         if (installer.zlbOffsets.isNotEmpty()) append("Primeros offsets zlb: ${installer.zlbOffsets.joinToString { "0x${it.toString(16)}" }}\n")
-                                                        append("Nota: detección estructural; aún no descomprime ni extrae archivos.\n")
+                                                        val packageReport = reader.inspectInnoPackage(selectedIsoEntries)
+                                                        append("PAQUETES EXTERNOS setup-N.bin: ${packageReport.slices.size}\n")
+                                                        append("Tamaño total de paquetes: ${packageReport.totalBytes / (1024L * 1024L)} MB\n")
+                                                        packageReport.slices.forEach { slice ->
+                                                            append("  ${slice.name}: ${slice.size / (1024L * 1024L)} MB · firma ${slice.signature} · ${if (slice.valid) "válida" else "no reconocida"}\n")
+                                                        }
+                                                        if (packageReport.missingNumbers.isNotEmpty()) append("FALTAN PAQUETES: ${packageReport.missingNumbers.joinToString()}\n")
+                                                        append("Nota: se verificaron las cabeceras de los paquetes sin cargarlos completos en RAM. La descompresión del contenido todavía no está implementada.\n")
                                                     }
                                                     append("DLL importadas: ${imports.dllCount} · símbolos: ${imports.symbolCount}\n")
                                                     append("Memoria usada para análisis: bloques pequeños; EXE completo no cargado.\n\n")

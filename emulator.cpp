@@ -933,7 +933,7 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
                          ((raw_path[0]>='A'&&raw_path[0]<='Z') ||
                           (raw_path[0]>='a'&&raw_path[0]<='z')) &&
                          raw_path[1]==':') ||
-                        (!raw_path.empty() && (raw_path[0]=='\\\\' || raw_path[0]=='/'));
+                        (!raw_path.empty() && (raw_path[0]=='\\' || raw_path[0]=='/'));
                     std::string path;
                     try { path=canonical_virtual_path(raw_path); } catch(...) { path=canonical_game_path(raw_path); }
                     uint32_t access=arg(1),disposition=arg(4);

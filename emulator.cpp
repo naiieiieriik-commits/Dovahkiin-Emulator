@@ -1752,7 +1752,7 @@ bool winApiOk=win_cpu.halted&&qpf==10000000ull&&qpc>=1250000ull&&qpc<1250010ull&
   {pe32::ApiId::GetDoubleClickTime,0x7FFE0950u,0,"GetDoubleClickTime"},
   {pe32::ApiId::GetKeyState,0x7FFE0960u,4,"GetKeyState"}
  };
- pe32::GuestAddressSpace user32_space;user32_space.map(0x60016000u,std::vector<uint8_t>(0x1000,0));user32_space.map(0x70000000u,std::vector<uint8_t>(0x10000,0));user32_space.map(0x71000000u,std::vector<uint8_t>(0x100,0));
+ pe32::GuestAddressSpace user32_space;user32_space.map(0x70000000u,std::vector<uint8_t>(0x10000,0));user32_space.map(0x71000000u,std::vector<uint8_t>(0x100,0));
  std::vector<uint8_t> user32_code;
  auto u32emit32=[&](uint32_t v){for(int k=0;k<4;k++)user32_code.push_back(uint8_t(v>>(8*k)));};
  auto u32push=[&](uint32_t v){user32_code.push_back(0x68);u32emit32(v);};

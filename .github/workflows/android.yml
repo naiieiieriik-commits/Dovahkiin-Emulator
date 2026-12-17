@@ -1,7 +1,7 @@
 name: Build Dovahkiin Emulator APK
 on:
   push:
-    branches: [ main ]
+    branches: [ main, investigacion-inno-setup ]
   workflow_dispatch:
 concurrency:
   group: android-debug-${{ github.ref }}
@@ -69,6 +69,6 @@ jobs:
         run: gradle -I /tmp/dovahkiin-jvm-target.gradle -p "$PROJECT_DIR" assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: dovahkiin-emulator-v8.7-dll-loader-debug
+          name: dovahkiin-emulator-v8.7-inno-analysis-debug
           path: /tmp/dovahkiin-source/**/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error

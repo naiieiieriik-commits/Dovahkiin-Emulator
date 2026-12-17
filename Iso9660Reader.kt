@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import java.io.FileInputStream
+import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.channels.FileChannel
@@ -48,6 +49,28 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         val results = ArrayList<Entry>()
         walk(root, "", 0, HashSet(), results)
         return results.sortedBy { it.path.lowercase() }
+    }
+
+    /**
+     * Streams one ISO file to a caller-owned destination in bounded chunks.
+     * This avoids allocating the complete CAB/MSI/game archive in memory.
+     * The caller owns and closes the OutputStream.
+     */
+    fun copyEntryTo(entry: Entry, output: OutputStream, maximumBytes: Long = 4L * 1024L * 1024L * 1024L) {
+        if (entry.isDirectory) throw IllegalArgumentException("No se puede extraer un directorio como archivo.")
+        if (entry.size < 0L || entry.size > maximumBytes) {
+            throw IllegalArgumentException("El archivo supera el límite de extracción configurado.")
+        }
+        val chunkSize = 1024 * 1024
+        var offset = 0L
+        while (offset < entry.size) {
+            val count = minOf(chunkSize.toLong(), entry.size - offset).toInt()
+            val chunk = readEntryBytes(entry, offset, count)
+            if (chunk.size != count) throw IllegalStateException("Lectura ISO incompleta durante la extracción.")
+            output.write(chunk)
+            offset += count.toLong()
+        }
+        output.flush()
     }
 
     /** Identifies PE headers by ISO offset without loading the executable. */

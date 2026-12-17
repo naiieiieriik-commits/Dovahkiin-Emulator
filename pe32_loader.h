@@ -17,6 +17,7 @@ struct Image {
     uint32_t export_rva=0, export_size=0;
     uint32_t import_rva=0, import_size=0, reloc_rva=0, reloc_size=0;
     uint16_t section_count=0;
+    bool is_dll=false;
     std::vector<Section> sections;
 };
 static uint16_t u16(const std::vector<uint8_t>& b, size_t p) {
@@ -35,11 +36,12 @@ static Image parse(const std::vector<uint8_t>& b) {
     size_t coff=size_t(nt)+4;
     if (u16(b,coff)!=0x014c) throw std::runtime_error("No es ejecutable x86 de 32 bits (I386)");
     uint16_t count=u16(b,coff+2), opt_size=u16(b,coff+16);
+    const uint16_t file_characteristics=u16(b,coff+18);
     if (count==0 || count>96) throw std::runtime_error("Número de secciones PE no válido");
     size_t opt=coff+20;
     if (opt_size<96 || opt>b.size() || b.size()-opt<opt_size) throw std::runtime_error("Cabecera opcional PE32 incompleta");
     if (u16(b,opt)!=0x010b) throw std::runtime_error("Formato opcional no es PE32");
-    Image out; out.section_count=count;
+    Image out; out.section_count=count; out.is_dll=(file_characteristics&0x2000u)!=0;
     out.entry_rva=u32(b,opt+16); out.image_base=u32(b,opt+28);
     out.size_of_image=u32(b,opt+56); out.size_of_headers=u32(b,opt+60);
     const uint32_t directory_count=u32(b,opt+92);
@@ -72,7 +74,7 @@ static Image parse(const std::vector<uint8_t>& b) {
         throw std::runtime_error("ImageBase + SizeOfImage desborda el espacio x86-32");
     size_t table=opt+opt_size;
     if (table>b.size() || size_t(count)>(b.size()-table)/40) throw std::runtime_error("Tabla de secciones truncada");
-    bool entry_in_executable=false;
+    bool entry_in_executable=(out.is_dll && out.entry_rva==0);
     std::vector<std::pair<uint32_t,uint32_t>> virtual_ranges;
     for (uint16_t i=0;i<count;i++) {
         size_t p=table+size_t(i)*40; Section s;

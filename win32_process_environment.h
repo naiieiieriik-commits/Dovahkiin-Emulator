@@ -19,6 +19,8 @@ struct ProcessEnvironment {
     uint32_t parameters=PARAMETERS_ADDRESS;
     uint32_t environment=0;
     uint32_t command_line_ansi=0;
+    uint32_t command_line_wide=0;
+    uint32_t environment_ansi=0;
 };
 
 inline std::vector<uint8_t> utf16_ascii(const std::string& value) {
@@ -65,7 +67,7 @@ inline ProcessEnvironment initialize(pe32::GuestAddressSpace& guest,uint32_t ima
     guest.map(PEB_ADDRESS,std::vector<uint8_t>(0x1000u,0));
     guest.map(TEB_ADDRESS,std::vector<uint8_t>(0x1000u,0));
     guest.map(PARAMETERS_ADDRESS,std::vector<uint8_t>(0x1000u,0));
-    guest.map(STRINGS_ADDRESS,std::vector<uint8_t>(0x5000u,0));
+    guest.map(STRINGS_ADDRESS,std::vector<uint8_t>(0x8000u,0));
 
     // TEB: NtTib.Self and ProcessEnvironmentBlock.
     guest.write32(TEB_ADDRESS+0x18u,TEB_ADDRESS);
@@ -86,11 +88,30 @@ inline ProcessEnvironment initialize(pe32::GuestAddressSpace& guest,uint32_t ima
     write_unicode_string(guest,PARAMETERS_ADDRESS+0x38u,image,image_path);
     write_unicode_string(guest,PARAMETERS_ADDRESS+0x40u,command,command_line);
     guest.write32(PARAMETERS_ADDRESS+0x48u,env);
-    // Minimal double-NUL UTF-16 environment block.
-    guest.write8(env,0); guest.write8(env+1u,0);
-    // GetCommandLineA returns an ANSI pointer, not the PEB address.
+    // Minimal double-NUL environment blocks in ANSI and UTF-16.
+    const uint32_t environment_ansi=STRINGS_ADDRESS+0x6000u;
+    const std::string env_a="PATH=C:\\Game";
+    const std::string env_a2="TEMP=C:\\Temp";
+    uint32_t ac=environment_ansi;
+    for(const std::string* item : {&env_a,&env_a2}) {
+        for(unsigned char ch:*item) guest.write8(ac++,ch);
+        guest.write8(ac++,0);
+    }
+    guest.write8(ac,0);
+    uint32_t wc=env;
+    const std::string env_w="PATH=C:\\Game";
+    const std::string env_w2="TEMP=C:\\Temp";
+    for(const std::string* item : {&env_w,&env_w2}) {
+        for(unsigned char ch:*item) {write_u16(guest,wc,uint16_t(ch));wc+=2u;}
+        write_u16(guest,wc,0);wc+=2u;
+    }
+    write_u16(guest,wc,0);
+    // ANSI and UTF-16 command-line pointers are distinct and stable.
     const uint32_t command_ansi=STRINGS_ADDRESS+0x4000u;
+    const uint32_t command_wide=STRINGS_ADDRESS+0x5000u;
     write_ansi_string(guest,command_ansi,command_line);
-    return {PEB_ADDRESS,TEB_ADDRESS,PARAMETERS_ADDRESS,env,command_ansi};
+    const auto command_bytes=utf16_ascii(command_line);
+    for(size_t i=0;i<command_bytes.size();++i) guest.write8(command_wide+uint32_t(i),command_bytes[i]);
+    return {PEB_ADDRESS,TEB_ADDRESS,PARAMETERS_ADDRESS,env,command_ansi,command_wide,environment_ansi};
 }
 } // namespace win32env

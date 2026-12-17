@@ -78,6 +78,7 @@ private:
         std::vector<uint8_t> file=read_file_(key);
         if(file.empty()) throw std::runtime_error("No se encontró o no se pudo leer la DLL: "+key);
         LoadedImage image=map_image(file);
+        if(!image.metadata.is_dll) throw std::runtime_error("El módulo solicitado no tiene IMAGE_FILE_DLL: "+key);
         const uint32_t base=reserve_base(image.metadata.image_base,image.metadata.size_of_image);
         bool mapped=true;
         try {
@@ -242,7 +243,7 @@ public:
         auto w32=[&](size_t p,uint32_t v){for(unsigned i=0;i<4;i++)b[p+i]=uint8_t(v>>(i*8));};
         auto str=[&](size_t p,const char* v){while(*v)b[p++]=uint8_t(*v++);b[p]=0;};
         b[0]='M';b[1]='Z';w32(0x3c,0x80);w32(0x80,0x00004550);
-        w16(0x84,0x014c);w16(0x86,1);w16(0x94,0x00e0);
+        w16(0x84,0x014c);w16(0x86,1);w16(0x94,0x00e0);w16(0x96,is_dll?0x2000u:0u);
         const size_t o=0x98;w16(o,0x010b);w32(o+16,0x1000);w32(o+28,image_base);
         w32(o+32,0x1000);w32(o+36,0x200);w32(o+56,0x2000);w32(o+60,0x200);
         w32(o+92,16);
@@ -263,7 +264,6 @@ public:
             str(0x380,"dep.dll");
             if(!ordinal_import){w16(0x390,0);str(0x392,"Func");}
         }
-        (void)is_dll;
         return b;
     }
     static bool self_test_named_and_ordinal_imports() {
@@ -271,7 +271,7 @@ public:
             try {
                 GuestAddressSpace guest;
                 const auto dependency=make_test_pe(true,true,false,false,0x61000000u);
-                const auto application=make_test_pe(false,false,true,ordinal,0x62000000u);
+                const auto application=make_test_pe(true,false,true,ordinal,0x62000000u);
                 ModuleLoader loader(guest,[&](const std::string& name)->std::vector<uint8_t>{
                     if(name=="dep.dll") return dependency;
                     if(name=="app.dll") return application;
@@ -289,7 +289,7 @@ public:
     static bool self_test_nested_rollback() {
         try {
             GuestAddressSpace guest;
-            const auto application=make_test_pe(false,false,true,false,0x62000000u);
+            const auto application=make_test_pe(true,false,true,false,0x62000000u);
             ModuleLoader loader(guest,[&](const std::string& name)->std::vector<uint8_t>{
                 if(name=="app.dll") return application;
                 return {};

@@ -148,4 +148,79 @@ inline ProcessEnvironment initialize(pe32::GuestAddressSpace& guest,uint32_t ima
     for(size_t i=0;i<command_bytes.size();++i) guest.write8(command_wide+uint32_t(i),command_bytes[i]);
     return {PEB_ADDRESS,TEB_ADDRESS,PARAMETERS_ADDRESS,env,command_ansi,command_wide,environment_ansi};
 }
+
+inline void append_list_entry(pe32::GuestAddressSpace& guest,uint32_t head,uint32_t links) {
+    const uint32_t tail=guest.read32(head+4u);
+    if (!tail) throw std::runtime_error("Lista PEB sin inicializar");
+    guest.write32(links,head);
+    guest.write32(links+4u,tail);
+    guest.write32(tail,links);
+    guest.write32(head+4u,links);
+}
+inline std::string basename_windows(const std::string& path) {
+    const size_t slash=path.find_last_of("\\\\/");
+    return slash==std::string::npos?path:path.substr(slash+1u);
+}
+// Adds a mapped guest module to all three x86 PEB loader lists.
+// entry_address must identify a free 4-KiB guest page reserved by the caller.
+inline void append_module(pe32::GuestAddressSpace& guest,uint32_t entry_address,
+                          uint32_t image_base,uint32_t entry_rva,uint32_t image_size,
+                          const std::string& full_path) {
+    if (!image_base || !image_size || image_base>UINT32_MAX-image_size)
+        throw std::runtime_error("Imagen DLL no válida para el PEB");
+    guest.map(entry_address,std::vector<uint8_t>(0x1000u,0));
+    const std::string base_name=basename_windows(full_path);
+    const uint32_t full_buffer=entry_address+0x100u;
+    const uint32_t base_buffer=entry_address+0x500u;
+    write_unicode_string(guest,entry_address+0x24u,full_buffer,full_path);
+    write_unicode_string(guest,entry_address+0x2Cu,base_buffer,base_name);
+    guest.write32(entry_address+0x18u,image_base); // DllBase
+    guest.write32(entry_address+0x1Cu,entry_rva?image_base+entry_rva:0u); // EntryPoint
+    guest.write32(entry_address+0x20u,image_size); // SizeOfImage
+    append_list_entry(guest,LDR_DATA_ADDRESS+0x0Cu,entry_address+0x00u);
+    append_list_entry(guest,LDR_DATA_ADDRESS+0x14u,entry_address+0x08u);
+    append_list_entry(guest,LDR_DATA_ADDRESS+0x1Cu,entry_address+0x10u);
+}
+inline std::string read_unicode_ascii(const pe32::GuestAddressSpace& guest,uint32_t descriptor) {
+    const uint16_t length=uint16_t(guest.read8(descriptor)) |
+                          (uint16_t(guest.read8(descriptor+1u))<<8);
+    if ((length&1u) || length>0x400u) throw std::runtime_error("UNICODE_STRING PEB no válido");
+    const uint32_t buffer=guest.read32(descriptor+4u);
+    std::string result;
+    for(uint32_t i=0;i<length;i+=2u) {
+        const uint16_t ch=uint16_t(guest.read8(buffer+i)) |
+                          (uint16_t(guest.read8(buffer+i+1u))<<8);
+        if(ch>0x7Fu) throw std::runtime_error("Nombre PEB no ASCII en prueba");
+        result.push_back(char(ch));
+    }
+    return result;
+}
+inline bool self_test_module_list() {
+    try {
+        pe32::GuestAddressSpace guest;
+        initialize(guest,0x400000u,"C:\\Game\\Oblivion.exe",
+                   "\\\"C:\\Game\\Oblivion.exe\\\"","C:\\Game",0x1000u,0x2000u);
+        append_module(guest,0x7FFC2000u,0x77000000u,0x1000u,0x18000u,"C:\\Windows\\System32\\ntdll.dll");
+        append_module(guest,0x7FFC3000u,0x76000000u,0x2000u,0x90000u,"C:\\Windows\\System32\\kernel32.dll");
+        append_module(guest,0x7FFC4000u,0x75000000u,0x3000u,0x50000u,"C:\\Game\\d3dx9_27.dll");
+        if(guest.read32(TEB_ADDRESS+0x30u)!=PEB_ADDRESS) return false;
+        const uint32_t peb=guest.read32(TEB_ADDRESS+0x30u);
+        const uint32_t ldr=guest.read32(peb+0x0Cu);
+        const uint32_t head=ldr+0x14u;
+        uint32_t link=guest.read32(head);
+        const uint32_t expected_bases[]={0x400000u,0x77000000u,0x76000000u,0x75000000u};
+        const std::string expected_names[]={"Oblivion.exe","ntdll.dll","kernel32.dll","d3dx9_27.dll"};
+        size_t index=0;
+        while(link!=head) {
+            if(index>=4u) return false;
+            const uint32_t entry=link-0x08u; // InMemoryOrderLinks is at LDR_DATA_TABLE_ENTRY + 0x08.
+            if(guest.read32(entry+0x10u)!=expected_bases[index]) return false; // DllBase relative to links: +0x10.
+            if(read_unicode_ascii(guest,entry+0x24u)!=expected_names[index]) return false; // BaseDllName descriptor relative to links: +0x24.
+            link=guest.read32(link);
+            ++index;
+        }
+        return index==4u;
+    } catch(...) { return false; }
+}
+
 } // namespace win32env

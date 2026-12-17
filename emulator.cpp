@@ -926,6 +926,14 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
             case pe32::ApiId::CreateFileW: {
                 try {
                     std::string raw_path=(api.id==pe32::ApiId::CreateFileW)?guest_wide_string(c,arg(0)):guest_string(c,arg(0));
+                    // Relative paths belong to the isolated in-memory VFS. Only rooted
+                    // Windows paths are forwarded to the selected SAF game directory.
+                    const bool external_target =
+                        (raw_path.size()>=2 &&
+                         ((raw_path[0]>='A'&&raw_path[0]<='Z') ||
+                          (raw_path[0]>='a'&&raw_path[0]<='z')) &&
+                         raw_path[1]==':') ||
+                        (!raw_path.empty() && (raw_path[0]=='\\\\' || raw_path[0]=='/'));
                     std::string path;
                     try { path=canonical_virtual_path(raw_path); } catch(...) { path=canonical_game_path(raw_path); }
                     uint32_t access=arg(1),disposition=arg(4);
@@ -943,7 +951,7 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
                     if(disposition==5 && !exists) {c.r[EAX]=0xFFFFFFFFu;c.last_error=2;break;}
                     const bool create=(disposition==1 || disposition==2 || disposition==4) && !exists;
                     const bool truncate=(disposition==2 || disposition==5);
-                    if(external_exists || (create && !virtual_exists && !external_exists) || (truncate && external_exists)) {
+                    if(external_target && (external_exists || create || truncate)) {
                         if(!write && (create || truncate)) {c.r[EAX]=0xFFFFFFFFu;c.last_error=5;break;}
                         if(create || (truncate && external_exists)) {
                             if(!java_game_file_create(c,path,truncate)) {c.r[EAX]=0xFFFFFFFFu;c.last_error=5;break;}

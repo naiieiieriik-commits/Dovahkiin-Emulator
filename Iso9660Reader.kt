@@ -253,6 +253,12 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         return readEntryBytes(entry, 0, entry.size.toInt())
     }
 
+    /** Reads a bounded byte range from a scanned ISO entry for the native PE loader. */
+    fun readEntryRange(entry: Entry, offset: Long, length: Int): ByteArray {
+        if (length > 1024 * 1024) throw IllegalArgumentException("La lectura ISO por bloque no puede superar 1 MB.")
+        return readEntryBytes(entry, offset, length)
+    }
+
     private fun readEntryBytes(entry: Entry, offset: Long, length: Int): ByteArray {
         if (entry.isDirectory || offset < 0 || length < 0 || offset + length < offset || offset + length > entry.size)
             throw IllegalArgumentException("Lectura fuera de los límites del archivo ISO.")

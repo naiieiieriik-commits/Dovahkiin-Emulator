@@ -297,13 +297,28 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             text = "Probar cargador real de DLL de Oblivion"
             setOnClickListener {
                 isEnabled = false
-                val exePath = synchronized(gameFileUris) {
-                    gameFileUris.keys.firstOrNull { it.endsWith("oblivion.exe") }
-                        ?: gameFileUris.keys.firstOrNull { it.endsWith(".exe") }
-                } ?: selectedIsoEntries.firstOrNull { it.path.equals("Oblivion.exe", true) }?.path
-                    ?: selectedIsoEntries.firstOrNull { it.path.endsWith(".exe", true) }?.path
+                // Si hay un ISO seleccionado, nunca elegir setup.exe ni un EXE
+                // residual de una carpeta SAF anterior: exigir Oblivion.exe exacto.
+                val isoSelected = selectedIsoUri != null && selectedIsoEntries.isNotEmpty()
+                val exePath = if (isoSelected) {
+                    selectedIsoEntries.firstOrNull {
+                        it.path.substringAfterLast('/').equals("Oblivion.exe", true)
+                    }?.path
+                } else {
+                    synchronized(gameFileUris) {
+                        gameFileUris.keys.firstOrNull { it.substringAfterLast('/').equals("oblivion.exe", true) }
+                    }
+                }
                 if (exePath == null) {
-                    peReportView?.text = "No se encontró EXE. Selecciona primero la carpeta de instalación de Oblivion."
+                    val exeCandidates = if (isoSelected) selectedIsoEntries
+                        .filter { it.path.endsWith(".exe", true) }
+                        .joinToString("\\n") { it.path }
+                    else "No se ha indexado Oblivion.exe en la carpeta elegida."
+                    peReportView?.text = if (isoSelected) {
+                        "El ISO sí está seleccionado, pero no contiene Oblivion.exe como archivo independiente.\\nEXE encontrados en el ISO:\\n$exeCandidates\\n\\nNo se usará setup.exe por error. El siguiente paso es extraer el contenido CAB/instalador."
+                    } else {
+                        "No se encontró Oblivion.exe. Selecciona el ISO o la carpeta real de instalación."
+                    }
                     isEnabled = true
                 } else {
                     peReportView?.text = "Leyendo EXE y cargando dependencias DLL mediante SAF..."
@@ -635,6 +650,11 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
     fun nativeGameFileSize(relativePath: String): Long {
         return try {
             ensureGameFileIndex()
+            // El ISO seleccionado tiene prioridad sobre cualquier árbol SAF
+            // guardado de una sesión anterior.
+            if (selectedIsoUri != null) {
+                resolveIsoEntry(relativePath)?.let { return it.size }
+            }
             val uri = resolveGameFileUri(relativePath)
             if (uri == null) {
                 resolveIsoEntry(relativePath)?.let { return it.size }
@@ -654,15 +674,17 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         if (offset < 0L || requested < 0 || requested > 1024 * 1024) return null
         return try {
             ensureGameFileIndex()
-            val uri = resolveGameFileUri(relativePath)
-            if (uri == null) {
-                val isoUri = selectedIsoUri ?: return null
-                val selected = resolveIsoEntry(relativePath) ?: return null
+            // Leer del ISO seleccionado antes de consultar carpetas SAF antiguas.
+            val isoUri = selectedIsoUri
+            val isoEntry = if (isoUri != null) resolveIsoEntry(relativePath) else null
+            if (isoUri != null && isoEntry != null) {
                 return Iso9660Reader(contentResolver, isoUri).use { reader ->
-                    val current = reader.scan().firstOrNull { it.path.equals(selected.path, true) } ?: return@use null
+                    val current = reader.scan().firstOrNull { it.path.equals(isoEntry.path, true) } ?: return@use null
                     reader.readEntryRange(current, offset, requested)
                 }
             }
+            val uri = resolveGameFileUri(relativePath)
+            if (uri == null) return null
             val stream = contentResolver.openInputStream(uri) ?: return null
             stream.use { input ->
                 var remaining = offset

@@ -181,6 +181,18 @@ inline void append_module(pe32::GuestAddressSpace& guest,uint32_t entry_address,
     append_list_entry(guest,LDR_DATA_ADDRESS+0x14u,entry_address+0x08u);
     append_list_entry(guest,LDR_DATA_ADDRESS+0x1Cu,entry_address+0x10u);
 }
+inline void remove_module(pe32::GuestAddressSpace& guest,uint32_t entry_address) {
+    if(!entry_address) throw std::runtime_error("Entrada PEB nula al retirar DLL");
+    for(uint32_t offset : {0u,8u,16u}) {
+        const uint32_t links=entry_address+offset;
+        const uint32_t flink=guest.read32(links);
+        const uint32_t blink=guest.read32(links+4u);
+        if(!flink || !blink) throw std::runtime_error("LIST_ENTRY PEB incompleta al retirar DLL");
+        guest.write32(blink,flink);
+        guest.write32(flink+4u,blink);
+    }
+    guest.unmap(entry_address);
+}
 inline std::string read_unicode_ascii(const pe32::GuestAddressSpace& guest,uint32_t descriptor) {
     const uint16_t length=uint16_t(guest.read8(descriptor)) |
                           (uint16_t(guest.read8(descriptor+1u))<<8);

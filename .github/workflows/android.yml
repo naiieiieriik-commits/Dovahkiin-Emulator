@@ -46,6 +46,7 @@ jobs:
           cp VulkanSurfaceView.kt "$APP_DIR/src/main/java/com/dovahkiin/emulator/VulkanSurfaceView.kt"
           cp vulkan_surface.cpp "$APP_DIR/src/main/cpp/vulkan_surface.cpp"
           cp pe32_loader.h "$APP_DIR/src/main/cpp/pe32_loader.h"
+          cp pe32_module_loader.h "$APP_DIR/src/main/cpp/pe32_module_loader.h"
           cp pe64_loader.h "$APP_DIR/src/main/cpp/pe64_loader.h"
           cp win32_process_environment.h "$APP_DIR/src/main/cpp/win32_process_environment.h"
           cp d3d9_vk_formats.h "$APP_DIR/src/main/cpp/d3d9_vk_formats.h"
@@ -54,7 +55,7 @@ jobs:
           NATIVE_TARGET="$(grep -m1 -E '^[[:space:]]*add_library\(' "$CMAKE_FILE" | sed -E 's/^[[:space:]]*add_library\(([A-Za-z0-9_]+).*/\1/')"
           test -n "$NATIVE_TARGET"
           printf '\ntarget_sources(%s PRIVATE vulkan_surface.cpp)\nfind_library(dovahkiin_dl_lib dl)\nfind_library(dovahkiin_android_lib android)\ntarget_link_libraries(%s ${dovahkiin_dl_lib} ${dovahkiin_android_lib})\n' "$NATIVE_TARGET" "$NATIVE_TARGET" >> "$CMAKE_FILE"
-          sed -i 's/versionCode = 7/versionCode = 86/; s/versionName = "0.7"/versionName = "8.6"/' "$APP_DIR/build.gradle.kts"
+          sed -i 's/versionCode = 7/versionCode = 87/; s/versionName = "0.7"/versionName = "8.7"/' "$APP_DIR/build.gradle.kts"
       - name: Align Java and Kotlin JVM targets
         run: |
           cat > /tmp/dovahkiin-jvm-target.gradle <<'EOF'
@@ -68,6 +69,6 @@ jobs:
         run: gradle -I /tmp/dovahkiin-jvm-target.gradle -p "$PROJECT_DIR" assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: dovahkiin-emulator-v8.6-vulkan-present-debug
+          name: dovahkiin-emulator-v8.7-dll-loader-debug
           path: /tmp/dovahkiin-source/**/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error

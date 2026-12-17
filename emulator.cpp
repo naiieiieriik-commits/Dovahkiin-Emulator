@@ -2068,7 +2068,7 @@ constexpr bool arm64JitRequired=true;
 constexpr bool arm64JitRequired=false;
 #endif
 bool d3d9FormatOk=d3d9vk::self_test();bool exportTableOk=pe32::self_test_exports();
-bool processEnvironmentOk=false;bool pebModuleListOk=win32env::self_test_module_list();bool fsSegmentOk=false;bool moduleLoaderRollbackOk=pe32::ModuleLoader::self_test_failure_rollback();bool moduleLoaderImportsOk=pe32::ModuleLoader::self_test_named_and_ordinal_imports();bool moduleLoaderDeepOk=pe32::ModuleLoader::self_test_nested_rollback()&&pe32::ModuleLoader::self_test_forwarder_and_cycle()&&pe32::ModuleLoader::self_test_relocation();
+bool processEnvironmentOk=false;bool pebModuleListOk=win32env::self_test_module_list();bool fsSegmentOk=false;bool moduleLoaderRollbackOk=pe32::ModuleLoader::self_test_failure_rollback();bool moduleLoaderImportsOk=pe32::ModuleLoader::self_test_named_and_ordinal_imports();bool moduleLoaderDeepOk=pe32::ModuleLoader::self_test_nested_rollback()&&pe32::ModuleLoader::self_test_forwarder_and_cycle()&&pe32::ModuleLoader::self_test_forwarder_to_builtin()&&pe32::ModuleLoader::self_test_relocation();
 try {
  pe32::GuestAddressSpace envSpace;
  const auto env=win32env::initialize(envSpace,0x400000u,"C:\\Game\\game.exe",std::string(1,char(34))+"C:\\Game\\game.exe"+char(34),"C:\\Game",0x1000u,0x2000u);

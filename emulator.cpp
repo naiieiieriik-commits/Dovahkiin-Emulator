@@ -21,7 +21,7 @@ struct GuestSyncObject { enum Type { Event, Mutex, Semaphore } type=Event; bool 
 struct GuestFindEntry { std::string name; uint32_t attributes=0; uint64_t size=0; };
 struct GuestFindHandle { std::vector<GuestFindEntry> entries; size_t next_index=0; };
 static constexpr uint32_t MEM_SIZE=65536, STACK_TOP=0xF000;
-struct Cpu { JNIEnv* jni_env=nullptr; jobject activity=nullptr; uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false,df=false, halted=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,virtual_time_ms=0,qpc_reads=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_set<std::string> virtual_directories; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,GuestSyncObject> sync_handles; std::unordered_map<uint32_t,GuestFindHandle> find_handles; std::unordered_map<uint32_t,std::string> registry_handles; std::unordered_set<uint32_t> token_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game",dll_directory; uint32_t search_path_mode=1u,dep_policy_flags=0u,next_redirection_cookie=0xD0A70002u; std::vector<uint32_t> wow64_redirection_cookies; uint32_t module_base=0x400000u; uint32_t process_command_line_a=0,process_command_line_w=0,process_environment_a=0,process_environment_w=0; bool process_data_ready=false; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
+struct Cpu { JNIEnv* jni_env=nullptr; jobject activity=nullptr; uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false,df=false, halted=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,virtual_time_ms=0,qpc_reads=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_set<std::string> virtual_directories; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,GuestSyncObject> sync_handles; std::unordered_map<uint32_t,GuestFindHandle> find_handles; std::unordered_map<uint32_t,std::string> registry_handles; std::unordered_set<uint32_t> token_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<std::string,uint32_t> loaded_modules; std::unordered_map<uint32_t,uint32_t> module_refcounts; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game",dll_directory; uint32_t search_path_mode=1u,dep_policy_flags=0u,next_redirection_cookie=0xD0A70002u; std::vector<uint32_t> wow64_redirection_cookies; uint32_t module_base=0x400000u; uint32_t process_command_line_a=0,process_command_line_w=0,process_environment_a=0,process_environment_w=0; bool process_data_ready=false; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
 static uint8_t f8(Cpu&c){if(c.guest){uint8_t v=c.guest->read8(c.eip);if(c.eip==UINT32_MAX)throw std::runtime_error("EIP desbordado");++c.eip;return v;}if(c.eip>=MEM_SIZE)throw std::runtime_error("EIP fuera de memoria");return c.mem[c.eip++];}
 static uint32_t rd(const std::vector<uint8_t>&m,uint32_t a){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Lectura fuera de memoria");return uint32_t(m[a])|(uint32_t(m[a+1])<<8)|(uint32_t(m[a+2])<<16)|(uint32_t(m[a+3])<<24);}
 static void wr(std::vector<uint8_t>&m,uint32_t a,uint32_t v){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Escritura fuera de memoria");for(int i=0;i<4;i++)m[a+i]=uint8_t(v>>(i*8));}
@@ -98,6 +98,38 @@ static void write_find_data(Cpu& c,uint32_t address,const GuestFindEntry& entry)
     c.guest->write32(address+28,uint32_t(entry.size>>32));
     c.guest->write32(address+32,uint32_t(entry.size));
     guest_write_string(c,address+44,entry.name,260);
+}
+static uint32_t builtin_module_handle(const std::string& raw_name) {
+    std::string name=raw_name;
+    for(char& ch:name) if(ch>='A'&&ch<='Z') ch=char(ch-'A'+'a');
+    const size_t slash=name.find_last_of("\\\\/");
+    if(slash!=std::string::npos) name=name.substr(slash+1u);
+    if(name=="kernel32.dll") return 0x76000000u;
+    if(name=="kernelbase.dll") return 0x77000000u;
+    if(name=="msvcrt.dll"||name=="msvcr71.dll"||name=="msvcr80.dll"||
+       name=="msvcr90.dll"||name=="msvcr100.dll"||name=="msvcr110.dll"||
+       name=="msvcr120.dll"||name=="msvcr140.dll"||name=="ucrtbase.dll") return 0x75000000u;
+    if(name=="advapi32.dll") return 0x74000000u;
+    if(name=="comctl32.dll") return 0x73000000u;
+    if(name=="user32.dll") return 0x72000000u;
+    return 0u;
+}
+static std::string builtin_module_name(const std::string& raw_name) {
+    std::string name=raw_name;
+    for(char& ch:name) if(ch>='A'&&ch<='Z') ch=char(ch-'A'+'a');
+    const size_t slash=name.find_last_of("\\\\/");
+    if(slash!=std::string::npos) name=name.substr(slash+1u);
+    return name;
+}
+static void register_import_modules(Cpu& c) {
+    if(!c.api_bindings) return;
+    for(const auto& binding:*c.api_bindings) {
+        if(binding.library.empty()) continue;
+        const std::string name=builtin_module_name(binding.library);
+        const uint32_t handle=builtin_module_handle(name);
+        if(!handle) continue;
+        if(c.loaded_modules.emplace(name,handle).second) c.module_refcounts[handle]=1u;
+    }
 }
 static std::string env_key(std::string value) {
     for(char& ch:value) if(ch>='A'&&ch<='Z') ch=char(ch-'A'+'a');
@@ -540,21 +572,24 @@ static bool dispatch_api(Cpu& c) {
             }
             case pe32::ApiId::LoadLibraryA:
             case pe32::ApiId::LoadLibraryW: {
-                try {std::string library=env_key(api.id==pe32::ApiId::LoadLibraryW?guest_wide_string(c,arg0):guest_string(c,arg0));size_t slash=library.find_last_of("\\\\/");
-                    if(slash!=std::string::npos)library=library.substr(slash+1);
-                    if(library=="kernel32.dll"){c.r[EAX]=0x76000000u;c.last_error=0;}
-                    else if(library=="advapi32.dll"){c.r[EAX]=0x74000000u;c.last_error=0;}
-                    else if(library=="comctl32.dll"){c.r[EAX]=0x73000000u;c.last_error=0;}
-                    else if(library=="user32.dll"){c.r[EAX]=0x72000000u;c.last_error=0;}
-                    else if(library=="kernelbase.dll"){c.r[EAX]=0x77000000u;c.last_error=0;}
-                    else if(library=="msvcrt.dll"||library=="msvcr71.dll"||library=="msvcr80.dll"||
-                            library=="msvcr90.dll"||library=="msvcr100.dll"||library=="msvcr110.dll"||
-                            library=="msvcr120.dll"||library=="msvcr140.dll"||library=="ucrtbase.dll"){
-                        c.r[EAX]=0x75000000u;c.last_error=0;
-                    } else {c.r[EAX]=0;c.last_error=126;}}
-                catch(...){c.r[EAX]=0;c.last_error=87;}break;
+                try {
+                    const std::string name=builtin_module_name(api.id==pe32::ApiId::LoadLibraryW?guest_wide_string(c,arg0):guest_string(c,arg0));
+                    const uint32_t handle=builtin_module_handle(name);
+                    if(!handle) {c.r[EAX]=0;c.last_error=126;break;}
+                    c.loaded_modules[name]=handle;
+                    uint32_t& refs=c.module_refcounts[handle];
+                    if(refs<UINT32_MAX) ++refs;
+                    c.r[EAX]=handle;c.last_error=0;
+                } catch(...) {c.r[EAX]=0;c.last_error=87;}
+                break;
             }
-            case pe32::ApiId::FreeLibrary: {uint32_t module=arg0;c.r[EAX]=(module==0x76000000u||module==0x77000000u||module==0x75000000u||module==0x74000000u||module==0x73000000u||module==0x72000000u)?1u:0u;c.last_error=c.r[EAX]?0u:126u;break;}
+            case pe32::ApiId::FreeLibrary: {
+                const uint32_t module=arg0;
+                auto it=c.module_refcounts.find(module);
+                if(it==c.module_refcounts.end() || it->second==0) {c.r[EAX]=0;c.last_error=126;break;}
+                if(it->second>1u) --it->second;
+                c.r[EAX]=1;c.last_error=0;break;
+            }
             case pe32::ApiId::LocalFree: { uint32_t address=arg0; c.r[EAX]=0; c.last_error=0; (void)address; break; }
             case pe32::ApiId::CreateHardLinkW: {
                 // SAF/virtual files are not backed by a shared inode yet. Fail with
@@ -721,13 +756,12 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
                 try {
                     uint32_t name_ptr=arg0;
                     if(!name_ptr) {c.r[EAX]=c.module_base;c.last_error=0;break;}
-                    std::string name=env_key(api.id==pe32::ApiId::GetModuleHandleW?guest_wide_string(c,name_ptr):guest_string(c,name_ptr));
-                    size_t slash=name.find_last_of("\\/");
-                    if(slash!=std::string::npos) name=name.substr(slash+1);
-                    std::string module=env_key(c.module_path);
-                    size_t module_slash=module.find_last_of("\\/");
-                    if(module_slash!=std::string::npos) module=module.substr(module_slash+1);
-                    c.r[EAX]=name==module?c.module_base:0u;c.last_error=name==module?0u:126u;
+                    std::string name=builtin_module_name(api.id==pe32::ApiId::GetModuleHandleW?guest_wide_string(c,name_ptr):guest_string(c,name_ptr));
+                    std::string module=builtin_module_name(c.module_path);
+                    auto loaded=c.loaded_modules.find(name);
+                    if(loaded!=c.loaded_modules.end()) {c.r[EAX]=loaded->second;c.last_error=0;}
+                    else if(name==module) {c.r[EAX]=c.module_base;c.last_error=0;}
+                    else {c.r[EAX]=0;c.last_error=126;}
                 } catch(...) {c.r[EAX]=0;c.last_error=87;}
                 break;
             }
@@ -1387,6 +1421,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
   cpu.jni_env=env;cpu.activity=thiz;
   cpu.guest=&guest;
   cpu.api_bindings=&bindings;
+  register_import_modules(cpu);
   cpu.stack_low=0x70000000u;
   cpu.stack_high=0x70100000u;
   // El entrypoint Windows recibe una dirección de retorno del cargador.

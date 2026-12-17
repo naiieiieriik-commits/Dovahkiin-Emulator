@@ -1686,7 +1686,7 @@ Java_com_dovahkiin_emulator_MainActivity_nativeTestDllLoader(JNIEnv* env,jobject
   std::ostringstream out;
   out<<"PRUEBA DE CARGADOR RECURSIVO PE32 + SAF\n";
   out<<"EXE: "<<exe_path<<"\nImageBase: 0x"<<std::hex<<main_image.metadata.image_base<<std::dec<<"\n";
-  out<<"Importaciones directas: "<<imports.size()<<" · DLL solicitadas: "<<requested.size()<<"\n";
+  out<<"Importaciones directas: "<<imports.size()<<" · DLL únicas: "<<(system_bases.size()+loader.module_count())<<"\n";
   out<<"DLL PE reales cargadas recursivamente: "<<loader.module_count()<<" · lecturas de DLL: "<<real_dll_count<<"\n";
   out<<"APIs Windows conocidas: "<<known_api_count<<" · stubs provisionales: "<<placeholder_api_count<<"\n";
   out<<"TEB FS base: 0x"<<std::hex<<process.teb<<" · PEB: 0x"<<process.peb<<std::dec<<"\n";

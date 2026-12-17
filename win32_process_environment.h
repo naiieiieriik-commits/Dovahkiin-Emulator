@@ -1,0 +1,85 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+#include <stdexcept>
+#include "pe32_loader.h"
+
+namespace win32env {
+// Reserved, non-overlapping guest addresses for the initial x86 process environment.
+// These are guest virtual addresses, never host pointers.
+static constexpr uint32_t PEB_ADDRESS=0x7FFD0000u;
+static constexpr uint32_t TEB_ADDRESS=0x7FFD1000u;
+static constexpr uint32_t PARAMETERS_ADDRESS=0x7FFD2000u;
+static constexpr uint32_t STRINGS_ADDRESS=0x7FFD3000u;
+
+struct ProcessEnvironment {
+    uint32_t peb=PEB_ADDRESS;
+    uint32_t teb=TEB_ADDRESS;
+    uint32_t parameters=PARAMETERS_ADDRESS;
+    uint32_t environment=0;
+};
+
+inline std::vector<uint8_t> utf16_ascii(const std::string& value) {
+    std::vector<uint8_t> out;
+    out.reserve((value.size()+1u)*2u);
+    for (unsigned char ch:value) {
+        // Process startup paths are currently ASCII. Reject rather than silently
+        // corrupt non-ASCII UTF-8 until the full UTF-8 -> UTF-16 converter is wired.
+        if (ch>=0x80u) throw std::runtime_error("Ruta de inicio no ASCII: conversión UTF-16 completa pendiente");
+        out.push_back(ch); out.push_back(0);
+    }
+    out.push_back(0); out.push_back(0);
+    return out;
+}
+
+inline void write_u16(pe32::GuestAddressSpace& guest,uint32_t address,uint16_t value) {
+    guest.write8(address,uint8_t(value));
+    guest.write8(address+1u,uint8_t(value>>8));
+}
+inline void write_unicode_string(pe32::GuestAddressSpace& guest,uint32_t descriptor,
+                                 uint32_t buffer,const std::string& value) {
+    const auto bytes=utf16_ascii(value);
+    if (bytes.size()>0xFFFCu || buffer>UINT32_MAX-uint32_t(bytes.size()))
+        throw std::runtime_error("Cadena de proceso demasiado grande");
+    for(size_t i=0;i<bytes.size();++i) guest.write8(buffer+uint32_t(i),bytes[i]);
+    write_u16(guest,descriptor,uint16_t(bytes.size()-2u));
+    write_u16(guest,descriptor+2u,uint16_t(bytes.size()));
+    guest.write32(descriptor+4u,buffer);
+}
+
+// Builds the stable x86 PEB/TEB and RTL_USER_PROCESS_PARAMETERS fields used by
+// common startup code. The FS segment selector/base and loader lists are separate
+// runtime work and are deliberately not claimed as implemented here.
+inline ProcessEnvironment initialize(pe32::GuestAddressSpace& guest,uint32_t image_base,
+                                     const std::string& image_path,const std::string& command_line,
+                                     const std::string& current_directory) {
+    guest.map(PEB_ADDRESS,std::vector<uint8_t>(0x1000u,0));
+    guest.map(TEB_ADDRESS,std::vector<uint8_t>(0x1000u,0));
+    guest.map(PARAMETERS_ADDRESS,std::vector<uint8_t>(0x1000u,0));
+    guest.map(STRINGS_ADDRESS,std::vector<uint8_t>(0x4000u,0));
+
+    // TEB: NtTib.Self and ProcessEnvironmentBlock.
+    guest.write32(TEB_ADDRESS+0x18u,TEB_ADDRESS);
+    guest.write32(TEB_ADDRESS+0x30u,PEB_ADDRESS);
+
+    // PEB: BeingDebugged, ImageBaseAddress and ProcessParameters.
+    guest.write8(PEB_ADDRESS+0x02u,0);
+    guest.write32(PEB_ADDRESS+0x08u,image_base);
+    guest.write32(PEB_ADDRESS+0x10u,PARAMETERS_ADDRESS);
+
+    // RTL_USER_PROCESS_PARAMETERS (x86): CurrentDirectory, ImagePathName,
+    // CommandLine and Environment. The UNICODE_STRING descriptors are inline.
+    const uint32_t current=STRINGS_ADDRESS;
+    const uint32_t image=current+0x1000u;
+    const uint32_t command=image+0x1000u;
+    const uint32_t env=command+0x1000u;
+    write_unicode_string(guest,PARAMETERS_ADDRESS+0x24u,current,current_directory);
+    write_unicode_string(guest,PARAMETERS_ADDRESS+0x38u,image,image_path);
+    write_unicode_string(guest,PARAMETERS_ADDRESS+0x40u,command,command_line);
+    guest.write32(PARAMETERS_ADDRESS+0x48u,env);
+    // Minimal double-NUL UTF-16 environment block.
+    guest.write8(env,0); guest.write8(env+1u,0);
+    return {PEB_ADDRESS,TEB_ADDRESS,PARAMETERS_ADDRESS,env};
+}
+} // namespace win32env

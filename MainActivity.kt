@@ -48,6 +48,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
     private lateinit var peRunButton: Button
     private var selectedPeBytes: ByteArray? = null
     private var selectedIsoUri: android.net.Uri? = null
+    @Volatile private var selectedIsoEntries: List<Iso9660Reader.Entry> = emptyList()
     private val gameFileUris = HashMap<String, android.net.Uri>()
     private var gameIndexReady = false
 
@@ -299,7 +300,8 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                 val exePath = synchronized(gameFileUris) {
                     gameFileUris.keys.firstOrNull { it.endsWith("oblivion.exe") }
                         ?: gameFileUris.keys.firstOrNull { it.endsWith(".exe") }
-                }
+                } ?: selectedIsoEntries.firstOrNull { it.path.equals("Oblivion.exe", true) }?.path
+                    ?: selectedIsoEntries.firstOrNull { it.path.endsWith(".exe", true) }?.path
                 if (exePath == null) {
                     peReportView?.text = "No se encontró EXE. Selecciona primero la carpeta de instalación de Oblivion."
                     isEnabled = true
@@ -429,6 +431,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                     }
                     val entries = scanResult.first
                     val headers = scanResult.second
+                    selectedIsoEntries = entries
                     runOnUiThread {
                         if (entries.isEmpty()) {
                             report.text = "ISO leído, pero no se encontraron EXE, DLL, CAB, MSI, INI o BSA. Puede ser UDF-only o usar otro formato."
@@ -619,10 +622,24 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         }
     }
 
+    private fun resolveIsoEntry(relativePath: String): Iso9660Reader.Entry? {
+        val normalized = relativePath.replace('\\', '/').trim('/').lowercase(Locale.ROOT)
+        if (normalized.isEmpty()) return null
+        val matches = selectedIsoEntries.filter { entry ->
+            val path = entry.path.replace('\\', '/').trim('/').lowercase(Locale.ROOT)
+            path == normalized || path.endsWith("/$normalized") || normalized.endsWith("/$path")
+        }
+        return matches.singleOrNull()
+    }
+
     fun nativeGameFileSize(relativePath: String): Long {
         return try {
             ensureGameFileIndex()
-            val uri = resolveGameFileUri(relativePath) ?: return -1L
+            val uri = resolveGameFileUri(relativePath)
+            if (uri == null) {
+                resolveIsoEntry(relativePath)?.let { return it.size }
+                return -1L
+            }
             contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_SIZE), null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst()) {
                     val col = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
@@ -637,7 +654,15 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         if (offset < 0L || requested < 0 || requested > 1024 * 1024) return null
         return try {
             ensureGameFileIndex()
-            val uri = resolveGameFileUri(relativePath) ?: return null
+            val uri = resolveGameFileUri(relativePath)
+            if (uri == null) {
+                val isoUri = selectedIsoUri ?: return null
+                val selected = resolveIsoEntry(relativePath) ?: return null
+                return Iso9660Reader(contentResolver, isoUri).use { reader ->
+                    val current = reader.scan().firstOrNull { it.path.equals(selected.path, true) } ?: return@use null
+                    reader.readEntryRange(current, offset, requested)
+                }
+            }
             val stream = contentResolver.openInputStream(uri) ?: return null
             stream.use { input ->
                 var remaining = offset

@@ -221,6 +221,56 @@ public:
     bool is_loaded(const std::string& name) const {
         return modules_.find(dll_name(name))!=modules_.end();
     }
+    static std::vector<uint8_t> make_test_pe(bool is_dll,bool export_func,bool import_dep,bool ordinal_import,uint32_t image_base) {
+        std::vector<uint8_t> b(0x400u,0);
+        auto w16=[&](size_t p,uint16_t v){b[p]=uint8_t(v);b[p+1]=uint8_t(v>>8);};
+        auto w32=[&](size_t p,uint32_t v){for(unsigned i=0;i<4;i++)b[p+i]=uint8_t(v>>(i*8));};
+        auto str=[&](size_t p,const char* v){while(*v)b[p++]=uint8_t(*v++);b[p]=0;};
+        b[0]='M';b[1]='Z';w32(0x3c,0x80);w32(0x80,0x00004550);
+        w16(0x84,0x014c);w16(0x86,1);w16(0x94,0x00e0);
+        const size_t o=0x98;w16(o,0x010b);w32(o+16,0x1000);w32(o+28,image_base);
+        w32(o+32,0x1000);w32(o+36,0x200);w32(o+56,0x2000);w32(o+60,0x200);
+        w32(o+92,16);
+        if(export_func){w32(o+96,0x1100);w32(o+100,0x80);}
+        if(import_dep){w32(o+104,0x1100);w32(o+108,40);}
+        const size_t sh=o+0xe0;str(sh,".text");w32(sh+8,0x200);w32(sh+12,0x1000);
+        w32(sh+16,0x200);w32(sh+20,0x200);w32(sh+36,0x60000020);
+        b[0x200]=0xC3;
+        if(export_func){
+            const size_t x=0x300;w32(x+16,1);w32(x+20,1);w32(x+24,1);
+            w32(x+28,0x1140);w32(x+32,0x1144);w32(x+36,0x1148);
+            w32(0x340,0x1000);w32(0x344,0x1150);w16(0x348,0);str(0x350,"Func");
+        }
+        if(import_dep){
+            w32(0x300,0x1140);w32(0x30c,0x1180);w32(0x310,0x1160);
+            w32(0x340,ordinal_import?0x80000001u:0x1190);w32(0x344,0);
+            w32(0x360,0);w32(0x364,0);
+            str(0x380,"dep.dll");
+            if(!ordinal_import){w16(0x390,0);str(0x392,"Func");}
+        }
+        (void)is_dll;
+        return b;
+    }
+    static bool self_test_named_and_ordinal_imports() {
+        for(bool ordinal : {false,true}) {
+            try {
+                GuestAddressSpace guest;
+                const auto dependency=make_test_pe(true,true,false,false,0x61000000u);
+                const auto application=make_test_pe(false,false,true,ordinal,0x62000000u);
+                ModuleLoader loader(guest,[&](const std::string& name)->std::vector<uint8_t>{
+                    if(name=="dep.dll") return dependency;
+                    if(name=="app.dll") return application;
+                    return {};
+                });
+                const Module& app=loader.load("app.dll");
+                const uint32_t target=guest.read32(app.base+0x1160u);
+                if(!target || target!=loader.resolve("dep.dll","Func") ||
+                   target!=0x61001000u || loader.module_count()!=2u || guest.region_count()!=2u)
+                    return false;
+            } catch(...) { return false; }
+        }
+        return true;
+    }
     static bool self_test_failure_rollback() {
         try {
             GuestAddressSpace guest;

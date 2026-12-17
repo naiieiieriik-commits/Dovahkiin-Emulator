@@ -62,9 +62,8 @@ inline void write_unicode_string(pe32::GuestAddressSpace& guest,uint32_t descrip
     guest.write32(descriptor+4u,buffer);
 }
 
-// Builds the stable x86 PEB/TEB and RTL_USER_PROCESS_PARAMETERS fields used by
-// common startup code. The FS segment selector/base and loader lists are separate
-// runtime work and are deliberately not claimed as implemented here.
+// Builds the initial x86 PEB/TEB, loader lists and RTL_USER_PROCESS_PARAMETERS.
+// FS segment-base execution and loading additional DLL images remain separate work.
 inline ProcessEnvironment initialize(pe32::GuestAddressSpace& guest,uint32_t image_base,
                                      const std::string& image_path,const std::string& command_line,
                                      const std::string& current_directory,
@@ -88,12 +87,21 @@ inline ProcessEnvironment initialize(pe32::GuestAddressSpace& guest,uint32_t ima
     // PEB.Ldr -> PEB_LDR_DATA. The load-order list contains the main EXE.
     // x86 LIST_ENTRY is a pair of 32-bit Flink/Blink pointers.
     guest.write32(PEB_ADDRESS+0x0Cu,LDR_DATA_ADDRESS);
-    guest.write32(LDR_DATA_ADDRESS+0x00u,0x24u);
+    guest.write32(LDR_DATA_ADDRESS+0x00u,0x30u);
     guest.write8(LDR_DATA_ADDRESS+0x04u,1u);
+    // Initialize all three loader lists with the main image as their sole entry.
     guest.write32(LDR_DATA_ADDRESS+0x0Cu,MAIN_LDR_ENTRY_ADDRESS);
     guest.write32(LDR_DATA_ADDRESS+0x10u,MAIN_LDR_ENTRY_ADDRESS);
+    guest.write32(LDR_DATA_ADDRESS+0x14u,MAIN_LDR_ENTRY_ADDRESS+0x08u);
+    guest.write32(LDR_DATA_ADDRESS+0x18u,MAIN_LDR_ENTRY_ADDRESS+0x08u);
+    guest.write32(LDR_DATA_ADDRESS+0x1Cu,MAIN_LDR_ENTRY_ADDRESS+0x10u);
+    guest.write32(LDR_DATA_ADDRESS+0x20u,MAIN_LDR_ENTRY_ADDRESS+0x10u);
     guest.write32(MAIN_LDR_ENTRY_ADDRESS+0x00u,LDR_DATA_ADDRESS+0x0Cu);
     guest.write32(MAIN_LDR_ENTRY_ADDRESS+0x04u,LDR_DATA_ADDRESS+0x0Cu);
+    guest.write32(MAIN_LDR_ENTRY_ADDRESS+0x08u,LDR_DATA_ADDRESS+0x14u);
+    guest.write32(MAIN_LDR_ENTRY_ADDRESS+0x0Cu,LDR_DATA_ADDRESS+0x14u);
+    guest.write32(MAIN_LDR_ENTRY_ADDRESS+0x10u,LDR_DATA_ADDRESS+0x1Cu);
+    guest.write32(MAIN_LDR_ENTRY_ADDRESS+0x14u,LDR_DATA_ADDRESS+0x1Cu);
     guest.write32(MAIN_LDR_ENTRY_ADDRESS+0x18u,image_base);
     guest.write32(MAIN_LDR_ENTRY_ADDRESS+0x1Cu,image_entry_rva?image_base+image_entry_rva:0u);
     guest.write32(MAIN_LDR_ENTRY_ADDRESS+0x20u,image_size);

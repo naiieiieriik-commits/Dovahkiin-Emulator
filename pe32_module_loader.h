@@ -157,8 +157,16 @@ private:
         }
         uint32_t result=0;
         try {
-            Module& target=load_internal(target_name);
-            result=resolve_export(target,export_name,target_ordinal,target_by_ordinal,depth+1u);
+            ImportSymbol forwarded;
+            forwarded.library=target_name;
+            forwarded.name=export_name;
+            forwarded.ordinal=target_ordinal;
+            forwarded.by_ordinal=target_by_ordinal;
+            if(builtin_) result=builtin_(forwarded);
+            if(!result) {
+                Module& target=load_internal(target_name);
+                result=resolve_export(target,export_name,target_ordinal,target_by_ordinal,depth+1u);
+            }
         } catch(...) { resolving_.erase(token); throw; }
         resolving_.erase(token);
         return result;
@@ -331,6 +339,24 @@ public:
             });
             try { (void)loader.resolve("a.dll","Func"); return false; } catch(...) {}
             return guest.region_count()==0u && loader.module_count()==0u;
+        } catch(...) { return false; }
+    }
+    static bool self_test_forwarder_to_builtin() {
+        try {
+            auto image=make_test_pe(true,true,false,false,0x62000000u);
+            const char forward[]="kernel32.Sleep";
+            for(size_t i=0;i<sizeof(forward);++i) image[0x360u+i]=uint8_t(forward[i]);
+            image[0x340]=0x60; image[0x341]=0x11; image[0x342]=0; image[0x343]=0;
+            GuestAddressSpace guest;
+            ModuleLoader loader(guest,
+                [&](const std::string& name)->std::vector<uint8_t>{
+                    return name=="forwarder.dll"?image:std::vector<uint8_t>{};
+                },
+                [](const ImportSymbol& symbol)->uint32_t {
+                    return symbol.library=="kernel32" && symbol.name=="Sleep"?0x7FFE0100u:0u;
+                });
+            const uint32_t address=loader.resolve("forwarder.dll","Func");
+            return address==0x7FFE0100u && loader.module_count()==1u;
         } catch(...) { return false; }
     }
     static bool self_test_relocation() {

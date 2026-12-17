@@ -14,6 +14,7 @@ struct Section {
 };
 struct Image {
     uint32_t image_base=0, entry_rva=0, size_of_image=0, size_of_headers=0;
+    uint32_t export_rva=0, export_size=0;
     uint32_t import_rva=0, import_size=0, reloc_rva=0, reloc_size=0;
     uint16_t section_count=0;
     std::vector<Section> sections;
@@ -45,6 +46,9 @@ static Image parse(const std::vector<uint8_t>& b) {
     if (directory_count>0) {
         if (opt_size<96 || directory_count>(opt_size-96)/8)
             throw std::runtime_error("Directorios PE32 fuera de la cabecera opcional");
+        if (directory_count>0) {
+            out.export_rva=u32(b,opt+96); out.export_size=u32(b,opt+100);
+        }
         if (directory_count>1) {
             out.import_rva=u32(b,opt+104); out.import_size=u32(b,opt+108);
         }
@@ -57,6 +61,7 @@ static Image parse(const std::vector<uint8_t>& b) {
         if (size && (rva>=out.size_of_image || size>out.size_of_image-rva))
             throw std::runtime_error(std::string("Directorio PE32 fuera de imagen: ")+label);
     };
+    valid_directory(out.export_rva,out.export_size,"exportaciones");
     valid_directory(out.import_rva,out.import_size,"importaciones");
     valid_directory(out.reloc_rva,out.reloc_size,"reubicaciones");
     if (!out.size_of_image || !out.size_of_headers || out.size_of_headers>b.size() ||

@@ -1625,7 +1625,6 @@ Java_com_dovahkiin_emulator_MainActivity_nativeTestDllLoader(JNIEnv* env,jobject
   const auto process=win32env::initialize(guest,main_image.metadata.image_base,win_path,
       "\""+win_path+"\"","C:\\Game",main_image.metadata.entry_rva,main_image.metadata.size_of_image);
   uint32_t next_entry=0x7FFB0000u;
-  uint32_t next_stub=0;
   std::unordered_map<uint32_t,uint32_t> entry_by_base;
   std::unordered_map<std::string,uint32_t> system_bases,system_offsets;
   std::vector<pe32::ApiBinding> known_apis;
@@ -1637,37 +1636,38 @@ Java_com_dovahkiin_emulator_MainActivity_nativeTestDllLoader(JNIEnv* env,jobject
    "msvcr80.dll","msvcr90.dll","msvcr100.dll","msvcr110.dll","msvcr120.dll",
    "msvcr140.dll","ucrtbase.dll","d3d9.dll","d3d8.dll","ddraw.dll"
   };
+  auto builtin_resolver=[&](const pe32::ImportSymbol& symbol)->uint32_t {
+   const std::string library=pe32::lower_ascii(symbol.library);
+   if(system_libraries.find(library)==system_libraries.end()) return 0;
+   uint32_t base=0;
+   auto found=system_bases.find(library);
+   if(found==system_bases.end()) {
+    const uint32_t index=uint32_t(system_bases.size());
+    base=0x71000000u+index*0x10000u;
+    guest.map(base,std::vector<uint8_t>(0x10000u,0xC3u));
+    if(next_entry>0x7FFBE000u) throw std::runtime_error("Se agotaron entradas LDR para DLL de sistema.");
+    win32env::append_module(guest,next_entry,base,0,0x10000u,"C:\\Windows\\System32\\"+library);
+    entry_by_base[base]=next_entry; next_entry+=0x1000u;
+    system_bases.emplace(library,base); system_offsets.emplace(library,0u);
+   } else base=found->second;
+   uint32_t& offset=system_offsets[library];
+   if(offset>0xFFF0u) throw std::runtime_error("Se agotaron stubs de API para "+library);
+   const uint32_t address=base+offset; offset+=4u;
+   if(!symbol.by_ordinal) {
+    pe32::ApiBinding binding;
+    if(make_dynamic_api(symbol.name,address,binding)) {
+     binding.library=library; known_apis.push_back(binding); ++known_api_count;
+    } else ++placeholder_api_count;
+   } else ++placeholder_api_count;
+   return address;
+  };
   pe32::ModuleLoader loader(guest,
    [&](const std::string& name)->std::vector<uint8_t> {
     auto bytes=read_whole_file(name); ++real_dll_count; return bytes;
    },
-   [&](const pe32::ImportSymbol& symbol)->uint32_t {
-    const std::string library=pe32::lower_ascii(symbol.library);
-    if(system_libraries.find(library)==system_libraries.end()) return 0;
-    uint32_t base=0;
-    auto found=system_bases.find(library);
-    if(found==system_bases.end()) {
-     const uint32_t index=uint32_t(system_bases.size());
-     base=0x71000000u+index*0x10000u;
-     guest.map(base,std::vector<uint8_t>(0x10000u,0xC3u));
-     if(next_entry>0x7FFBE000u) throw std::runtime_error("Se agotaron entradas LDR para DLL de sistema.");
-     win32env::append_module(guest,next_entry,base,0,0x10000u,"C:\\Windows\\System32\\"+library);
-     entry_by_base[base]=next_entry; next_entry+=0x1000u;
-     system_bases.emplace(library,base); system_offsets.emplace(library,0u);
-    } else base=found->second;
-    uint32_t& offset=system_offsets[library];
-    if(offset>0xFFF0u) throw std::runtime_error("Se agotaron stubs de API para "+library);
-    const uint32_t address=base+offset; offset+=4u;
-    if(!symbol.by_ordinal) {
-     pe32::ApiBinding binding;
-     if(make_dynamic_api(symbol.name,address,binding)) {
-      binding.library=library; known_apis.push_back(binding); ++known_api_count;
-     } else ++placeholder_api_count;
-    } else ++placeholder_api_count;
-    return address;
-   },
+   builtin_resolver,
    [&](const std::string& path,uint32_t base,uint32_t entry_rva,uint32_t image_size) {
-    if(next_entry>0x7FFAE000u) throw std::runtime_error("Se agotaron entradas LDR para DLL.");
+    if(next_entry>0x7FFBE000u) throw std::runtime_error("Se agotaron entradas LDR para DLL.");
     win32env::append_module(guest,next_entry,base,entry_rva,image_size,"C:\\Game\\"+path);
     entry_by_base[base]=next_entry; next_entry+=0x1000u;
    },
@@ -1676,10 +1676,13 @@ Java_com_dovahkiin_emulator_MainActivity_nativeTestDllLoader(JNIEnv* env,jobject
     if(found!=entry_by_base.end()) { win32env::remove_module(guest,found->second); entry_by_base.erase(found); }
    });
   const auto imports=pe32::parse_imports(main_image);
-  std::set<std::string> requested;
-  for(const auto& symbol:imports) requested.insert(pe32::lower_ascii(symbol.library));
-  for(const std::string& library:requested)
-   if(system_libraries.find(library)==system_libraries.end()) loader.load(library);
+  for(const auto& symbol:imports) {
+   uint32_t address=builtin_resolver(symbol);
+   if(!address) address=loader.resolve_import(symbol);
+   if(!address) throw std::runtime_error("IAT principal no resuelta: "+symbol.library+"!"+
+       (symbol.by_ordinal?("#"+std::to_string(symbol.ordinal)):symbol.name));
+   guest.write32(main_image.metadata.image_base+symbol.iat_rva,address);
+  }
   std::ostringstream out;
   out<<"PRUEBA DE CARGADOR RECURSIVO PE32 + SAF\n";
   out<<"EXE: "<<exe_path<<"\nImageBase: 0x"<<std::hex<<main_image.metadata.image_base<<std::dec<<"\n";

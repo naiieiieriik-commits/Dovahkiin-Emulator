@@ -97,6 +97,8 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
     }
 
     data class InstallerInfo(val family: String, val version: String?, val zlbCount: Int, val zlbOffsets: List<Long>, val externalSliceCount: Int, val hasLegacyLoaderMagic: Boolean)
+    data class InnoSliceInfo(val name: String, val size: Long, val signature: String, val valid: Boolean)
+    data class InnoPackageReport(val slices: List<InnoSliceInfo>, val missingNumbers: List<Int>, val totalBytes: Long)
 
     /** Bounded streaming scan for Inno Setup markers; never loads the installer into RAM. */
     fun inspectInstaller(entry: Entry): InstallerInfo {
@@ -144,6 +146,32 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
             else -> "Formato Inno Setup no confirmado"
         }
         return InstallerInfo(family, version, zlbOffsets.size, zlbOffsets, sliceCount, legacy)
+    }
+
+
+    /**
+     * Inspects external Inno Setup disk slices without loading their contents.
+     * Inno slices begin with "idska32" or "idska16", followed by 0x1A.
+     * This is a structural check only; it does not claim to decompress them.
+     */
+    fun inspectInnoPackage(entries: List<Entry>): InnoPackageReport {
+        val candidates = entries.filter {
+            !it.isDirectory && Regex("(?i)^setup-[0-9]+\\.bin$").matches(it.path.substringAfterLast('/'))
+        }.mapNotNull { entry ->
+            val number = entry.path.substringAfterLast('/').substringAfter("setup-").substringBefore('.').toIntOrNull()
+            if (number == null || entry.size < 8L) return@mapNotNull null
+            val header = readEntryBytes(entry, 0L, 8)
+            val signature = when {
+                header.contentEquals("idska32".toByteArray(Charsets.US_ASCII) + byteArrayOf(0x1A)) -> "idska32"
+                header.contentEquals("idska16".toByteArray(Charsets.US_ASCII) + byteArrayOf(0x1A)) -> "idska16"
+                else -> header.joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
+            }
+            InnoSliceInfo(entry.path, entry.size, signature, signature == "idska32" || signature == "idska16") to number
+        }.sortedBy { it.second }
+        val numbers = candidates.map { it.second }.toSet()
+        val maxNumber = numbers.maxOrNull() ?: 0
+        val missing = if (maxNumber == 0) emptyList() else (1..maxNumber).filter { it !in numbers }
+        return InnoPackageReport(candidates.map { it.first }, missing, candidates.sumOf { it.first.size })
     }
 
     private fun indexOf(data: ByteArray, pattern: ByteArray): Int {
@@ -290,7 +318,7 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
                     val entry = parseRecord(record, path, joliet)
                     if (entry != null) {
                         if (entry.isDirectory) walk(entry, path, depth + 1, visited, out)
-                        else if (name.substringAfterLast('.', "").uppercase() in setOf("EXE", "DLL", "CAB", "MSI", "INI", "BSA")) out.add(entry)
+                        else if (name.substringAfterLast('.', "").uppercase() in setOf("EXE", "DLL", "CAB", "MSI", "INI", "BSA", "BIN")) out.add(entry)
                     }
                 }
             }

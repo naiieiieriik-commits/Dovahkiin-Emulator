@@ -214,8 +214,8 @@ inline bool self_test_module_list() {
         while(link!=head) {
             if(index>=4u) return false;
             const uint32_t entry=link-0x08u; // InMemoryOrderLinks is at LDR_DATA_TABLE_ENTRY + 0x08.
-            if(guest.read32(entry+0x10u)!=expected_bases[index]) return false; // DllBase relative to links: +0x10.
-            if(read_unicode_ascii(guest,entry+0x24u)!=expected_names[index]) return false; // BaseDllName descriptor relative to links: +0x24.
+            if(guest.read32(entry+0x18u)!=expected_bases[index]) return false; // DllBase relative to links: +0x10.
+            if(read_unicode_ascii(guest,entry+0x2Cu)!=expected_names[index]) return false; // BaseDllName descriptor relative to links: +0x24.
             link=guest.read32(link);
             ++index;
         }

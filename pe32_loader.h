@@ -183,6 +183,7 @@ struct ApiBinding {
     uint32_t address=0;
     uint8_t argument_bytes=0;
     std::string name;
+    std::string library;
     bool callee_cleanup=true;
 };
 static std::string lower_ascii(std::string value) {
@@ -202,6 +203,7 @@ static std::vector<ApiBinding> bind_imports(LoadedImage& image,uint32_t stub_bas
             throw std::runtime_error("Biblioteca Windows aún no compatible: "+symbol.library);
         ApiBinding binding;
         binding.name=symbol.name;
+        binding.library=library;
         if(is_crt && symbol.name=="memcpy") {binding.id=ApiId::MsvcrtMemcpy;binding.argument_bytes=12;}
         else if(is_crt && symbol.name=="memmove") {binding.id=ApiId::MsvcrtMemmove;binding.argument_bytes=12;}
         else if(is_crt && symbol.name=="memset") {binding.id=ApiId::MsvcrtMemset;binding.argument_bytes=12;}

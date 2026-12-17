@@ -1905,12 +1905,12 @@ bool winApiOk=win_cpu.halted&&qpf==10000000ull&&qpc>=1250000ull&&qpc<1250010ull&
  }catch(...){wideEnvironmentOk=false;}
  // Regression: CRT cdecl calls, memory/string helpers and malloc/free.
  std::vector<pe32::ApiBinding> crt_apis={
-  {pe32::ApiId::MsvcrtMemset,0x7FFE3000u,12,"memset",false},
-  {pe32::ApiId::MsvcrtMemcpy,0x7FFE3010u,12,"memcpy",false},
-  {pe32::ApiId::MsvcrtMemcmp,0x7FFE3020u,12,"memcmp",false},
-  {pe32::ApiId::MsvcrtStrlen,0x7FFE3030u,4,"strlen",false},
-  {pe32::ApiId::MsvcrtMalloc,0x7FFE3040u,4,"malloc",false},
-  {pe32::ApiId::MsvcrtFree,0x7FFE3050u,4,"free",false}
+  {pe32::ApiId::MsvcrtMemset,0x7FFE3000u,12,"memset","msvcrt.dll",false},
+  {pe32::ApiId::MsvcrtMemcpy,0x7FFE3010u,12,"memcpy","msvcrt.dll",false},
+  {pe32::ApiId::MsvcrtMemcmp,0x7FFE3020u,12,"memcmp","msvcrt.dll",false},
+  {pe32::ApiId::MsvcrtStrlen,0x7FFE3030u,4,"strlen","msvcrt.dll",false},
+  {pe32::ApiId::MsvcrtMalloc,0x7FFE3040u,4,"malloc","msvcrt.dll",false},
+  {pe32::ApiId::MsvcrtFree,0x7FFE3050u,4,"free","msvcrt.dll",false}
  };
  pe32::GuestAddressSpace crt_space;
  crt_space.map(0x60020000u,std::vector<uint8_t>(0x1000,0));

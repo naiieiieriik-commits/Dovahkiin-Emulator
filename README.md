@@ -173,3 +173,15 @@ El análisis por sí solo no ejecuta el EXE. La prueba de arranque intenta ejecu
 - Limita el número de secciones, descriptores, símbolos y longitud de cadenas para rechazar estructuras anormales.
 - El análisis no carga el EXE entero en RAM ni depende del límite anterior de 128 MB para identificar sus dependencias.
 - El botón de arranque queda deshabilitado en esta ruta: analizar imports no significa que el EXE se haya cargado o que sus DLL estén resueltas.
+
+
+## Bloque de desarrollo: entorno huésped, gráficos y extracción (experimental)
+
+- Se añadió una primera estructura x86 para PEB, TEB y RTL_USER_PROCESS_PARAMETERS. Incluye ImageBaseAddress, ProcessParameters, referencias TEB→PEB y descriptores UTF-16 de CurrentDirectory, ImagePathName y CommandLine.
+- La estructura se crea en direcciones virtuales huésped separadas de la imagen PE, la pila y los stubs. Hay una prueba estructural en la batería nativa.
+- Límite explícito: todavía no se configura FS:[0x18]/FS:[0x30] desde el intérprete, no hay lista PEB_LDR_DATA ni carga real de DLL en módulos huésped. Por tanto, esto es la base del entorno de proceso, no un PEB/TEB completo compatible con Windows.
+- Se añadió una tabla inicial de conversión D3DFORMAT→VkFormat para formatos de color, profundidad y DXT1/3/5, con prueba de traducción.
+- Límite explícito: todavía no existe IDirect3D9/IDirect3DDevice9, COM/vtables, creación de recursos, shaders, render states, presentación D3D9 ni ejecución de juegos. La tabla de formatos no equivale a soporte Direct3D 9.
+- El lector ISO ahora puede copiar una entrada a un OutputStream en bloques de 1 MiB y con límite de tamaño, evitando cargar un CAB/MSI/archivo de juego completo en RAM.
+- Límite explícito: falta conectar ese flujo a un destino SAF desde la interfaz y falta implementar el desempaquetado real de Inno Setup/CAB/MSI. Detectar marcadores del instalador no extrae ni instala el juego.
+- La ampliación de APIs Windows continúa siendo incremental: las APIs del catálogo solo se consideran implementadas cuando tienen semántica huésped y pruebas; los nombres reconocidos no garantizan compatibilidad del instalador o del juego.

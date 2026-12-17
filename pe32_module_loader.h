@@ -158,7 +158,7 @@ private:
         uint32_t result=0;
         try {
             ImportSymbol forwarded;
-            forwarded.library=target_name;
+            forwarded.library=dll_name(target_name);
             forwarded.name=export_name;
             forwarded.ordinal=target_ordinal;
             forwarded.by_ordinal=target_by_ordinal;
@@ -353,7 +353,7 @@ public:
                     return name=="forwarder.dll"?image:std::vector<uint8_t>{};
                 },
                 [](const ImportSymbol& symbol)->uint32_t {
-                    return symbol.library=="kernel32" && symbol.name=="Sleep"?0x7FFE0100u:0u;
+                    return symbol.library=="kernel32.dll" && symbol.name=="Sleep"?0x7FFE0100u:0u;
                 });
             const uint32_t address=loader.resolve("forwarder.dll","Func");
             return address==0x7FFE0100u && loader.module_count()==1u;

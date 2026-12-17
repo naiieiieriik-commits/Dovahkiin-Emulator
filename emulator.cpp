@@ -21,7 +21,7 @@ struct GuestSyncObject { enum Type { Event, Mutex, Semaphore } type=Event; bool 
 struct GuestFindEntry { std::string name; uint32_t attributes=0; uint64_t size=0; };
 struct GuestFindHandle { std::vector<GuestFindEntry> entries; size_t next_index=0; };
 static constexpr uint32_t MEM_SIZE=65536, STACK_TOP=0xF000;
-struct Cpu { JNIEnv* jni_env=nullptr; jobject activity=nullptr; uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false,df=false, halted=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,virtual_time_ms=0,qpc_reads=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_set<std::string> virtual_directories; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,GuestSyncObject> sync_handles; std::unordered_map<uint32_t,GuestFindHandle> find_handles; std::unordered_map<uint32_t,std::string> registry_handles; std::unordered_set<uint32_t> token_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game",dll_directory; uint32_t search_path_mode=1u,dep_policy_flags=0u,next_redirection_cookie=0xD0A70002u; std::vector<uint32_t> wow64_redirection_cookies; uint32_t module_base=0x400000u; uint32_t process_command_line_a=0; bool process_data_ready=false; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
+struct Cpu { JNIEnv* jni_env=nullptr; jobject activity=nullptr; uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false,df=false, halted=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,virtual_time_ms=0,qpc_reads=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_set<std::string> virtual_directories; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,GuestSyncObject> sync_handles; std::unordered_map<uint32_t,GuestFindHandle> find_handles; std::unordered_map<uint32_t,std::string> registry_handles; std::unordered_set<uint32_t> token_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game",dll_directory; uint32_t search_path_mode=1u,dep_policy_flags=0u,next_redirection_cookie=0xD0A70002u; std::vector<uint32_t> wow64_redirection_cookies; uint32_t module_base=0x400000u; uint32_t process_command_line_a=0,process_command_line_w=0,process_environment_a=0,process_environment_w=0; bool process_data_ready=false; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
 static uint8_t f8(Cpu&c){if(c.guest){uint8_t v=c.guest->read8(c.eip);if(c.eip==UINT32_MAX)throw std::runtime_error("EIP desbordado");++c.eip;return v;}if(c.eip>=MEM_SIZE)throw std::runtime_error("EIP fuera de memoria");return c.mem[c.eip++];}
 static uint32_t rd(const std::vector<uint8_t>&m,uint32_t a){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Lectura fuera de memoria");return uint32_t(m[a])|(uint32_t(m[a+1])<<8)|(uint32_t(m[a+2])<<16)|(uint32_t(m[a+3])<<24);}
 static void wr(std::vector<uint8_t>&m,uint32_t a,uint32_t v){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Escritura fuera de memoria");for(int i=0;i<4;i++)m[a+i]=uint8_t(v>>(i*8));}
@@ -257,6 +257,11 @@ static bool make_dynamic_api(const std::string& name,uint32_t address,pe32::ApiB
  else if(name=="GetEnvironmentVariableA"){out.id=pe32::ApiId::GetEnvironmentVariableA;out.argument_bytes=12;}
  else if(name=="SetEnvironmentVariableA"){out.id=pe32::ApiId::SetEnvironmentVariableA;out.argument_bytes=8;}
  else if(name=="GetCommandLineA")out.id=pe32::ApiId::GetCommandLineA;
+ else if(name=="GetCommandLineW")out.id=pe32::ApiId::GetCommandLineW;
+ else if(name=="GetEnvironmentStringsA")out.id=pe32::ApiId::GetEnvironmentStringsA;
+ else if(name=="GetEnvironmentStringsW")out.id=pe32::ApiId::GetEnvironmentStringsW;
+ else if(name=="FreeEnvironmentStringsA"){out.id=pe32::ApiId::FreeEnvironmentStringsA;out.argument_bytes=4;}
+ else if(name=="FreeEnvironmentStringsW"){out.id=pe32::ApiId::FreeEnvironmentStringsW;out.argument_bytes=4;}
  else if(name=="GetModuleFileNameA"){out.id=pe32::ApiId::GetModuleFileNameA;out.argument_bytes=12;}
  else if(name=="GetModuleHandleA"){out.id=pe32::ApiId::GetModuleHandleA;out.argument_bytes=4;}
  else if(name=="GetProcessHeap")out.id=pe32::ApiId::GetProcessHeap;
@@ -679,9 +684,23 @@ case pe32::ApiId::GetConsoleCP:case pe32::ApiId::GetConsoleOutputCP:c.r[EAX]=437
 case pe32::ApiId::IsProcessorFeaturePresent:{uint32_t feature=arg0;c.r[EAX]=(feature==0u||feature==6u)?1u:0u;c.last_error=0;break;}
 case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t output=arg0;if(!c.guest||!output||output>UINT32_MAX-35u){c.last_error=87;break;}try{c.guest->write8(output,0);c.guest->write8(output+1,0);c.guest->write32(output+4,4096);c.guest->write32(output+8,0x00010000u);c.guest->write32(output+12,0x7FFEFFFFu);c.guest->write32(output+16,1);c.guest->write32(output+20,1);c.guest->write32(output+24,586);c.guest->write32(output+28,65536);c.guest->write8(output+32,6);c.guest->write8(output+33,0);c.guest->write8(output+34,0);c.guest->write8(output+35,0);c.last_error=0;}catch(...){c.last_error=998;}break;}
 
-            case pe32::ApiId::GetCommandLineA: {
-                try {ensure_process_data();c.r[EAX]=c.process_command_line_a;c.last_error=0;}
+            case pe32::ApiId::GetCommandLineA:
+            case pe32::ApiId::GetCommandLineW: {
+                try {ensure_process_data();c.r[EAX]=(api.id==pe32::ApiId::GetCommandLineW)?c.process_command_line_w:c.process_command_line_a;c.last_error=0;}
                 catch(...) {c.r[EAX]=0;c.last_error=8;}
+                break;
+            }
+            case pe32::ApiId::GetEnvironmentStringsA:
+            case pe32::ApiId::GetEnvironmentStringsW: {
+                try {ensure_process_data();c.r[EAX]=(api.id==pe32::ApiId::GetEnvironmentStringsW)?c.process_environment_w:c.process_environment_a;c.last_error=0;}
+                catch(...) {c.r[EAX]=0;c.last_error=8;}
+                break;
+            }
+            case pe32::ApiId::FreeEnvironmentStringsA:
+            case pe32::ApiId::FreeEnvironmentStringsW: {
+                const uint32_t block=arg(0);
+                const uint32_t expected=(api.id==pe32::ApiId::FreeEnvironmentStringsW)?c.process_environment_w:c.process_environment_a;
+                if(block && block==expected){c.r[EAX]=1;c.last_error=0;}else{c.r[EAX]=0;c.last_error=87;}
                 break;
             }
             case pe32::ApiId::GetModuleFileNameA:
@@ -1383,6 +1402,9 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
   cpu.current_directory="C:\\Game";
   cpu.process_data_ready=true;
   cpu.process_command_line_a=process_environment.command_line_ansi;
+  cpu.process_command_line_w=process_environment.command_line_wide;
+  cpu.process_environment_a=process_environment.environment_ansi;
+  cpu.process_environment_w=process_environment.environment;
   const uint32_t budget=1000000u;
   const uint32_t executed=run(cpu,budget);
   std::ostringstream out;
@@ -1482,7 +1504,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
    "VirtualAlloc","VirtualFree","CreateFileA","ReadFile","WriteFile","CloseHandle","SetFilePointer","GetFileSize",
    "DeleteFileA","GetFileAttributesA","FindFirstFileA","FindNextFileA","FindClose","SetEndOfFile","FlushFileBuffers","GetProcessHeap","HeapAlloc","HeapFree",
    "HeapSize","GetCurrentDirectoryA","SetCurrentDirectoryA","GetEnvironmentVariableA","SetEnvironmentVariableA",
-   "GetCommandLineA","GetModuleFileNameA","GetModuleHandleA","GetFileType","GetFileSizeEx","GetFullPathNameA",
+   "GetCommandLineA","GetCommandLineW","GetEnvironmentStringsA","GetEnvironmentStringsW","FreeEnvironmentStringsA","FreeEnvironmentStringsW","GetModuleFileNameA","GetModuleHandleA","GetFileType","GetFileSizeEx","GetFullPathNameA",
    "Sleep","QueryPerformanceCounter","QueryPerformanceFrequency","GetTickCount64","GetSystemTimeAsFileTime",
    "IsDebuggerPresent","GetCurrentProcess","GetCurrentThread","GetSystemInfo","GetVersion","CreateHardLinkW",
    "LoadLibraryA","LoadLibraryW","GetModuleHandleW","GetProcAddress","FreeLibrary",

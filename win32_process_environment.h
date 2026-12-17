@@ -18,6 +18,7 @@ struct ProcessEnvironment {
     uint32_t teb=TEB_ADDRESS;
     uint32_t parameters=PARAMETERS_ADDRESS;
     uint32_t environment=0;
+    uint32_t command_line_ansi=0;
 };
 
 inline std::vector<uint8_t> utf16_ascii(const std::string& value) {
@@ -37,6 +38,13 @@ inline void write_u16(pe32::GuestAddressSpace& guest,uint32_t address,uint16_t v
     guest.write8(address,uint8_t(value));
     guest.write8(address+1u,uint8_t(value>>8));
 }
+inline void write_ansi_string(pe32::GuestAddressSpace& guest,uint32_t address,const std::string& value) {
+    if (value.size()>=0x1000u || address>UINT32_MAX-uint32_t(value.size()+1u))
+        throw std::runtime_error("Línea de comandos ANSI demasiado grande");
+    for(size_t i=0;i<value.size();++i) guest.write8(address+uint32_t(i),uint8_t(value[i]));
+    guest.write8(address+uint32_t(value.size()),0);
+}
+
 inline void write_unicode_string(pe32::GuestAddressSpace& guest,uint32_t descriptor,
                                  uint32_t buffer,const std::string& value) {
     const auto bytes=utf16_ascii(value);
@@ -57,7 +65,7 @@ inline ProcessEnvironment initialize(pe32::GuestAddressSpace& guest,uint32_t ima
     guest.map(PEB_ADDRESS,std::vector<uint8_t>(0x1000u,0));
     guest.map(TEB_ADDRESS,std::vector<uint8_t>(0x1000u,0));
     guest.map(PARAMETERS_ADDRESS,std::vector<uint8_t>(0x1000u,0));
-    guest.map(STRINGS_ADDRESS,std::vector<uint8_t>(0x4000u,0));
+    guest.map(STRINGS_ADDRESS,std::vector<uint8_t>(0x5000u,0));
 
     // TEB: NtTib.Self and ProcessEnvironmentBlock.
     guest.write32(TEB_ADDRESS+0x18u,TEB_ADDRESS);
@@ -80,6 +88,9 @@ inline ProcessEnvironment initialize(pe32::GuestAddressSpace& guest,uint32_t ima
     guest.write32(PARAMETERS_ADDRESS+0x48u,env);
     // Minimal double-NUL UTF-16 environment block.
     guest.write8(env,0); guest.write8(env+1u,0);
-    return {PEB_ADDRESS,TEB_ADDRESS,PARAMETERS_ADDRESS,env};
+    // GetCommandLineA returns an ANSI pointer, not the PEB address.
+    const uint32_t command_ansi=STRINGS_ADDRESS+0x4000u;
+    write_ansi_string(guest,command_ansi,command_line);
+    return {PEB_ADDRESS,TEB_ADDRESS,PARAMETERS_ADDRESS,env,command_ansi};
 }
 } // namespace win32env

@@ -1592,6 +1592,118 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
  }
 }
 
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_dovahkiin_emulator_MainActivity_nativeTestDllLoader(JNIEnv* env,jobject thiz,jstring input_path) {
+ try {
+  if(!input_path) throw std::runtime_error("Selecciona Oblivion.exe desde la carpeta indexada.");
+  const char* raw=env->GetStringUTFChars(input_path,nullptr);
+  if(!raw) throw std::runtime_error("No se pudo convertir la ruta del EXE.");
+  const std::string exe_path=canonical_game_path(raw);
+  env->ReleaseStringUTFChars(input_path,raw);
+  Cpu cpu; cpu.jni_env=env; cpu.activity=thiz;
+  auto read_whole_file=[&](const std::string& path)->std::vector<uint8_t> {
+   const jlong size=java_game_file_size(cpu,path);
+   if(size<=0 || size>128ll*1024ll*1024ll)
+    throw std::runtime_error("Archivo no encontrado, vacío o supera 128 MB: "+path);
+   std::vector<uint8_t> bytes(static_cast<size_t>(size));
+   uint32_t offset=0;
+   while(uint64_t(offset)<uint64_t(size)) {
+    const uint32_t count=uint32_t(std::min<uint64_t>(1024u*1024u,uint64_t(size)-offset));
+    std::vector<uint8_t> part;
+    if(!java_game_file_read(cpu,path,offset,count,part) || part.size()!=count)
+     throw std::runtime_error("Lectura SAF incompleta de "+path+" en offset "+std::to_string(offset));
+    std::copy(part.begin(),part.end(),bytes.begin()+offset);
+    offset+=count;
+   }
+   return bytes;
+  };
+  const std::vector<uint8_t> exe_bytes=read_whole_file(exe_path);
+  pe32::LoadedImage main_image=pe32::map_image(exe_bytes);
+  pe32::GuestAddressSpace guest;
+  guest.map_image(main_image);
+  const std::string win_path="C:\\Game\\"+win32env::basename_windows(exe_path);
+  const auto process=win32env::initialize(guest,main_image.metadata.image_base,win_path,
+      "\""+win_path+"\"","C:\\Game",main_image.metadata.entry_rva,main_image.metadata.size_of_image);
+  uint32_t next_entry=0x7FFB0000u;
+  uint32_t next_stub=0;
+  std::unordered_map<uint32_t,uint32_t> entry_by_base;
+  std::unordered_map<std::string,uint32_t> system_bases,system_offsets;
+  std::vector<pe32::ApiBinding> known_apis;
+  uint32_t known_api_count=0,placeholder_api_count=0,real_dll_count=0;
+  const std::set<std::string> system_libraries={
+   "kernel32.dll","kernelbase.dll","ntdll.dll","user32.dll","gdi32.dll",
+   "advapi32.dll","shell32.dll","ole32.dll","oleaut32.dll","comctl32.dll",
+   "winmm.dll","version.dll","ws2_32.dll","msvcrt.dll","msvcr71.dll",
+   "msvcr80.dll","msvcr90.dll","msvcr100.dll","msvcr110.dll","msvcr120.dll",
+   "msvcr140.dll","ucrtbase.dll","d3d9.dll","d3d8.dll","ddraw.dll"
+  };
+  pe32::ModuleLoader loader(guest,
+   [&](const std::string& name)->std::vector<uint8_t> {
+    auto bytes=read_whole_file(name); ++real_dll_count; return bytes;
+   },
+   [&](const pe32::ImportSymbol& symbol)->uint32_t {
+    const std::string library=pe32::lower_ascii(symbol.library);
+    if(system_libraries.find(library)==system_libraries.end()) return 0;
+    uint32_t base=0;
+    auto found=system_bases.find(library);
+    if(found==system_bases.end()) {
+     const uint32_t index=uint32_t(system_bases.size());
+     base=0x71000000u+index*0x10000u;
+     guest.map(base,std::vector<uint8_t>(0x10000u,0xC3u));
+     if(next_entry>0x7FFAE000u) throw std::runtime_error("Se agotaron entradas LDR para DLL de sistema.");
+     win32env::append_module(guest,next_entry,base,0,0x10000u,"C:\\Windows\\System32\\"+library);
+     entry_by_base[base]=next_entry; next_entry+=0x1000u;
+     system_bases.emplace(library,base); system_offsets.emplace(library,0u);
+    } else base=found->second;
+    uint32_t& offset=system_offsets[library];
+    if(offset>0xFFF0u) throw std::runtime_error("Se agotaron stubs de API para "+library);
+    const uint32_t address=base+offset; offset+=4u;
+    if(!symbol.by_ordinal) {
+     pe32::ApiBinding binding;
+     if(make_dynamic_api(symbol.name,address,binding)) {
+      binding.library=library; known_apis.push_back(binding); ++known_api_count;
+     } else ++placeholder_api_count;
+    } else ++placeholder_api_count;
+    return address;
+   },
+   [&](const std::string& path,uint32_t base,uint32_t entry_rva,uint32_t image_size) {
+    if(next_entry>0x7FFAE000u) throw std::runtime_error("Se agotaron entradas LDR para DLL.");
+    win32env::append_module(guest,next_entry,base,entry_rva,image_size,"C:\\Game\\"+path);
+    entry_by_base[base]=next_entry; next_entry+=0x1000u;
+   },
+   [&](const std::string&,uint32_t base) {
+    auto found=entry_by_base.find(base);
+    if(found!=entry_by_base.end()) { win32env::remove_module(guest,found->second); entry_by_base.erase(found); }
+   });
+  const auto imports=pe32::parse_imports(main_image);
+  std::set<std::string> requested;
+  for(const auto& symbol:imports) requested.insert(pe32::lower_ascii(symbol.library));
+  for(const std::string& library:requested)
+   if(system_libraries.find(library)==system_libraries.end()) loader.load(library);
+  std::ostringstream out;
+  out<<"PRUEBA DE CARGADOR RECURSIVO PE32 + SAF\n";
+  out<<"EXE: "<<exe_path<<"\nImageBase: 0x"<<std::hex<<main_image.metadata.image_base<<std::dec<<"\n";
+  out<<"Importaciones directas: "<<imports.size()<<" · DLL solicitadas: "<<requested.size()<<"\n";
+  out<<"DLL PE reales cargadas recursivamente: "<<loader.module_count()<<" · lecturas de DLL: "<<real_dll_count<<"\n";
+  out<<"APIs Windows conocidas: "<<known_api_count<<" · stubs provisionales: "<<placeholder_api_count<<"\n";
+  out<<"TEB FS base: 0x"<<std::hex<<process.teb<<" · PEB: 0x"<<process.peb<<std::dec<<"\n";
+  out<<"Lista PEB InMemoryOrder:";
+  const uint32_t head=win32env::LDR_DATA_ADDRESS+0x14u;
+  uint32_t link=guest.read32(head); size_t count=0;
+  while(link!=head && count<256u) {
+   const uint32_t entry=link-0x08u;
+   const std::string name=win32env::read_unicode_ascii(guest,entry+0x2Cu);
+   out<<"\n  "<<name<<" · 0x"<<std::hex<<guest.read32(entry+0x18u)<<std::dec;
+   link=guest.read32(link); ++count;
+  }
+  out<<"\nMódulos en PEB (incluido EXE): "<<count+1u<<"\n";
+  out<<"Resultado: dependencias PE no-sistema encontradas fueron mapeadas; APIs del sistema usan stubs provisionales. No ejecuta Oblivion ni implementa aún Direct3D 9.";
+  return env->NewStringUTF(out.str().c_str());
+ } catch(const std::exception& e) {
+  return env->NewStringUTF((std::string("CARGADOR DLL PE32: FALLO\n")+e.what()).c_str());
+ }
+}
+
 extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_nativeTestGameFileBridge(JNIEnv* env,jobject thiz,jstring input_path) {
  try {
   if(!input_path) throw std::runtime_error("No se recibió una ruta de archivo.");

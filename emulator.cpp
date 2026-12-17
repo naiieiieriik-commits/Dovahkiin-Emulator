@@ -1650,7 +1650,7 @@ Java_com_dovahkiin_emulator_MainActivity_nativeTestDllLoader(JNIEnv* env,jobject
      const uint32_t index=uint32_t(system_bases.size());
      base=0x71000000u+index*0x10000u;
      guest.map(base,std::vector<uint8_t>(0x10000u,0xC3u));
-     if(next_entry>0x7FFAE000u) throw std::runtime_error("Se agotaron entradas LDR para DLL de sistema.");
+     if(next_entry>0x7FFBE000u) throw std::runtime_error("Se agotaron entradas LDR para DLL de sistema.");
      win32env::append_module(guest,next_entry,base,0,0x10000u,"C:\\Windows\\System32\\"+library);
      entry_by_base[base]=next_entry; next_entry+=0x1000u;
      system_bases.emplace(library,base); system_offsets.emplace(library,0u);

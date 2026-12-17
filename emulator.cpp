@@ -1437,6 +1437,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
   cpu.command_line="\"C:\\Game\\selected.exe\"";
   cpu.current_directory="C:\\Game";
   cpu.process_data_ready=true;
+  cpu.fs_base=process_environment.teb;
   cpu.process_command_line_a=process_environment.command_line_ansi;
   cpu.process_command_line_w=process_environment.command_line_wide;
   cpu.process_environment_a=process_environment.environment_ansi;

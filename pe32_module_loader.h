@@ -271,6 +271,73 @@ public:
         }
         return true;
     }
+    static bool self_test_nested_rollback() {
+        try {
+            GuestAddressSpace guest;
+            const auto application=make_test_pe(false,false,true,false,0x62000000u);
+            ModuleLoader loader(guest,[&](const std::string& name)->std::vector<uint8_t>{
+                if(name=="app.dll") return application;
+                return {};
+            });
+            try { loader.load("app.dll"); return false; } catch(...) {}
+            return guest.region_count()==0u && loader.module_count()==0u;
+        } catch(...) { return false; }
+    }
+    static bool self_test_forwarder_and_cycle() {
+        try {
+            const auto target=make_test_pe(true,true,false,false,0x61000000u);
+            auto forwarder=make_test_pe(true,true,false,false,0x62000000u);
+            // Export function RVA becomes a forwarder string inside export directory.
+            const char text[]="target.Func";
+            for(size_t i=0;i<sizeof(text);++i) forwarder[0x360u+i]=uint8_t(text[i]);
+            forwarder[0x340]=0x60; forwarder[0x341]=0x11; forwarder[0x342]=0; forwarder[0x343]=0;
+            GuestAddressSpace guest;
+            ModuleLoader loader(guest,[&](const std::string& name)->std::vector<uint8_t>{
+                if(name=="forwarder.dll") return forwarder;
+                if(name=="target.dll") return target;
+                return {};
+            });
+            const uint32_t address=loader.resolve("forwarder.dll","Func");
+            if(address!=0x61001000u || loader.module_count()!=2u) return false;
+        } catch(...) { return false; }
+        try {
+            auto a=make_test_pe(true,true,false,false,0x63000000u);
+            auto b=make_test_pe(true,true,false,false,0x64000000u);
+            const char to_b[]="b.Func"; const char to_a[]="a.Func";
+            for(size_t i=0;i<sizeof(to_b);++i) a[0x360u+i]=uint8_t(to_b[i]);
+            for(size_t i=0;i<sizeof(to_a);++i) b[0x360u+i]=uint8_t(to_a[i]);
+            a[0x340]=0x60; a[0x341]=0x11; a[0x342]=0; a[0x343]=0;
+            b[0x340]=0x60; b[0x341]=0x11; b[0x342]=0; b[0x343]=0;
+            GuestAddressSpace guest;
+            ModuleLoader loader(guest,[&](const std::string& name)->std::vector<uint8_t>{
+                if(name=="a.dll") return a;
+                if(name=="b.dll") return b;
+                return {};
+            });
+            try { (void)loader.resolve("a.dll","Func"); return false; } catch(...) {}
+            return guest.region_count()==0u && loader.module_count()==0u;
+        } catch(...) { return false; }
+    }
+    static bool self_test_relocation() {
+        try {
+            constexpr uint32_t preferred=0x61000000u;
+            auto image=make_test_pe(true,false,false,false,preferred);
+            auto w32=[&](size_t p,uint32_t v){for(unsigned i=0;i<4;i++)image[p+i]=uint8_t(v>>(i*8));};
+            auto w16=[&](size_t p,uint16_t v){image[p]=uint8_t(v);image[p+1]=uint8_t(v>>8);};
+            w32(0x98+136,0x1180); w32(0x98+140,12);
+            w32(0x220,preferred+0x1234u);
+            w32(0x380,0x1000); w32(0x384,12); w16(0x388,0x3020); w16(0x38a,0);
+            GuestAddressSpace guest;
+            guest.map(preferred,std::vector<uint8_t>(0x1000u,0));
+            ModuleLoader loader(guest,[&](const std::string& name)->std::vector<uint8_t>{
+                return name=="reloc.dll"?image:std::vector<uint8_t>{};
+            });
+            const Module& loaded=loader.load("reloc.dll");
+            const uint32_t relocated=guest.read32(loaded.base+0x1020u);
+            return loaded.base!=preferred && relocated==loaded.base+0x1234u &&
+                   guest.region_count()==2u && loader.module_count()==1u;
+        } catch(...) { return false; }
+    }
     static bool self_test_failure_rollback() {
         try {
             GuestAddressSpace guest;

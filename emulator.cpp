@@ -1954,7 +1954,7 @@ bool d3d9FormatOk=d3d9vk::self_test();
 bool processEnvironmentOk=false;
 try {
  pe32::GuestAddressSpace envSpace;
- const auto env=win32env::initialize(envSpace,0x400000u,"C:\\Game\\game.exe","\"C:\\Game\\game.exe\"","C:\\Game");
+ const auto env=win32env::initialize(envSpace,0x400000u,"C:\\Game\\game.exe","\\\"C:\\Game\\game.exe\\\"","C:\\Game",0x1000u,0x2000u);
  processEnvironmentOk=env.peb==win32env::PEB_ADDRESS&&env.teb==win32env::TEB_ADDRESS&&
    envSpace.read32(env.peb+0x08u)==0x400000u&&envSpace.read32(env.peb+0x10u)==env.parameters&&
    envSpace.read32(env.teb+0x18u)==env.teb&&envSpace.read32(env.teb+0x30u)==env.peb&&

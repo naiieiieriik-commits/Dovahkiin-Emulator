@@ -229,13 +229,12 @@ static std::vector<ApiBinding> bind_imports(LoadedImage& image,uint32_t stub_bas
     const auto imports=parse_imports(image);
     std::vector<ApiBinding> bindings;
     for (const ImportSymbol& symbol:imports) {
-        if (symbol.by_ordinal) throw std::runtime_error("Importación por ordinal aún no compatible");
+        if (symbol.by_ordinal) continue;
         const std::string library=lower_ascii(symbol.library);
         const bool is_crt=(library=="msvcrt.dll" || library=="msvcr71.dll" || library=="msvcr80.dll" ||
             library=="msvcr90.dll" || library=="msvcr100.dll" || library=="msvcr110.dll" || library=="msvcr120.dll" ||
             library=="msvcr140.dll" || library=="ucrtbase.dll");
-        if ((library!="kernel32.dll" && library!="kernelbase.dll" && library!="advapi32.dll" && library!="comctl32.dll" && library!="user32.dll" && !is_crt))
-            throw std::runtime_error("Biblioteca Windows aún no compatible: "+symbol.library);
+        if ((library!="kernel32.dll" && library!="kernelbase.dll" && library!="advapi32.dll" && library!="comctl32.dll" && library!="user32.dll" && !is_crt)) continue;
         ApiBinding binding;
         binding.name=symbol.name;
         binding.library=library;

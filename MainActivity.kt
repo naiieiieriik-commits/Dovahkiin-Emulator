@@ -34,6 +34,8 @@ import android.widget.TextView
 import android.widget.Toast
 import java.util.Locale
 import java.io.ByteArrayOutputStream
+import java.security.DigestOutputStream
+import java.security.MessageDigest
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -48,6 +50,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
     private lateinit var peRunButton: Button
     private var selectedPeBytes: ByteArray? = null
     private var selectedIsoUri: android.net.Uri? = null
+    private var pendingIsoExportPath: String? = null
     @Volatile private var selectedIsoEntries: List<Iso9660Reader.Entry> = emptyList()
     private val gameFileUris = HashMap<String, android.net.Uri>()
     private var gameIndexReady = false
@@ -265,6 +268,27 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             }
         }
 
+        val exportSetupButton = Button(this).apply {
+            text = "Exportar setup.exe para análisis"
+            setOnClickListener {
+                val isoUri = selectedIsoUri
+                val setup = selectedIsoEntries.firstOrNull {
+                    it.path.substringAfterLast('/').equals("setup.exe", true)
+                }
+                if (isoUri == null || setup == null) {
+                    peReportView?.text = "Primero selecciona el ISO que contiene setup.exe."
+                } else {
+                    pendingIsoExportPath = setup.path
+                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "application/octet-stream"
+                        putExtra(Intent.EXTRA_TITLE, "setup.exe")
+                    }
+                    startActivityForResult(intent, 613)
+                }
+            }
+        }
+
         val folderButton = Button(this).apply {
             text = "Seleccionar carpeta del juego"
             setOnClickListener {
@@ -394,6 +418,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         layout.addView(peTitle)
         layout.addView(peButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(isoButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        layout.addView(exportSetupButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(folderButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(bridgeTestButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(dllLoaderButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -423,6 +448,39 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             Thread {
                 val output = try { scanGameFolder(uri) }
                 catch (e: Exception) { "No se pudo leer la carpeta: " + (e.message ?: "desconocido") }
+                runOnUiThread { report.text = output }
+            }.start()
+            return
+        }
+        if (requestCode == 613) {
+            val path = pendingIsoExportPath
+            pendingIsoExportPath = null
+            val isoUri = selectedIsoUri
+            val report = peReportView ?: return
+            if (path == null || isoUri == null) {
+                report.text = "Se perdió la selección del setup.exe o del ISO. Vuelve a seleccionar el disco."
+                return
+            }
+            report.text = "Copiando setup.exe desde el ISO por bloques y calculando SHA-256..."
+            Thread {
+                val output = try {
+                    Iso9660Reader(contentResolver, isoUri).use { reader ->
+                        val entry = reader.scan().firstOrNull { it.path.equals(path, true) }
+                            ?: throw IllegalStateException("setup.exe ya no aparece en el ISO.")
+                        val destination = contentResolver.openOutputStream(uri, "w")
+                            ?: throw IllegalStateException("Android no permitió crear el archivo de destino.")
+                        val digest = MessageDigest.getInstance("SHA-256")
+                        destination.use { stream ->
+                            DigestOutputStream(stream, digest).use { hashed ->
+                                reader.copyEntryTo(entry, hashed, 128L * 1024L * 1024L)
+                            }
+                        }
+                        val hash = digest.digest().joinToString("") { "%02x".format(it) }
+                        "Exportación terminada.\nArchivo: setup.exe\nTamaño: \${entry.size} bytes\nSHA-256: $hash\n\nEl archivo se copió sin ejecutar el instalador ni modificar el ISO. Compártelo aquí como archivo adjunto para analizar su versión y estructura."
+                    }
+                } catch (e: Exception) {
+                    "No se pudo exportar setup.exe: \${e.message ?: "error desconocido"}"
+                }
                 runOnUiThread { report.text = output }
             }.start()
             return

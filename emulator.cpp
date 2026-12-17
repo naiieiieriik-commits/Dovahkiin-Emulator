@@ -1381,7 +1381,8 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
   guest.map(0x7FFE0000u,std::vector<uint8_t>(0x00010000u,0));
   const auto process_environment=win32env::initialize(
       guest,image.metadata.image_base,"C:\\Game\\selected.exe",
-      "\"C:\\Game\\selected.exe\"","C:\\Game");
+      "\"C:\\Game\\selected.exe\"","C:\\Game",
+      image.metadata.entry_rva,image.metadata.size_of_image);
   Cpu cpu;
   cpu.jni_env=env;cpu.activity=thiz;
   cpu.guest=&guest;

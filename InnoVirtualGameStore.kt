@@ -40,6 +40,7 @@ internal class InnoVirtualGameStore(
     private var metadata: Iso9660Reader.InnoMetadataReport? = null
     private var files = emptyMap<String, VirtualFile>()
     private var executablePath: String? = null
+    private val verifiedCachePaths = HashSet<String>()
     private val cacheRoot: File by lazy {
         File(File(context.filesDir, "virtual-inno-cache"), sourceIdentity()).apply { mkdirs() }
     }
@@ -159,7 +160,15 @@ internal class InnoVirtualGameStore(
         require(target.path.startsWith(canonicalRoot.path + File.separator)) {
             "La ruta de caché intenta salir del directorio virtual."
         }
-        if (target.isFile && target.length() == item.size) return target
+        val cacheKey = item.path.lowercase(Locale.ROOT)
+        if (target.isFile && target.length() == item.size && cacheKey in verifiedCachePaths) return target
+        if (target.isFile && target.length() == item.size) {
+            if (sha1File(target).equals(parsedSha1(item), true)) {
+                verifiedCachePaths.add(cacheKey)
+                return target
+            }
+        }
+        if (target.exists()) require(target.delete()) { "No se pudo eliminar una caché dañada: " + item.path }
         target.parentFile?.mkdirs()
         if (target.exists()) require(target.delete()) { "No se pudo invalidar un archivo de caché incompleto." }
         val temporary = File(target.parentFile, target.name + ".partial")
@@ -182,6 +191,7 @@ internal class InnoVirtualGameStore(
                 require(target.length() == item.size) { "Copia de caché incompleta: " + item.path }
                 temporary.delete()
             }
+            verifiedCachePaths.add(cacheKey)
             pruneCache(target)
             return target
         } catch (error: Exception) {
@@ -204,17 +214,38 @@ internal class InnoVirtualGameStore(
         }
     }
 
+    private fun parsedSha1(item: VirtualFile): String {
+        val parsed = metadata ?: error("El índice Inno no está preparado.")
+        return parsed.locations[item.record.locationEntry.toInt()].sha1
+    }
+
+    private fun sha1File(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-1")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                if (count > 0) digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
     private fun sourceIdentity(): String {
         var size = -1L
+        var modified = -1L
         runCatching {
-            resolver.query(isoUri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            resolver.query(isoUri, arrayOf(OpenableColumns.SIZE, android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED), null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst()) {
-                    val index = cursor.getColumnIndex(OpenableColumns.SIZE)
-                    if (index >= 0 && !cursor.isNull(index)) size = cursor.getLong(index)
+                    val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) size = cursor.getLong(sizeIndex)
+                    val modifiedIndex = cursor.getColumnIndex(android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                    if (modifiedIndex >= 0 && !cursor.isNull(modifiedIndex)) modified = cursor.getLong(modifiedIndex)
                 }
             }
         }
-        val raw = isoUri.toString() + "|" + size
+        val raw = isoUri.toString() + "|" + size + "|" + modified
         return MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
             .take(16).joinToString("") { "%02x".format(it) }
     }

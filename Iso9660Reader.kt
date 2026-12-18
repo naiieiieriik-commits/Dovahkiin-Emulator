@@ -562,7 +562,7 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         metadata: InnoMetadataReport,
         file: InnoFileRecord,
         output: OutputStream,
-        maximumFileBytes: Long = 512L * 1024L * 1024L
+        maximumFileBytes: Long = 8L * 1024L * 1024L * 1024L
     ): String {
         require(metadata.offset1 == 0L) { "Este instalador usa datos embebidos en setup.exe; el extractor externo aún no acepta ese modo." }
         require(file.fileType == 0) { "El registro seleccionado no es un archivo normal del juego." }
@@ -570,8 +570,8 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         require(file.locationEntry >= 0L && file.locationEntry < metadata.locations.size.toLong()) { "LocationEntry fuera del índice." }
         val location = metadata.locations[file.locationEntry.toInt()]
         require(location.originalSize in 1L..maximumFileBytes) { "Tamaño del archivo fuera del límite seguro: ${location.originalSize}." }
-        require(location.chunkSuboffset >= 0L && location.chunkSuboffset <= 1024L * 1024L * 1024L) { "Desplazamiento del archivo fuera del límite seguro." }
-        require(location.compressedSize in 1L..(1024L * 1024L * 1024L)) { "Tamaño del chunk comprimido no válido." }
+        require(location.chunkSuboffset >= 0L && location.chunkSuboffset <= 8L * 1024L * 1024L * 1024L) { "Desplazamiento del archivo fuera del límite seguro." }
+        require(location.compressedSize in 1L..(8L * 1024L * 1024L * 1024L)) { "Tamaño del chunk comprimido no válido." }
         require((location.flags and 0x40) == 0) { "El chunk está cifrado. No se intentará eludir la contraseña." }
         val sliceFiles = entries.filter { !it.isDirectory && Regex("(?i)^setup-[0-9]+\\.bin$").matches(it.path.substringAfterLast('/')) }
             .associateBy { it.path.substringAfterLast('/').lowercase(java.util.Locale.ROOT).substringAfter("setup-").substringBefore('.').toIntOrNull() ?: -1 }
@@ -587,7 +587,7 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
             require(magic.contentEquals(byteArrayOf(0x7A,0x6C,0x62,0x1A))) { "El chunk no comienza con la firma zlb." }
             val compressed = (location.flags and 0x80) != 0
             val needed = Math.addExact(location.chunkSuboffset, location.originalSize)
-            require(needed in 1L..(1024L * 1024L * 1024L)) { "El tamaño descomprimido requerido supera el límite." }
+            require(needed in 1L..(16L * 1024L * 1024L * 1024L)) { "El tamaño descomprimido requerido supera el límite." }
             val decoder: InputStream = if (!compressed) {
                 source
             } else when (metadata.compressionMethod) {

@@ -542,19 +542,21 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                         val entries = reader.scan()
                         val setup = entries.firstOrNull { !it.isDirectory && it.path.substringAfterLast('/').equals("setup.exe", true) }
                             ?: throw IllegalStateException("No se encontró setup.exe.")
-                        val metadata = reader.inspectInno550Metadata(setup)
-                        val candidates = metadata.files.filter { file ->
-                            file.fileType == 0 &&
-                                (file.source.substringAfterLast('\\').equals("Oblivion.exe", true) ||
-                                 file.destination.substringAfterLast('\\').equals("Oblivion.exe", true))
-                        }
-                        if (candidates.size != 1) throw IllegalStateException(
-                            "Se esperaba un único registro Oblivion.exe y se encontraron ${candidates.size}. Consulta el informe Inno."
-                        )
+                        val extractor = InstallerExtractorRegistry.createInnoIso(reader, entries, setup)
+                        val commonSource = IsoInstallerSource(reader, entries)
                         val tempFile = java.io.File.createTempFile("dovahkiin-oblivion-", ".exe", cacheDir)
                         temporary = tempFile
-                        val chunkResult = java.io.FileOutputStream(tempFile).use { stream ->
-                            reader.extractInno550File(entries, metadata, candidates.single(), stream)
+                        val chunkResult = extractor.use { active ->
+                            active.open(commonSource)
+                            val candidates = active.listEntries().filter {
+                                it.path.substringAfterLast('/').equals("Oblivion.exe", true)
+                            }
+                            if (candidates.size != 1) throw IllegalStateException(
+                                "Se esperaba una única entrada Oblivion.exe y se encontraron ${candidates.size}. Consulta el informe Inno."
+                            )
+                            java.io.FileOutputStream(tempFile).use { stream -> active.copyEntry(candidates.single(), stream) }
+                            (active as? IsoInnoSetupExtractor)?.lastVerification()
+                                ?: "Extracción terminada; verificación del extractor no disponible."
                         }
                         val peResult = GameManifestCodec.verifyPe32File(tempFile)
                         val gameDir = java.io.File(filesDir, "games/oblivion")

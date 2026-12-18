@@ -208,6 +208,12 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
             }
         }
         val loaderTable = if (loaderTableOffset >= 0 && loaderTableOffset + 44 <= setupSample.size) setupSample.copyOfRange(loaderTableOffset, loaderTableOffset + 44) else null
+        val offset0 = loaderTable?.let { u32(it, 32) }
+        val offset1 = loaderTable?.let { u32(it, 36) }
+        val offset0Preview = if (offset0 != null && offset0 > 0L && offset0 + 160L <= setup.size)
+            readEntryBytes(setup, offset0, 160) else null
+        val offset1Preview = if (offset1 != null && offset1 > 0L && offset1 + 96L <= setup.size)
+            readEntryBytes(setup, offset1, 96) else null
         return buildString {
             appendLine("DOVAHKIIN EMULATOR - INFORME DE DIAGNOSTICO INNO SETUP")
             appendLine("Generado desde la ISO; no se ejecutó setup.exe ni se modificó el disco.")
@@ -226,6 +232,13 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
                 appendLine("  UncompressedSizeEXE=${u32(loaderTable, 24)} CRCEXE=0x${u32(loaderTable, 28).toString(16)}")
                 appendLine("  Offset0=${u32(loaderTable, 32)} Offset1=${u32(loaderTable, 36)} TableCRC=0x${u32(loaderTable, 40).toString(16)}")
                 appendLine("  CRC de tabla todavía no validado.")
+                if (offset0Preview != null) {
+                    appendLine("  Offset0 primeros 160 bytes HEX: ${offset0Preview.joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }}")
+                    appendLine("  Offset0 ASCII: ${offset0Preview.map { val v = it.toInt() and 0xFF; if (v in 32..126) v.toChar() else '.' }.joinToString("")}")
+                }
+                if (offset1Preview != null) {
+                    appendLine("  Offset1 primeros 96 bytes HEX: ${offset1Preview.joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }}")
+                }
             } else {
                 appendLine("Tabla SetupLdr (ID de 12 bytes) no localizada en los primeros 16 MiB del EXE.")
             }

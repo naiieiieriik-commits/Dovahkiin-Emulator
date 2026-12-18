@@ -85,13 +85,28 @@ internal class InnoVirtualGameStore(
                     }
                     appPaths++
                     val key = path.lowercase(Locale.ROOT)
-                    if (indexed.containsKey(key)) {
+                    val previous = indexed[key]
+                    if (previous != null) {
                         duplicatePaths++
+                        val previousLocation = parsed.locations[previous.record.locationEntry.toInt()]
+                        val samePayload = previous.size == location.originalSize &&
+                            previousLocation.sha1.equals(location.sha1, true)
+                        if (!samePayload) {
+                            val previousConditions = "Components='${previous.record.components}', Tasks='${previous.record.tasks}', Languages='${previous.record.languages}', Check='${previous.record.check}'"
+                            val currentConditions = "Components='${record.components}', Tasks='${record.tasks}', Languages='${record.languages}', Check='${record.check}'"
+                            throw IllegalArgumentException(
+                                "Conflicto de destino Inno: '$path' aparece con contenidos distintos. " +
+                                "Anterior: source='${previous.record.source}', location=${previous.record.locationEntry}, " +
+                                "size=${previous.size}, SHA1=${previousLocation.sha1}, $previousConditions. " +
+                                "Nuevo: source='${record.source}', location=${record.locationEntry}, " +
+                                "size=${location.originalSize}, SHA1=${location.sha1}, $currentConditions. " +
+                                "No se elegirá un registro sin evaluar las condiciones del instalador."
+                            )
+                        }
                         overwrittenPaths++
-                        // Inno applies eligible [Files] records in script order.
-                        // A later record targeting the same destination replaces
-                        // the earlier one; retain that final record in the VFS.
                     }
+                    // Repeated destinations are safe to collapse only when both
+                    // records resolve to byte-identical payloads (same size + SHA-1).
                     indexed[key] = VirtualFile(path, record, location.originalSize)
                 }
                 require(indexed.isNotEmpty()) {

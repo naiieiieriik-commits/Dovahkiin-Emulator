@@ -423,10 +423,19 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
     }
 
 
+    data class InnoFileRecord(
+        val source:String,val destination:String,val locationEntry:Long,val attributes:Long,
+        val externalSize:Long,val permissions:Int,val options:Long,val fileType:Int
+    )
+    data class InnoLocationRecord(
+        val firstSlice:Long,val lastSlice:Long,val startOffset:Long,val chunkSuboffset:Long,
+        val originalSize:Long,val compressedSize:Long,val sha1:String,val flags:Int
+    )
     data class InnoMetadataReport(
         val appName:String,val appVersion:String,val compressionMethod:Int,val counts:List<Long>,
         val filesFound:Int,val locationsFound:Int,val targetFiles:List<String>,val locationDetails:List<String>,
-        val firstBlockBytes:Int,val secondBlockBytes:Int,val trailingBytes:Int
+        val firstBlockBytes:Int,val secondBlockBytes:Int,val trailingBytes:Int,
+        val files:List<InnoFileRecord>,val locations:List<InnoLocationRecord>,val offset1:Long
     )
 
     /** Parses the real Inno Setup 5.5.0 Unicode header, file records and location table. */
@@ -447,7 +456,9 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
             var p=0
             fun need(n:Int){require(n>=0 && p<=b.size-n){"Metadatos truncados en offset "+p}}
             fun u8():Int{need(1);return b[p++].toInt() and 255}
+            fun u16():Int{need(2);val v=(b[p].toInt() and 255) or ((b[p+1].toInt() and 255) shl 8);p+=2;return v}
             fun u32():Long{need(4);val v=(b[p].toLong() and 255) or ((b[p+1].toLong() and 255) shl 8) or ((b[p+2].toLong() and 255) shl 16) or ((b[p+3].toLong() and 255) shl 24);p+=4;return v}
+            fun i64():Long{need(8);var v=0L;for(i in 0..7)v=v or ((b[p+i].toLong() and 255L) shl (8*i));p+=8;return v}
             fun skip(n:Int){need(n);p+=n}
             fun str(w:Boolean):String{val n=u32();require(n<=4L*1024*1024 && n<=b.size-p){"Cadena fuera de límites: "+n};val x=b.copyOfRange(p,p+n.toInt());p+=n.toInt();return if(w)String(x,Charsets.UTF_16LE).trimEnd('\u0000') else String(x,Charsets.ISO_8859_1).trimEnd('\u0000')}
             fun strings(w:Int,a:Int=0):List<String>{val r=ArrayList<String>();repeat(w){r.add(str(true))};repeat(a){r.add(str(false))};return r}
@@ -481,12 +492,14 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         repeat(counts[4].toInt()){c.skipStrings(5);c.skip(42)}
         repeat(counts[5].toInt()){c.skipStrings(6);c.skip(26)}
         repeat(counts[6].toInt()){c.skipStrings(7);c.skip(27)}
-        val targets=ArrayList<String>();var fileCount=0
+        val targets=ArrayList<String>();val parsedFiles=ArrayList<InnoFileRecord>();var fileCount=0
         repeat(counts[7].toInt()){
-            val ss=c.strings(10);c.skip(20);val loc=c.u32();c.skip(4+8+2+4);val typ=c.u8();fileCount++
+            val ss=c.strings(10);c.skip(20);val loc=c.u32();val attribs=c.u32();val externalSize=c.i64()
+            val permissions=c.u16();val options=c.u32();val typ=c.u8();fileCount++
             val source=ss[0];val dest=ss[1]
-            if(source.contains("Oblivion.exe",true)||dest.contains("Oblivion.exe",true)||source.contains("OblivionLauncher.exe",true)||dest.contains("OblivionLauncher.exe",true))
-                targets.add("Source="+source+" | Dest="+dest+" | LocationEntry="+loc+" | FileType="+typ)
+            parsedFiles.add(InnoFileRecord(source,dest,loc,attribs,externalSize,permissions,options,typ))
+            if(source.contains(".exe",true)||dest.contains(".exe",true))
+                targets.add("Source="+source+" | Dest="+dest+" | LocationEntry="+loc+" | FileType="+typ+" | Options=0x"+options.toString(16))
         }
         repeat(counts[9].toInt()){c.skipStrings(13);c.skip(32)}
         repeat(counts[10].toInt()){c.skipStrings(10);c.skip(21)}
@@ -511,22 +524,24 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         val locationCount=counts[8].toInt()
         val recordSize=74
         require(block2.size==locationCount*recordSize){"Bloque 2="+block2.size+" bytes; esperados="+(locationCount*recordSize)+" para "+locationCount+" ubicaciones."}
-        val details=ArrayList<String>()
+        val details=ArrayList<String>();val parsedLocations=ArrayList<InnoLocationRecord>()
         for(index in 0 until locationCount){
             val p=index*recordSize
-            val first=u32(block2,p);val last=u32(block2,p+4)
-            val start=u32(block2,p+8);val chunkOffset=readLongLE(block2,p+12)
-            val original=readLongLE(block2,p+20);val compressed=readLongLE(block2,p+28)
+            val first=u32(block2,p);val last=u32(block2,p+4);val start=u32(block2,p+8)
+            val chunkOffset=readLongLE(block2,p+12);val original=readLongLE(block2,p+20);val compressed=readLongLE(block2,p+28)
             require(first<=last){"Ubicación $index tiene rango de slices invertido."}
             require(chunkOffset>=0L && original>=0L && compressed>=0L){"Ubicación $index contiene tamaño negativo."}
             require(p+74<=block2.size){"Registro de ubicación $index truncado."}
-            if(index<12) details.add("Location[$index]: slices=$first..$last start=$start chunkOffset=$chunkOffset original=$original compressed=$compressed flags=0x"+u16(block2,p+72).toString(16))
+            val sha=block2.copyOfRange(p+36,p+56).joinToString(""){"%02x".format(it.toInt() and 255)}
+            val flags=(block2[p+72].toInt() and 255) or ((block2[p+73].toInt() and 255) shl 8)
+            parsedLocations.add(InnoLocationRecord(first,last,start,chunkOffset,original,compressed,sha,flags))
+            if(index<12) details.add("Location[$index]: slices=$first..$last start=$start chunkOffset=$chunkOffset original=$original compressed=$compressed flags=0x"+flags.toString(16))
         }
-        for(line in targets){
-            val loc=Regex("LocationEntry=(\\d+)").find(line)?.groupValues?.get(1)?.toLongOrNull() ?: continue
-            require(loc==0xFFFFFFFFL || loc<locationCount.toLong()){"LocationEntry $loc fuera de rango."}
+        parsedFiles.forEach { file ->
+            require(file.locationEntry==0xFFFFFFFFL || file.locationEntry<locationCount.toLong()){"LocationEntry ${file.locationEntry} fuera de rango para ${file.destination}."}
         }
-        return InnoMetadataReport(hs[0],hs[9],method,counts,fileCount,locationCount,targets,details,block1.size,block2.size,trailing)
+        val offset1=u32(table,36)
+        return InnoMetadataReport(hs[0],hs[9],method,counts,fileCount,locationCount,targets,details,block1.size,block2.size,trailing,parsedFiles,parsedLocations,offset1)
     }
 
     private fun readLongLE(b:ByteArray,p:Int):Long {

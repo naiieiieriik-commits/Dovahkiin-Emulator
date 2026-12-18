@@ -60,17 +60,32 @@ internal class InnoVirtualGameStore(
                 require(parsed.files.size <= 50000) { "El índice Inno supera el límite de 50,000 registros." }
                 metadata = parsed
                 val indexed = LinkedHashMap<String, VirtualFile>()
+                val fileTypeCounts = parsed.files.groupingBy { it.fileType }.eachCount().toSortedMap()
+                var normalFiles = 0
+                var validLocations = 0
+                var appPaths = 0
+                val samples = ArrayList<String>()
                 for (record in parsed.files) {
-                    if (record.fileType != 0 || record.locationEntry == 0xFFFFFFFFL) continue
-                    val path = appRelativePath(record) ?: continue
+                    if (record.fileType != 0) continue
+                    normalFiles++
+                    if (record.locationEntry == 0xFFFFFFFFL) continue
                     val location = parsed.locations.getOrNull(record.locationEntry.toInt()) ?: continue
+                    validLocations++
                     if (location.originalSize !in 0L..(512L * 1024L * 1024L)) continue
+                    val path = appRelativePath(record) ?: run {
+                        if (samples.size < 8) samples.add("destDir='${record.destination}' destName='${record.destinationName}' source='${record.source}'")
+                        continue
+                    }
+                    appPaths++
                     val key = path.lowercase(Locale.ROOT)
                     require(!indexed.containsKey(key)) { "Ruta virtual duplicada en el instalador: " + path }
                     indexed[key] = VirtualFile(path, record, location.originalSize)
                 }
-                require(indexed.isNotEmpty()) { "No se encontraron archivos de juego bajo {app}." }
-                files = indexed
+                require(indexed.isNotEmpty()) {
+                    "Índice Inno sin rutas utilizables: registros=${parsed.files.size}, fileType=${fileTypeCounts}, " +
+                    "archivos normales=${normalFiles}, ubicaciones válidas=${validLocations}, rutas bajo {app}=${appPaths}. " +
+                    "Muestras: " + samples.joinToString(" | ")
+                }
                 val exe = indexed.values.filter {
                     it.path.substringAfterLast('/').equals("Oblivion.exe", true)
                 }

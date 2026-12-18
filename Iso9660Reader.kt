@@ -603,8 +603,12 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
                 4 -> {
                     val prop = source.read()
                     require(prop in 0..40) { "Propiedad LZMA2 no válida." }
-                    val dict = if (prop == 40) Int.MAX_VALUE else ((2 or (prop and 1)) shl (prop / 2 + 11))
-                    LimitedInnoInputStream(LZMA2InputStream(source, dict), needed)
+                    val dictLong = if (prop == 40) 0xFFFFFFFFL else
+                        ((2L or (prop.toLong() and 1L)) shl (prop / 2 + 11))
+                    require(dictLong in 1L..(128L * 1024L * 1024L)) {
+                        "Diccionario LZMA2 supera el límite de 128 MiB."
+                    }
+                    LimitedInnoInputStream(LZMA2InputStream(source, dictLong.toInt()), needed)
                 }
                 else -> throw IllegalArgumentException("CompressMethod no soportado: ${metadata.compressionMethod}.")
             }

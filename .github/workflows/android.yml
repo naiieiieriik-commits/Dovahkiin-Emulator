@@ -21,12 +21,18 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      # Mantiene la misma clave debug entre compilaciones para permitir actualizar sobre la APK instalada.
+      # Crear la clave antes de cachearla; así la primera ejecución también la conserva.
+      - name: Create stable Android debug signing key
+        run: |
+          mkdir -p ~/.android
+          if [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkeypair -v -keystore ~/.android/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
       - name: Restore persistent Android debug signing key
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
-          key: dovahkiin-android-debug-signing-v1
+          key: dovahkiin-android-debug-signing-v2
       - name: Install Android SDK packages
         run: |
           yes | sdkmanager --licenses
@@ -89,6 +95,6 @@ jobs:
           exit 1
       - uses: actions/upload-artifact@v4
         with:
-          name: dovahkiin-emulator-v8.35-inno-duplicate-path-debug
+          name: dovahkiin-emulator-v8.36-stable-signing-inno-debug
           path: /tmp/dovahkiin-source/**/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error

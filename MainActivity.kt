@@ -537,6 +537,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             report.text = "Leyendo el índice Inno, extrayendo Oblivion.exe, verificando SHA-1 y validando PE32..."
             Thread {
                 var temporary: java.io.File? = null
+                var extractedPeBytes: ByteArray? = null
                 val output = try {
                     val extraction = Iso9660Reader(contentResolver, isoUri).use { reader ->
                         val entries = reader.scan()
@@ -582,6 +583,9 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                         manifestFile.writeText(manifestJson, Charsets.UTF_8)
                         val manifestReloaded = GameManifestCodec.decode(manifestFile.readText(Charsets.UTF_8))
                         val manifestVerifiedExe = GameManifestCodec.resolveAndVerify(filesDir, manifestReloaded)
+                        if (internalExe.length() in 1L..(128L * 1024L * 1024L)) {
+                            extractedPeBytes = internalExe.readBytes()
+                        }
                         val destination = contentResolver.openOutputStream(uri, "w")
                             ?: throw IllegalStateException("Android no permitió escribir el EXE de destino.")
                         destination.use { out ->
@@ -602,7 +606,13 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                 } finally {
                     try { temporary?.delete() } catch (_: Exception) {}
                 }
-                runOnUiThread { report.text = output }
+                runOnUiThread {
+                    selectedPeBytes = extractedPeBytes
+                    peRunButton.isEnabled = extractedPeBytes != null
+                    report.text = output + if (extractedPeBytes != null)
+                        "\\n\\nEl EXE verificado ya está cargado para la prueba limitada del punto de entrada x86-32."
+                    else "\\n\\nEl EXE supera el límite de 128 MiB; se conserva en disco y no se carga completo en RAM."
+                }
             }.start()
             return
         }

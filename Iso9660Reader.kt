@@ -221,17 +221,50 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         val setup0StoredSize = offset0Preview?.takeIf { it.size >= 73 }?.let { u32(it, 68) }
         val setup0CompressedFlag = offset0Preview?.takeIf { it.size >= 73 }?.get(72)?.toInt()?.and(0xFF)
         val setup0FirstChunkOffset = (offset0 ?: -1L) + 73L
-        val setup0FirstChunkHeader = if (offset0 != null && setup0StoredSize != null &&
-            setup0StoredSize >= 4L && setup0FirstChunkOffset + 4L <= setup.size)
-            readEntryBytes(setup, setup0FirstChunkOffset, 4) else null
-        val setup0FirstChunkCrcStored = setup0FirstChunkHeader?.let { u32(it, 0) }
-        val setup0FirstChunkDataLength = if (setup0StoredSize != null)
-            minOf(4096L, (setup0StoredSize - 4L).coerceAtLeast(0L)).toInt() else 0
-        val setup0FirstChunkData = if (setup0FirstChunkHeader != null && setup0FirstChunkDataLength > 0 &&
-            setup0FirstChunkOffset + 4L + setup0FirstChunkDataLength <= setup.size)
-            readEntryBytes(setup, setup0FirstChunkOffset + 4L, setup0FirstChunkDataLength) else null
-        val setup0FirstChunkCrcCalculated = setup0FirstChunkData?.let {
-            java.util.zip.CRC32().apply { update(it) }.value
+        var setup0ChunksChecked = 0
+        var setup0ChunksValid = 0
+        var setup0ChunksInvalid = 0
+        var setup0ChunkBytesChecked = 0L
+        var setup0ChunkScanComplete = false
+        var setup0FirstChunkCrcStored: Long? = null
+        var setup0FirstChunkCrcCalculated: Long? = null
+        // Each framed subchunk is [CRC32 little-endian][up to 4096 data bytes].
+        // Scan the complete setup-0 block with a strict bound and constant memory.
+        if (offset0 != null && setup0StoredSize != null && setup0StoredSize >= 5L &&
+            setup0StoredSize <= 256L * 1024L * 1024L &&
+            setup0FirstChunkOffset >= 0L &&
+            setup0FirstChunkOffset <= setup.size - setup0StoredSize) {
+            var consumed = 0L
+            while (consumed < setup0StoredSize) {
+                val remaining = setup0StoredSize - consumed
+                if (remaining < 5L) {
+                    setup0ChunksInvalid++
+                    break
+                }
+                val frameOffset = setup0FirstChunkOffset + consumed
+                val crcBytes = readEntryBytes(setup, frameOffset, 4)
+                val dataLength = minOf(4096L, remaining - 4L).toInt()
+                if (dataLength <= 0) {
+                    setup0ChunksInvalid++
+                    break
+                }
+                val data = readEntryBytes(setup, frameOffset + 4L, dataLength)
+                if (data.size != dataLength) {
+                    setup0ChunksInvalid++
+                    break
+                }
+                val expected = u32(crcBytes, 0)
+                val actual = java.util.zip.CRC32().apply { update(data) }.value
+                if (setup0ChunksChecked == 0) {
+                    setup0FirstChunkCrcStored = expected
+                    setup0FirstChunkCrcCalculated = actual
+                }
+                setup0ChunksChecked++
+                if (expected == actual) setup0ChunksValid++ else setup0ChunksInvalid++
+                setup0ChunkBytesChecked += dataLength.toLong()
+                consumed += 4L + dataLength.toLong()
+            }
+            setup0ChunkScanComplete = consumed == setup0StoredSize
         }
         return buildString {
             appendLine("DOVAHKIIN EMULATOR - INFORME DE DIAGNOSTICO INNO SETUP")
@@ -257,9 +290,10 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
                     appendLine("  setup-0 bloque inicial: StoredSize=${setup0StoredSize} CompressedFlag=${setup0CompressedFlag}")
                     appendLine("  CRC cabecera bloque setup-0 almacenado=0x${setup0HeaderCrcStored.toString(16)} calculado=0x${setup0HeaderCrcCalculated.toString(16)}")
                     appendLine("  Validación CRC cabecera setup-0: ${if (setup0HeaderCrcStored == setup0HeaderCrcCalculated) "CORRECTA" else "NO COINCIDE"}")
-                    appendLine("  Primer sub-bloque setup-0: offset=${setup0FirstChunkOffset} bytesDatos=${setup0FirstChunkDataLength}")
-                    appendLine("  CRC sub-bloque almacenado=${setup0FirstChunkCrcStored?.let { "0x" + it.toString(16) } ?: "no disponible"} calculado=${setup0FirstChunkCrcCalculated?.let { "0x" + it.toString(16) } ?: "no disponible"}")
-                    appendLine("  Validación CRC primer sub-bloque: ${if (setup0FirstChunkCrcStored != null && setup0FirstChunkCrcCalculated != null && setup0FirstChunkCrcStored == setup0FirstChunkCrcCalculated) "CORRECTA" else "NO COINCIDE / INCOMPLETA"}")
+                    appendLine("  Primer sub-bloque CRC almacenado=${setup0FirstChunkCrcStored?.let { "0x" + it.toString(16) } ?: "no disponible"} calculado=${setup0FirstChunkCrcCalculated?.let { "0x" + it.toString(16) } ?: "no disponible"}")
+                    appendLine("  Sub-bloques CRC revisados=$setup0ChunksChecked correctos=$setup0ChunksValid incorrectos=$setup0ChunksInvalid")
+                    appendLine("  Bytes de datos comprobados=$setup0ChunkBytesChecked")
+                    appendLine("  Escaneo CRC completo del bloque setup-0: ${if (setup0ChunkScanComplete && setup0ChunksInvalid == 0) "COMPLETO Y CORRECTO" else if (setup0ChunkScanComplete) "COMPLETO CON ERRORES" else "INCOMPLETO / FUERA DE LIMITE"}")
                 } else {
                     appendLine("  CRC cabecera bloque setup-0: no hay bytes suficientes para validarlo.")
                 }

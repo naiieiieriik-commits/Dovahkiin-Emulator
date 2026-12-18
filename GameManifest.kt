@@ -156,13 +156,84 @@ internal object GameManifestCodec {
         gameName: String, installerFamily: String, relativePath: String,
         file: File, emulatorVersion: String
     ): GameManifest {
-        val pe = verifyPe32File(file)
+        verifyPe32File(file)
         val hash = sha256File(file)
         require(file.length() > 0L)
         return GameManifest(
             gameName, installerFamily, ExtractionSafety.validateRelativePath(relativePath),
             file.length(), hash, "PE32 x86-32", emulatorVersion, Instant.now().toString()
         )
+    }
+
+    /** Reads the portable manifest and rejects unknown schemas or unsafe paths. */
+    fun decode(jsonText: String): GameManifest {
+        val json = JSONObject(jsonText)
+        require(json.getString("schema") == "dovahkiin.game-manifest") { "Formato de manifiesto desconocido." }
+        require(json.getInt("schemaVersion") == 1) { "Versión de manifiesto no compatible." }
+        val exe = json.getJSONObject("executable")
+        val filesJson = json.optJSONArray("files") ?: JSONArray()
+        val files = ArrayList<ManifestFile>(filesJson.length())
+        for (i in 0 until filesJson.length()) {
+            val item = filesJson.getJSONObject(i)
+            files.add(ManifestFile(
+                ExtractionSafety.validateRelativePath(item.getString("path")),
+                item.getLong("size"), item.getString("sha256")
+            ))
+        }
+        val path = ExtractionSafety.validateRelativePath(exe.getString("path"))
+        val hash = exe.getString("sha256")
+        require(hash.matches(Regex("(?i)^[0-9a-f]{64}$"))) { "SHA-256 del manifiesto inválido." }
+        require(exe.getLong("size") > 0L) { "Tamaño de EXE inválido en manifiesto." }
+        require(exe.getString("architecture") == "PE32 x86-32") { "Arquitectura del manifiesto no compatible." }
+        return GameManifest(
+            json.getString("gameName"), json.getString("installerFamily"), path,
+            exe.getLong("size"), hash.lowercase(Locale.ROOT), exe.getString("architecture"),
+            json.getString("emulatorVersion"), json.getString("createdUtc"), files
+        )
+    }
+
+    /** Resolves only inside root, then checks size, SHA-256 and PE32 headers before use. */
+    fun resolveAndVerify(root: File, manifest: GameManifest): File {
+        val base = root.canonicalFile
+        val candidate = File(base, ExtractionSafety.validateRelativePath(manifest.executableRelativePath)).canonicalFile
+        require(candidate.path.startsWith(base.path + File.separator)) { "El manifiesto intenta salir de la carpeta del juego." }
+        require(candidate.isFile && candidate.length() == manifest.executableSize) { "El EXE no coincide con el tamaño del manifiesto." }
+        require(sha256File(candidate).equals(manifest.executableSha256, true)) { "SHA-256 del EXE no coincide con el manifiesto." }
+        verifyPe32File(candidate)
+        return candidate
+    }
+
+    /** Synthetic checks for PE32 validation and manifest round-trip/path containment. */
+    fun selfTest(): String {
+        val tempRoot = File.createTempFile("dovahkiin-manifest-test", ".dir")
+        require(tempRoot.delete() && tempRoot.mkdirs()) { "No se pudo crear carpeta temporal de prueba." }
+        try {
+            val gameDir = File(tempRoot, "games/oblivion")
+            require(gameDir.mkdirs())
+            val exe = File(gameDir, "Oblivion.exe")
+            val bytes = ByteArray(512)
+            bytes[0] = 'M'.code.toByte(); bytes[1] = 'Z'.code.toByte()
+            bytes[0x3C] = 0x80.toByte()
+            bytes[0x80] = 'P'.code.toByte(); bytes[0x81] = 'E'.code.toByte()
+            bytes[0x84] = 0x4C; bytes[0x85] = 0x01
+            bytes[0x86] = 1
+            bytes[0x94] = 0xE0.toByte()
+            bytes[0x98] = 0x0B; bytes[0x99] = 0x01
+            bytes[0xA8] = 1
+            exe.writeBytes(bytes)
+            val manifest = manifestForExtractedFile("Test", "INNO_SETUP", "games/oblivion/Oblivion.exe", exe, "8.13")
+            val encoded = encode(manifest)
+            val decoded = decode(encoded)
+            val resolved = resolveAndVerify(tempRoot, decoded)
+            require(resolved.canonicalFile == exe.canonicalFile)
+            val traversalRejected = runCatching {
+                resolveAndVerify(tempRoot, decoded.copy(executableRelativePath = "../escape.exe"))
+            }.isFailure
+            require(traversalRejected)
+            return "Pruebas de manifiesto: PE32 sintético, SHA-256, lectura JSON y contención de rutas correctas."
+        } finally {
+            tempRoot.deleteRecursively()
+        }
     }
 
     private fun u16(data: ByteArray, offset: Int): Int =

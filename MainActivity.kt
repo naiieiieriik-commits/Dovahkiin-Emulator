@@ -89,7 +89,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             gravity = Gravity.TOP
             setPadding(28, 36, 28, 28)
         }
-        val title = TextView(this).apply { text = "Dovahkiin Emulator v8.11"; textSize = 24f }
+        val title = TextView(this).apply { text = "Dovahkiin Emulator v8.19"; textSize = 24f }
         val sub = TextView(this).apply {
             text = "Núcleo x86-32 · inventario ISO y detección PE · análisis de DLL / APIs"
             textSize = 16f
@@ -538,6 +538,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             Thread {
                 var temporary: java.io.File? = null
                 var extractedPeBytes: ByteArray? = null
+                var extractedPeAnalysis: String? = null
                 val output = try {
                     val extraction = Iso9660Reader(contentResolver, isoUri).use { reader ->
                         val entries = reader.scan()
@@ -585,6 +586,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                         val manifestVerifiedExe = GameManifestCodec.resolveAndVerify(filesDir, manifestReloaded)
                         if (internalExe.length() in 1L..(128L * 1024L * 1024L)) {
                             extractedPeBytes = manifestVerifiedExe.readBytes()
+                            extractedPeAnalysis = nativeInspectPe(extractedPeBytes!!)
                         }
                         val destination = contentResolver.openOutputStream(uri, "w")
                             ?: throw IllegalStateException("Android no permitió escribir el EXE de destino.")
@@ -600,7 +602,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                         }
                         "$chunkResult\n$peResult\nManifiesto releído y validado: ${manifestVerifiedExe.name}\nSHA-256: ${manifest.executableSha256}\nManifiesto: ${manifestFile.absolutePath}\nTamaño: ${manifest.executableSize} bytes"
                     }
-                    extraction + "\n\nCopia guardada en el almacenamiento elegido y en el directorio interno del emulador. El siguiente bloque conectará este manifiesto con el cargador PE32; todavía no significa que Oblivion ya arranque."
+                    extraction + "\n\nAnálisis de importaciones y APIs del EXE:\n" + (extractedPeAnalysis ?: "No se pudo analizar el EXE.") + "\n\nCopia guardada en el almacenamiento elegido y en el directorio interno del emulador. El punto de entrada aún requiere una prueba controlada; esto no significa que Oblivion ya arranque."
                 } catch (e: Exception) {
                     "No se pudo extraer/validar Oblivion.exe: ${e.message ?: "error desconocido"}"
                 } finally {
@@ -611,7 +613,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                     peRunButton.isEnabled = extractedPeBytes != null
                     report.text = output + if (extractedPeBytes != null)
                         "\\n\\nEl EXE verificado ya está cargado para la prueba limitada del punto de entrada x86-32."
-                    else "\\n\\nEl EXE supera el límite de 128 MiB; se conserva en disco y no se carga completo en RAM."
+                    else "\n\nEl EXE supera el límite de 128 MiB; se conserva en disco y no se carga completo en RAM."
                 }
             }.start()
             return

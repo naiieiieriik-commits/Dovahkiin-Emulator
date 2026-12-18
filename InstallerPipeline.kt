@@ -204,3 +204,21 @@ internal object InstallerExtractorRegistry {
             UnsupportedInstallerExtractor(family)
     }
 }
+
+/** Adapter that lets the common detector inspect ISO entries without copying files. */
+internal class IsoInstallerSource(
+    private val reader: Iso9660Reader,
+    private val entries: List<Iso9660Reader.Entry>
+) : InstallerSource {
+    override fun files(): List<InstallerFile> =
+        entries.map { InstallerFile(it.path, it.size, it.isDirectory) }
+
+    override fun read(path: String, offset: Long, length: Int): ByteArray {
+        val entry = entries.firstOrNull { it.path.equals(path, true) }
+            ?: throw IllegalArgumentException("Archivo no encontrado en el ISO: $path")
+        require(length <= 1024 * 1024) { "Lectura de firma demasiado grande." }
+        return reader.readEntryRange(entry, offset, length)
+    }
+
+    override fun close() {}
+}

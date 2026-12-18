@@ -8,6 +8,9 @@ import java.io.InputStream
 import java.io.ByteArrayOutputStream
 import java.io.BufferedInputStream
 import org.tukaani.xz.LZMAInputStream
+import org.tukaani.xz.LZMA2InputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import java.util.zip.InflaterInputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -548,6 +551,150 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         require(p>=0 && p<=b.size-8)
         var v=0L;for(i in 0..7)v=v or ((b[p+i].toLong() and 255L) shl (8*i));return v
     }
+    /**
+     * Extracts one compiled Inno Setup file from the external setup-N.bin slices.
+     * Reads/decompresses only the required prefix of its chunk and verifies SHA-1
+     * before reporting success. Encrypted chunks are deliberately refused.
+     */
+    fun extractInno550File(
+        entries: List<Entry>,
+        metadata: InnoMetadataReport,
+        file: InnoFileRecord,
+        output: OutputStream,
+        maximumFileBytes: Long = 512L * 1024L * 1024L
+    ): String {
+        require(metadata.offset1 == 0L) { "Este instalador usa datos embebidos en setup.exe; el extractor externo aún no acepta ese modo." }
+        require(file.fileType == 0) { "El registro seleccionado no es un archivo normal del juego." }
+        require(file.locationEntry != 0xFFFFFFFFL) { "El archivo no tiene datos compilados dentro del instalador." }
+        require(file.locationEntry in metadata.locations.indices.map { it.toLong() }) { "LocationEntry fuera del índice." }
+        val location = metadata.locations[file.locationEntry.toInt()]
+        require(location.originalSize in 1L..maximumFileBytes) { "Tamaño del archivo fuera del límite seguro: ${location.originalSize}." }
+        require(location.chunkSuboffset >= 0L && location.chunkSuboffset <= 1024L * 1024L * 1024L) { "Desplazamiento del archivo fuera del límite seguro." }
+        require(location.compressedSize in 1L..(1024L * 1024L * 1024L)) { "Tamaño del chunk comprimido no válido." }
+        require((location.flags and 0x40) == 0) { "El chunk está cifrado. No se intentará eludir la contraseña." }
+        val sliceFiles = entries.filter { !it.isDirectory && Regex("(?i)^setup-[0-9]+\\.bin$").matches(it.path.substringAfterLast('/')) }
+            .associateBy { it.path.substringAfterLast('/').substringAfter("setup-").substringBefore('.').toIntOrNull() ?: -1 }
+        val firstNumber = location.firstSlice.toInt() + 1
+        val lastNumber = location.lastSlice.toInt() + 1
+        require(firstNumber in 1..999 && lastNumber in firstNumber..999) { "Rango de slices inválido." }
+        for (number in firstNumber..lastNumber) require(sliceFiles.containsKey(number)) { "Falta setup-$number.bin requerido por el chunk." }
+        val totalStored = 4L + location.compressedSize
+        val chunk = openInnoSliceRange(sliceFiles, location.firstSlice.toInt(), location.lastSlice.toInt(), location.startOffset, totalStored)
+        chunk.use { source ->
+            val magic = ByteArray(4)
+            readFully(source, magic)
+            require(magic.contentEquals(byteArrayOf(0x7A,0x6C,0x62,0x1A))) { "El chunk no comienza con la firma zlb." }
+            val compressed = (location.flags and 0x80) != 0
+            val needed = Math.addExact(location.chunkSuboffset, location.originalSize)
+            require(needed in 1L..(1024L * 1024L * 1024L)) { "El tamaño descomprimido requerido supera el límite." }
+            val decoder: InputStream = if (!compressed) {
+                source
+            } else when (metadata.compressionMethod) {
+                0 -> throw IllegalArgumentException("El registro marca compresión, pero CompressMethod es Stored.")
+                1 -> InflaterInputStream(source)
+                2 -> BZip2CompressorInputStream(source, true)
+                3 -> {
+                    val props = ByteArray(5); readFully(source, props)
+                    val dict = (props[1].toLong() and 255) or ((props[2].toLong() and 255) shl 8) or
+                        ((props[3].toLong() and 255) shl 16) or ((props[4].toLong() and 255) shl 24)
+                    require(dict in 1L..(64L * 1024L * 1024L)) { "Diccionario LZMA fuera del límite seguro." }
+                    LZMAInputStream(source, needed, props[0], dict.toInt())
+                }
+                4 -> {
+                    val prop = source.read()
+                    require(prop in 0..40) { "Propiedad LZMA2 no válida." }
+                    val dict = if (prop == 40) Int.MAX_VALUE else ((2 or (prop and 1)) shl (prop / 2 + 11))
+                    LimitedInnoInputStream(LZMA2InputStream(source, dict), needed)
+                }
+                else -> throw IllegalArgumentException("CompressMethod no soportado: ${metadata.compressionMethod}.")
+            }
+            val buffer = ByteArray(64 * 1024)
+            var skip = location.chunkSuboffset
+            while (skip > 0L) {
+                val n = decoder.read(buffer, 0, minOf(buffer.size.toLong(), skip).toInt())
+                if (n < 0) throw java.io.EOFException("El chunk terminó antes del inicio del archivo.")
+                if (n == 0) continue
+                skip -= n.toLong()
+            }
+            val digest = java.security.MessageDigest.getInstance("SHA-1")
+            var remaining = location.originalSize
+            while (remaining > 0L) {
+                val n = decoder.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                if (n < 0) throw java.io.EOFException("El chunk terminó antes de completar el archivo.")
+                if (n == 0) continue
+                output.write(buffer, 0, n)
+                digest.update(buffer, 0, n)
+                remaining -= n.toLong()
+            }
+            output.flush()
+            val actual = digest.digest().joinToString("") { "%02x".format(it) }
+            require(actual.equals(location.sha1, true)) { "SHA-1 no coincide. Esperado ${location.sha1}; obtenido $actual." }
+            return "Extracción y SHA-1 correctos. Archivo: ${file.destination.ifBlank { file.source }}; bytes: ${location.originalSize}; SHA-1: $actual"
+        }
+    }
+
+    private fun openInnoSliceRange(
+        slices: Map<Int, Entry>, first: Int, last: Int, startOffset: Long, length: Long
+    ): InputStream {
+        require(first in 0..last && startOffset >= 12L && length >= 0L)
+        return object : InputStream() {
+            private var current = first
+            private var position = startOffset
+            private var remaining = length
+            override fun read(): Int {
+                val one = ByteArray(1)
+                val n = read(one, 0, 1)
+                return if (n < 0) -1 else one[0].toInt() and 255
+            }
+            override fun read(target: ByteArray, offset: Int, len: Int): Int {
+                if (len == 0) return 0
+                if (remaining == 0L) return -1
+                while (true) {
+                    val entry = slices[current] ?: throw java.io.EOFException("No está disponible setup-${current + 1}.bin.")
+                    if (position >= entry.size) {
+                        if (current >= last) throw java.io.EOFException("El chunk excede el último slice declarado.")
+                        current++
+                        position = 12L
+                        continue
+                    }
+                    val count = minOf(len.toLong(), remaining, entry.size - position).toInt()
+                    if (count <= 0) throw java.io.EOFException("No se pudo avanzar en el slice.")
+                    val bytes = readEntryBytes(entry, position, count)
+                    System.arraycopy(bytes, 0, target, offset, count)
+                    position += count.toLong()
+                    remaining -= count.toLong()
+                    return count
+                }
+            }
+        }
+    }
+
+    private fun readFully(input: InputStream, target: ByteArray) {
+        var offset = 0
+        while (offset < target.size) {
+            val n = input.read(target, offset, target.size - offset)
+            if (n < 0) throw java.io.EOFException("Datos comprimidos truncados.")
+            if (n == 0) continue
+            offset += n
+        }
+    }
+
+    private class LimitedInnoInputStream(input: InputStream, limit: Long) : java.io.FilterInputStream(input) {
+        private var remaining = limit
+        override fun read(): Int {
+            if (remaining <= 0L) return -1
+            val value = super.read()
+            if (value >= 0) remaining--
+            return value
+        }
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (remaining <= 0L) return -1
+            val n = super.read(b, off, minOf(len.toLong(), remaining).toInt())
+            if (n > 0) remaining -= n.toLong()
+            return n
+        }
+    }
+
 
     /** Decodes one CRC-framed setup-0 block, validating every frame before use. */
     private fun decodeInnoFramedBlock(entry:Entry,start:Long,stored:Long,compressed:Boolean,maxOutput:Int):ByteArray {

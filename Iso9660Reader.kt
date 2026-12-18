@@ -459,16 +459,22 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         c.skipStrings(0,4)
         val counts=ArrayList<Long>(16);repeat(16){counts.add(c.u32())}
         require(counts.all{it<=200000L}){"Contador de registros excesivo."}
-        val methodAt=c.p+141
+        // Exact TSetupHeader tail for Inno 5.5.0 Unicode: after 16 counters,
+        // 20 version bytes + 12 colors + 20 SHA1 + 8 salt + 8 Int64 + 4 slices + 5 enums.
+        val methodAt=c.p+77
         require(methodAt<block1.size){"TSetupHeader incompleto."}
         val method=block1[methodAt].toInt() and 255
         require(method in 0..4){"CompressMethod no reconocido: "+method}
-        c.skip(160)
+        // The 160-byte fixed tail includes the 64 counter bytes already consumed above.
+        c.skip(96)
         repeat(counts[0].toInt()){c.skipStrings(6,4);c.skip(21)}
         repeat(counts[1].toInt()){c.skipStrings(2);c.skip(4)}
         repeat(counts[2].toInt()){c.skipStrings(0,1)}
-        repeat(counts[3].toInt()){c.skipStrings(4);c.skip(22)}
-        repeat(counts[4].toInt()){c.skipStrings(5);c.skip(34)}
+        // TSetupTypeEntry: two 10-byte version ranges, 1-byte set, 1-byte enum, Int64 size.
+        repeat(counts[3].toInt()){c.skipStrings(4);c.skip(30)}
+        // TSetupComponentEntry: Int64 extra space, Integer level, Boolean,
+        // two 10-byte version ranges, 1-byte set and Int64 calculated size.
+        repeat(counts[4].toInt()){c.skipStrings(5);c.skip(42)}
         repeat(counts[5].toInt()){c.skipStrings(6);c.skip(26)}
         repeat(counts[6].toInt()){c.skipStrings(7);c.skip(27)}
         val targets=ArrayList<String>();var fileCount=0

@@ -16,6 +16,7 @@ struct Image {
     uint32_t image_base=0, entry_rva=0, size_of_image=0, size_of_headers=0;
     uint32_t export_rva=0, export_size=0;
     uint32_t import_rva=0, import_size=0, reloc_rva=0, reloc_size=0;
+    uint32_t tls_rva=0, tls_size=0;
     uint16_t section_count=0;
     bool is_dll=false;
     std::vector<Section> sections;
@@ -57,6 +58,9 @@ static Image parse(const std::vector<uint8_t>& b) {
         if (directory_count>5) {
             out.reloc_rva=u32(b,opt+136); out.reloc_size=u32(b,opt+140);
         }
+        if (directory_count>9) {
+            out.tls_rva=u32(b,opt+168); out.tls_size=u32(b,opt+172);
+        }
     }
     auto valid_directory=[&](uint32_t rva,uint32_t size,const char* label) {
         if ((rva==0)!=(size==0)) throw std::runtime_error(std::string("Directorio PE32 incompleto: ")+label);
@@ -66,6 +70,7 @@ static Image parse(const std::vector<uint8_t>& b) {
     valid_directory(out.export_rva,out.export_size,"exportaciones");
     valid_directory(out.import_rva,out.import_size,"importaciones");
     valid_directory(out.reloc_rva,out.reloc_size,"reubicaciones");
+    valid_directory(out.tls_rva,out.tls_size,"TLS");
     if (!out.size_of_image || !out.size_of_headers || out.size_of_headers>b.size() ||
         out.size_of_headers>out.size_of_image || out.entry_rva>=out.size_of_image)
         throw std::runtime_error("Tamaños o punto de entrada PE32 no válidos");
@@ -135,6 +140,59 @@ static uint32_t image_u32(const LoadedImage& image,uint32_t rva) {
     if (rva>image.memory.size() || image.memory.size()-rva<4)
         throw std::runtime_error("Lectura RVA de 32 bits fuera de imagen");
     return u32(image.memory,rva);
+}
+struct TlsInfo {
+    bool present=false;
+    uint32_t raw_start_rva=0, raw_size=0, index_rva=0, zero_fill=0;
+    std::vector<uint32_t> callbacks;
+};
+static TlsInfo parse_tls(const LoadedImage& image) {
+    TlsInfo out;
+    const Image& meta=image.metadata;
+    if(!meta.tls_rva && !meta.tls_size) return out;
+    if(!meta.tls_rva || meta.tls_size<24u)
+        throw std::runtime_error("Directorio TLS PE32 incompleto");
+    const uint32_t raw_start=u32(image.memory,meta.tls_rva);
+    const uint32_t raw_end=u32(image.memory,meta.tls_rva+4u);
+    const uint32_t index_va=u32(image.memory,meta.tls_rva+8u);
+    const uint32_t callbacks_va=u32(image.memory,meta.tls_rva+12u);
+    out.zero_fill=u32(image.memory,meta.tls_rva+16u);
+    if(out.zero_fill>16u*1024u*1024u)
+        throw std::runtime_error("TLS PE32 solicita más de 16 MiB de zero-fill");
+    if(raw_start || raw_end) {
+        if(raw_start<meta.image_base || raw_end<raw_start ||
+           uint64_t(raw_end)-meta.image_base>meta.size_of_image ||
+           uint64_t(raw_end)-raw_start>16u*1024u*1024u)
+            throw std::runtime_error("Rango de datos TLS PE32 fuera de imagen");
+        out.raw_start_rva=raw_start-meta.image_base;
+        out.raw_size=raw_end-raw_start;
+        if(out.raw_start_rva>image.memory.size() ||
+           out.raw_size>image.memory.size()-out.raw_start_rva)
+            throw std::runtime_error("Plantilla TLS PE32 truncada");
+    }
+    if(index_va) {
+        if(index_va<meta.image_base || uint64_t(index_va)-meta.image_base>meta.size_of_image-4u)
+            throw std::runtime_error("AddressOfIndex TLS fuera de imagen");
+        out.index_rva=index_va-meta.image_base;
+    }
+    if(callbacks_va) {
+        if(callbacks_va<meta.image_base || uint64_t(callbacks_va)-meta.image_base>=meta.size_of_image)
+            throw std::runtime_error("AddressOfCallbacks TLS fuera de imagen");
+        const uint32_t callbacks_rva=callbacks_va-meta.image_base;
+        bool terminated=false;
+        for(uint32_t i=0;i<128u;i++) {
+            if(callbacks_rva>image.memory.size() || image.memory.size()-callbacks_rva<4u*(i+1u))
+                throw std::runtime_error("Lista TLS callbacks truncada");
+            const uint32_t callback=u32(image.memory,callbacks_rva+i*4u);
+            if(!callback) { terminated=true; break; }
+            if(callback<meta.image_base || uint64_t(callback)-meta.image_base>=meta.size_of_image)
+                throw std::runtime_error("TLS callback apunta fuera de la imagen");
+            out.callbacks.push_back(callback);
+        }
+        if(!terminated) throw std::runtime_error("Lista TLS callbacks supera 128 entradas o no termina");
+    }
+    out.present=true;
+    return out;
 }
 static std::string image_string(const LoadedImage& image,uint32_t rva) {
     if (rva>=image.memory.size()) throw std::runtime_error("Cadena PE32 fuera de imagen");

@@ -225,6 +225,69 @@ internal object ExtractionSafety {
         digest.digest().joinToString("") { "%02x".format(it) }
 }
 
+/**
+ * Inno Setup 5.5.0 extractor bound to the ISO random-access source.
+ * It shares the common InstallerExtractor contract and refuses unsupported
+ * embedded/encrypted layouts instead of silently producing partial files.
+ */
+internal class IsoInnoSetupExtractor(
+    private val reader: Iso9660Reader,
+    private val entries: List<Iso9660Reader.Entry>,
+    private val setupEntry: Iso9660Reader.Entry
+) : InstallerExtractor {
+    override val family: InstallerFamily = InstallerFamily.INNO_SETUP
+    private var metadata: Iso9660Reader.InnoMetadataReport? = null
+    private var sourceOpened = false
+    private var verification = "Sin extracción todavía."
+
+    override fun open(source: InstallerSource) {
+        require(source.files().any { it.path.equals(setupEntry.path, true) }) {
+            "La fuente común no contiene el setup.exe seleccionado."
+        }
+        require(source.files().count { !it.isDirectory } >= 1) { "La fuente del instalador está vacía." }
+        val parsed = reader.inspectInno550Metadata(setupEntry)
+        require(parsed.offset1 == 0L) {
+            "El payload está embebido en setup.exe; este adaptador actual solo admite slices externos."
+        }
+        metadata = parsed
+        sourceOpened = true
+    }
+
+    override fun listEntries(): List<ExtractableEntry> {
+        check(sourceOpened) { "Primero debe abrirse el extractor." }
+        val parsed = metadata ?: error("Índice Inno no disponible.")
+        return parsed.files.mapNotNull { file ->
+            if (file.fileType != 0 || file.locationEntry == 0xFFFFFFFFL) return@mapNotNull null
+            val location = parsed.locations.getOrNull(file.locationEntry.toInt())
+                ?: throw IllegalArgumentException("LocationEntry fuera de rango: ${file.locationEntry}.")
+            val rawPath = file.destination.ifBlank { file.source.substringAfterLast('\\').substringAfterLast('/') }
+            val safePath = ExtractionSafety.validateRelativePath(rawPath)
+            ExtractableEntry(safePath, location.originalSize, location.sha1)
+        }
+    }
+
+    override fun copyEntry(entry: ExtractableEntry, output: OutputStream) {
+        check(sourceOpened) { "Primero debe abrirse el extractor." }
+        val parsed = metadata ?: error("Índice Inno no disponible.")
+        val matches = parsed.files.filter { file ->
+            if (file.fileType != 0 || file.locationEntry == 0xFFFFFFFFL) return@filter false
+            val location = parsed.locations.getOrNull(file.locationEntry.toInt()) ?: return@filter false
+            val rawPath = file.destination.ifBlank { file.source.substringAfterLast('\\').substringAfterLast('/') }
+            rawPath.replace('\\', '/') == entry.path && location.originalSize == entry.size &&
+                location.sha1.equals(entry.integrity, true)
+        }
+        require(matches.size == 1) { "La entrada seleccionada no es única dentro del índice Inno." }
+        verification = reader.extractInno550File(entries, parsed, matches.single(), output)
+    }
+
+    fun lastVerification(): String = verification
+
+    override fun close() {
+        metadata = null
+        sourceOpened = false
+    }
+}
+
 /** Explicit, non-functional placeholders prevent accidental false claims of support. */
 internal class UnsupportedInstallerExtractor(override val family: InstallerFamily) : InstallerExtractor {
     override fun open(source: InstallerSource) {
@@ -239,11 +302,17 @@ internal class UnsupportedInstallerExtractor(override val family: InstallerFamil
 
 internal object InstallerExtractorRegistry {
     fun create(family: InstallerFamily): InstallerExtractor = when (family) {
-        InstallerFamily.INNO_SETUP -> UnsupportedInstallerExtractor(family) // replaced by verified Inno implementation after format parser closes
+        InstallerFamily.INNO_SETUP -> UnsupportedInstallerExtractor(family) // use createInnoIso when an ISO source is available
         InstallerFamily.NSIS, InstallerFamily.INSTALLSHIELD, InstallerFamily.MSI_WISE,
         InstallerFamily.PUBLISHER_WRAPPER, InstallerFamily.PORTABLE, InstallerFamily.UNKNOWN ->
             UnsupportedInstallerExtractor(family)
     }
+
+    fun createInnoIso(
+        reader: Iso9660Reader,
+        entries: List<Iso9660Reader.Entry>,
+        setupEntry: Iso9660Reader.Entry
+    ): InstallerExtractor = IsoInnoSetupExtractor(reader, entries, setupEntry)
 }
 
 /** Adapter that lets the common detector inspect ISO entries without copying files. */

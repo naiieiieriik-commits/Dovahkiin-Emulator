@@ -19,9 +19,9 @@ Este documento separa datos observados en el código/diagnósticos del proyecto 
 La tabla de cadenas se interpreta así en el parser actual:
 
 - índice 0: AppName
-- índice 8: AppVersion
-- índice 9: DefaultDirName
-- índice 10: DefaultGroupName
+- índice 9: AppVersion
+- índice 10: DefaultDirName
+- índice 11: DefaultGroupName
 
 Se corrigió una asignación previa que trataba la cadena 9 como AppVersion. La aplicación ahora expone por separado AppVersion, DefaultDirName y DefaultGroupName.
 
@@ -29,13 +29,14 @@ La corrección permite diagnosticar el directorio de instalación predeterminado
 
 ## Resolución de destinos
 
-Los registros [Files] contienen Source, DestDir y DestName separados. La ruta final debe calcularse en este orden:
+En el formato binario TSetupFileEntry de Inno Setup 5.5.0 no existe un campo DestDir independiente. Sus diez cadenas son SourceFilename, DestName, InstallFontName, StrongAssemblyName, Components, Tasks, Languages, Check, AfterInstall y BeforeInstall. En la ISO de Oblivion, la segunda cadena (DestName) contiene ya la ruta completa de destino, por ejemplo {app}\Data\Video\2k games.bik; la tercera cadena es InstallFontName y puede estar vacía. SourceFilename también puede estar vacío en archivos compilados dentro del instalador.
 
-1. Interpretar DestDir.
-2. Expandir únicamente constantes cuyo valor esté definido y validado.
-3. Determinar el directorio relativo a {app}, si corresponde.
-4. Aplicar DestName; si está vacío, usar el nombre de archivo fuente conforme a las reglas de Inno.
-5. Normalizar separadores y validar que la ruta resultante permanezca dentro del árbol virtual.
+La ruta del VFS se obtiene directamente de DestName cuando está anclada en {app}:
+
+1. Leer la segunda cadena como ruta de destino completa.
+2. Aceptar únicamente {app} o el prefijo {app}\.
+3. Retirar el prefijo {app}, normalizar separadores y validar que la ruta permanezca dentro del árbol virtual.
+4. No concatenar InstallFontName ni exigir SourceFilename cuando el contenido está embebido.
 
 Las constantes como {commonappdata}, {userappdata}, {sys}, {win} y {pf} no deben clasificarse como contenido bajo {app} por simple coincidencia de texto. Deben quedar separadas o resolverse con un contexto explícito.
 
@@ -80,3 +81,8 @@ El BSA es un contenedor interno independiente del payload Inno. La implementaci�
 - Documentación de DefaultDirName: https://documentation.help/Inno-Setup/topic_setup_defaultdirname.htm
 
 Estas referencias orientan el análisis de estructuras históricas, pero la ISO concreta sigue siendo la autoridad para validar el parser.
+
+
+## Corrección basada en el diagnóstico real de Oblivion (v8.33)
+
+El diagnóstico v8.32 mostró 318 archivos normales y 318 ubicaciones válidas, pero cero rutas aceptadas. La causa fue doble: el parser asignaba mal los índices del encabezado (Struct5500.pas: AppVersion=9, DefaultDirName=10, DefaultGroupName=11), y confundía la segunda cadena de TSetupFileEntry (DestName, ruta completa) con DestDir. La tercera cadena es InstallFontName. La ISO guarda rutas completas `{app}\...` en DestName. La corrección v8.33 indexa directamente esa ruta y no exige SourceFilename no vacío. Pendiente validar con la APK que aparezca un único Oblivion.exe.

@@ -578,6 +578,8 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                         val manifestJson = GameManifestCodec.encode(manifest)
                         val manifestFile = java.io.File(gameDir, "game-manifest.json")
                         manifestFile.writeText(manifestJson, Charsets.UTF_8)
+                        val manifestReloaded = GameManifestCodec.decode(manifestFile.readText(Charsets.UTF_8))
+                        val manifestVerifiedExe = GameManifestCodec.resolveAndVerify(filesDir, manifestReloaded)
                         val destination = contentResolver.openOutputStream(uri, "w")
                             ?: throw IllegalStateException("Android no permitió escribir el EXE de destino.")
                         destination.use { out ->
@@ -590,7 +592,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                                 }
                             }
                         }
-                        "$chunkResult\n$peResult\nSHA-256: ${manifest.executableSha256}\nManifiesto: ${manifestFile.absolutePath}\nTamaño: ${manifest.executableSize} bytes"
+                        "$chunkResult\n$peResult\nManifiesto releído y validado: ${manifestVerifiedExe.name}\nSHA-256: ${manifest.executableSha256}\nManifiesto: ${manifestFile.absolutePath}\nTamaño: ${manifest.executableSize} bytes"
                     }
                     extraction + "\n\nCopia guardada en el almacenamiento elegido y en el directorio interno del emulador. El siguiente bloque conectará este manifiesto con el cargador PE32; todavía no significa que Oblivion ya arranque."
                 } catch (e: Exception) {
@@ -685,7 +687,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                                 .setItems(labels) { _, which ->
                                     val chosen = entries[which]
                                     val info = headers[chosen]
-                                    report.text = "CLASIFICACIÓN AUTOMÁTICA DEL INSTALADOR\nFamilia: ${installerDetection.family}\nConfianza orientativa: ${installerDetection.confidence}%\nVeredicto: ${installerDetection.verdict}\nEvidencia: ${installerDetection.evidence.joinToString(" | ").ifEmpty { "ninguna" }}\nArchivos relacionados: ${installerDetection.relatedFiles.joinToString().ifEmpty { "ninguno" }}\n${candidateSelection.verdict}\nCandidatos PE32:\n${candidateSelection.candidates.take(10).joinToString("\n") { "${it.score} pts · ${it.path} · ${it.reasons.joinToString(", ")}" }.ifEmpty { "ninguno" }}\n${InstallerPipelineSelfTest.run()}\n\nSeleccionado: ${chosen.path}\nTamaño: ${chosen.size} bytes\nCabecera: ${info?.architecture ?: "no es un PE reconocido"}"
+                                    report.text = "CLASIFICACIÓN AUTOMÁTICA DEL INSTALADOR\nFamilia: ${installerDetection.family}\nConfianza orientativa: ${installerDetection.confidence}%\nVeredicto: ${installerDetection.verdict}\nEvidencia: ${installerDetection.evidence.joinToString(" | ").ifEmpty { "ninguna" }}\nArchivos relacionados: ${installerDetection.relatedFiles.joinToString().ifEmpty { "ninguno" }}\n${candidateSelection.verdict}\nCandidatos PE32:\n${candidateSelection.candidates.take(10).joinToString("\n") { "${it.score} pts · ${it.path} · ${it.reasons.joinToString(", ")}" }.ifEmpty { "ninguno" }}\n${InstallerPipelineSelfTest.run()}\n${GameManifestCodec.selfTest()}\n\nSeleccionado: ${chosen.path}\nTamaño: ${chosen.size} bytes\nCabecera: ${info?.architecture ?: "no es un PE reconocido"}"
                                     if (!chosen.path.endsWith(".exe", true)) {
                                         report.append("\nNo es un EXE. CAB/MSI son paquetes de instalación, no ejecutables PE.")
                                         return@setItems

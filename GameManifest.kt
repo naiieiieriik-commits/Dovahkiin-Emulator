@@ -113,7 +113,7 @@ internal object GameManifestCodec {
     }
 
     fun newManifest(gameName: String, family: InstallerFamily, candidate: ExecutableCandidate, sha256: String, emulatorVersion: String): GameManifest =
-        GameManifest(gameName, family.name, candidate.path, candidate.size, sha256, candidate.architecture, emulatorVersion, Instant.now().toString())
+        GameManifest(gameName, family.name, candidate.path, candidate.size, sha256, candidate.architecture, emulatorVersion, Instant.now().toString(), listOf(ManifestFile(candidate.path, candidate.size, sha256)))
 
     fun sha256Hex(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
@@ -167,7 +167,8 @@ internal object GameManifestCodec {
         require(file.length() > 0L)
         return GameManifest(
             gameName, installerFamily, ExtractionSafety.validateRelativePath(relativePath),
-            file.length(), hash, "PE32 x86-32", emulatorVersion, Instant.now().toString()
+            file.length(), hash, "PE32 x86-32", emulatorVersion, Instant.now().toString(),
+            listOf(ManifestFile(ExtractionSafety.validateRelativePath(relativePath), file.length(), hash))
         )
     }
 

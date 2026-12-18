@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import java.io.FileInputStream
 import java.io.InputStream
+import java.io.ByteArrayOutputStream
 import java.io.BufferedInputStream
 import org.tukaani.xz.LZMAInputStream
 import java.io.OutputStream
@@ -201,6 +202,7 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         }
         val hash = digest.digest().joinToString("") { "%02x".format(it) }
         val pe = inspectPe(setup)
+        val setup0LzmaProbeResult = runCatching { probeInnoSetup0Lzma(setup) }
         val installer = inspectInstaller(setup)
         val setupSample = readEntryBytes(setup, 0L, minOf(setup.size, 16L * 1024L * 1024L).toInt())
         val loaderMagic = byteArrayOf(0x72, 0x44, 0x6C, 0x50, 0x74, 0x53, 0xCD.toByte(), 0xE6.toByte(), 0xD7.toByte(), 0x7B, 0x0B, 0x2A)
@@ -395,6 +397,8 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
             appendLine("La validación CRC de la tabla SetupLdr y de la primera cabecera comprimida de setup-0 se calcula sobre los bytes leídos.")
             appendLine("El flag Compressed de setup-0 describe su bloque de metadatos; no revela por sí solo el codec de los archivos de setup-1.")
             appendLine("El método de compresión de los archivos se obtiene del campo CompressMethod dentro del TSetupHeader descomprimido.")
+            appendLine("Prueba streaming LZMA1 de setup-0: ${setup0LzmaProbeResult.getOrNull()?.let { "CORRECTA; bytes decodificados=${it.decodedBytes}; SHA-256=${it.sha256}; subbloques CRC=${it.chunkCount}; diccionario=${it.dictionaryBytes}" } ?: "NO COMPLETADA: ${setup0LzmaProbeResult.exceptionOrNull()?.message ?: "error desconocido"}"}")
+            setup0LzmaProbeResult.getOrNull()?.let { appendLine("Prefijo metadatos descomprimidos (96 bytes máx.): ${it.previewHex}") }
             appendLine("El primer sub-bloque de setup-0 se valida con CRC-32 sobre hasta 4096 bytes, precedidos por su DWORD CRC.")
             appendLine("Formato de bloque confirmado para esta familia: CRC32 + StoredSize + bandera Compressed; los datos se almacenan en sub-bloques de hasta 4096 bytes con CRC32 propio.")
             appendLine("Siguiente paso: implementar lector streaming de sub-bloques y descompresión LZMA1 de setup-0, después interpretar TSetupHeader e índice.")
@@ -484,7 +488,7 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
             }
         } else framed
         val digest = java.security.MessageDigest.getInstance("SHA-256")
-        val prefix = ByteArrayOutputStreamCompat()
+        val prefix = ByteArrayOutputStream()
         val buffer = ByteArray(64 * 1024)
         var decoded = 0L
         payload.use { stream ->

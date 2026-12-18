@@ -966,8 +966,18 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                 require(file.locationEntry != 0xFFFFFFFFL) { "Entrada externa sin payload incorporado: ${file.destination}." }
                 val location = metadata.locations.getOrNull(file.locationEntry.toInt())
                     ?: error("LocationEntry fuera de rango para ${file.destination}.")
-                val raw = (file.destination.ifBlank { file.source.substringAfterLast('\\').substringAfterLast('/') })
-                    .replace('\\', '/')
+                val destinationDir = file.destination.replace('\\', '/').trimEnd('/')
+                val destinationName = file.destinationName.replace('\\', '/').trim('/').ifBlank {
+                    file.source.substringAfterLast('\\').substringAfterLast('/')
+                }
+                val combinedDestination = when {
+                    destinationDir.equals("{app}", true) -> destinationName
+                    destinationDir.startsWith("{app}/", true) ->
+                        destinationDir.substring(6).trim('/') + "/" + destinationName
+                    destinationDir.isBlank() -> destinationName
+                    else -> destinationDir.trim('/') + "/" + destinationName
+                }
+                val raw = combinedDestination
                     .replace(Regex("(?i)^\\{app\\}/?"), "")
                     .removePrefix("./")
                 require(!raw.contains('{') && !raw.contains('}')) { "Macro de ruta Inno no resuelta en: ${file.destination}" }

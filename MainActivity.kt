@@ -46,11 +46,13 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
     private external fun nativeGraphicsBackendInfo(): String
     private external fun nativeInspectPe(data: ByteArray): String
     private external fun nativeTryRunPe(data: ByteArray): String
+    private external fun nativeTryRunGame(relativePath: String): String
     private external fun nativeTestGameFileBridge(relativePath: String): String
     private external fun nativeTestDllLoader(relativePath: String): String
     private var peReportView: TextView? = null
     private lateinit var peRunButton: Button
     private var selectedPeBytes: ByteArray? = null
+    private var selectedGameExecutablePath: String? = null
     private var selectedIsoUri: android.net.Uri? = null
     private var pendingIsoExportPath: String? = null
     @Volatile private var selectedIsoEntries: List<Iso9660Reader.Entry> = emptyList()
@@ -393,21 +395,19 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         }
 
         val dllLoaderButton = Button(this).apply {
-            text = "Probar cargador real de DLL de Oblivion"
+            text = "Cargar DLL e iniciar proceso Win32 x86-32"
             setOnClickListener {
                 isEnabled = false
                 // Si hay un ISO seleccionado, nunca elegir setup.exe ni un EXE
                 // residual de una carpeta SAF anterior: exigir Oblivion.exe exacto.
                 val isoSelected = selectedIsoUri != null && selectedIsoEntries.isNotEmpty()
-                val exePath = if (isoSelected) {
+                val exePath = selectedGameExecutablePath ?: synchronized(gameFileUris) {
+                    gameFileUris.keys.firstOrNull { it.substringAfterLast('/').equals("oblivion.exe", true) }
+                } ?: if (isoSelected) {
                     selectedIsoEntries.firstOrNull {
                         it.path.substringAfterLast('/').equals("Oblivion.exe", true)
                     }?.path
-                } else {
-                    synchronized(gameFileUris) {
-                        gameFileUris.keys.firstOrNull { it.substringAfterLast('/').equals("oblivion.exe", true) }
-                    }
-                }
+                } else null
                 if (exePath == null) {
                     val exeCandidates = if (isoSelected) selectedIsoEntries
                         .filter { it.path.endsWith(".exe", true) }
@@ -434,18 +434,23 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         }
 
         peRunButton = Button(this).apply {
-            text = "Intentar arranque x86-32 limitado"
+            text = "INTENTAR INICIO REAL: proceso Windows x86-32"
             isEnabled = false
             setOnClickListener {
+                val path = selectedGameExecutablePath ?: synchronized(gameFileUris) {
+                    gameFileUris.keys.firstOrNull { it.substringAfterLast('/').equals("oblivion.exe", true) }
+                }
                 val bytes = selectedPeBytes
-                if (bytes == null) {
-                    peReportView?.text = "Primero selecciona un EXE."
+                if (path == null && bytes == null) {
+                    peReportView?.text = "Primero extrae el juego completo o selecciona un EXE."
                 } else {
                     isEnabled = false
-                    peReportView?.text = "Ejecutando prueba aislada con límite de instrucciones..."
+                    peReportView?.text = "Preparando proceso Win32: PE32, DLL recursivas, PEB/TEB, DllMain y punto de entrada..."
                     Thread {
-                        val output = try { nativeTryRunPe(bytes) }
-                        catch (e: Exception) { "Error en prueba de arranque: ${e.message ?: "desconocido"}" }
+                        val output = try {
+                            if (path != null) nativeTryRunGame(path)
+                            else nativeTryRunPe(bytes!!)
+                        } catch (e: Exception) { "Error en el inicio Win32: ${e.message ?: "desconocido"}" }
                         runOnUiThread {
                             peReportView?.text = output
                             isEnabled = true
@@ -961,6 +966,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         }
 
         val finalExePath = exeRelativePath ?: error("No se encontró Oblivion.exe entre los archivos instalables.")
+        selectedGameExecutablePath = finalExePath
         val bytes = exeBytes ?: error("Oblivion.exe supera 128 MiB o no pudo cargarse para el análisis.")
         val manifest = GameManifest(
             "The Elder Scrolls IV: Oblivion", "INNO_SETUP", finalExePath,

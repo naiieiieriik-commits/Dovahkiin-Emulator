@@ -1971,7 +1971,7 @@ Java_com_dovahkiin_emulator_MainActivity_nativeTryRunGame(JNIEnv* env,jobject th
   if(cpu.exit_requested) out<<"RESULTADO: el proceso terminó mediante ExitProcess (código "<<cpu.exit_code<<").\\n";
   else if(cpu.eip==return_trap+1u) out<<"RESULTADO: el entrypoint regresó al cargador huésped.\\n";
   else out<<"RESULTADO: el proceso se detuvo fuera del centinela.\\n";
-  out<<"LIMITACIONES ACTIVAS: todavía faltan APIs Win32 específicas, ventana gráfica y backend Direct3D 9 completo; este intento identifica el primer bloqueo real sin fingir compatibilidad."; no confirma que el juego ya sea jugable.";
+  out<<"LIMITACIONES ACTIVAS: todavía faltan APIs Win32 específicas, ventana gráfica y backend Direct3D 9 completo; este intento identifica el primer bloqueo real sin fingir compatibilidad.";
   return env->NewStringUTF(out.str().c_str());
  } catch(const std::exception& e) {
   return env->NewStringUTF((std::string("INICIO WIN32 x86-32 NO COMPLETADO\n")+e.what()).c_str());

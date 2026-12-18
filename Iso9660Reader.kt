@@ -459,13 +459,17 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         c.skipStrings(0,4)
         val counts=ArrayList<Long>(16);repeat(16){counts.add(c.u32())}
         require(counts.all{it<=200000L}){"Contador de registros excesivo."}
-        // Exact TSetupHeader tail for Inno 5.5.0 Unicode: after 16 counters,
-        // 20 version bytes + 12 colors + 20 SHA1 + 8 salt + 8 Int64 + 4 slices + 5 enums.
-        val methodAt=c.p+77
-        require(methodAt<block1.size){"TSetupHeader incompleto."}
+        // Inno 5.5.0 Unicode TSetupHeader tail is 96 bytes after the 16 DWORD counts.
+        // Offsets: versions(20), colors(12), SHA1(20), salt(8), disk space(8),
+        // slices(4), six one-byte enums(6), architecture sets(2), disable pages(2),
+        // uninstall display size(8), header options set(6).
+        val tailStart=c.p
+        require(tailStart+96<=block1.size){"TSetupHeader incompleto."}
+        val methodAt=tailStart+77
         val method=block1[methodAt].toInt() and 255
         require(method in 0..4){"CompressMethod no reconocido: "+method}
-        // The 160-byte fixed tail includes the 64 counter bytes already consumed above.
+        // shEncryptionUsed is option bit 37 in the 46-bit Unicode header option set.
+        val encryptionUsed=((block1[tailStart+94].toInt() and 255) and 0x20)!=0
         c.skip(96)
         repeat(counts[0].toInt()){c.skipStrings(6,4);c.skip(21)}
         repeat(counts[1].toInt()){c.skipStrings(2);c.skip(4)}
@@ -491,8 +495,12 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         repeat(counts[13].toInt()){c.skipStrings(7);c.skip(21)}
         repeat(counts[14].toInt()){c.skipStrings(13);c.skip(27)}
         repeat(counts[15].toInt()){c.skipStrings(13);c.skip(27)}
+        // Inno 5.5.0 (before counted wizard-image lists): large and small images.
         c.blob();c.blob()
+        // Setup embeds the matching decompressor DLL for ZIP/BZIP2 methods.
         if(method==1||method==2)c.blob()
+        // EncryptionUsed embeds ISCrypt.dll in releases 4.2.2 through 6.3.x.
+        if(encryptionUsed)c.blob()
         val trailing=block1.size-c.p
         require(trailing==0){"Quedaron "+trailing+" bytes: registro stream no alineado."}
         val h2off=offset0+73L+stored1
@@ -504,11 +512,19 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         val recordSize=74
         require(block2.size==locationCount*recordSize){"Bloque 2="+block2.size+" bytes; esperados="+(locationCount*recordSize)+" para "+locationCount+" ubicaciones."}
         val details=ArrayList<String>()
+        for(index in 0 until locationCount){
+            val p=index*recordSize
+            val first=u32(block2,p);val last=u32(block2,p+4)
+            val start=u32(block2,p+8);val chunkOffset=readLongLE(block2,p+12)
+            val original=readLongLE(block2,p+20);val compressed=readLongLE(block2,p+28)
+            require(first<=last){"Ubicación $index tiene rango de slices invertido."}
+            require(chunkOffset>=0L && original>=0L && compressed>=0L){"Ubicación $index contiene tamaño negativo."}
+            require(p+74<=block2.size){"Registro de ubicación $index truncado."}
+            if(index<12) details.add("Location[$index]: slices=$first..$last start=$start chunkOffset=$chunkOffset original=$original compressed=$compressed flags=0x"+u16(block2,p+72).toString(16))
+        }
         for(line in targets){
-            val loc=Regex("LocationEntry=(\\d+)").find(line)?.groupValues?.get(1)?.toIntOrNull() ?: continue
-            if(loc !in 0 until locationCount)continue
-            val p=loc*recordSize
-            details.add("Location["+loc+"]: slices="+u32(block2,p)+".."+u32(block2,p+4)+" start="+u32(block2,p+8)+" chunkOffset="+readLongLE(block2,p+12)+" original="+readLongLE(block2,p+20)+" compressed="+readLongLE(block2,p+28))
+            val loc=Regex("LocationEntry=(\\d+)").find(line)?.groupValues?.get(1)?.toLongOrNull() ?: continue
+            require(loc==0xFFFFFFFFL || loc<locationCount.toLong()){"LocationEntry $loc fuera de rango."}
         }
         return InnoMetadataReport(hs[0],hs[9],method,counts,fileCount,locationCount,targets,details,block1.size,block2.size,trailing)
     }

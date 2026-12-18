@@ -93,7 +93,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             gravity = Gravity.TOP
             setPadding(28, 36, 28, 28)
         }
-        val title = TextView(this).apply { text = "Dovahkiin Emulator v8.25"; textSize = 24f }
+        val title = TextView(this).apply { text = "Dovahkiin Emulator v8.26"; textSize = 24f }
         val sub = TextView(this).apply {
             text = "Núcleo x86-32 · inventario ISO y detección PE · análisis de DLL / APIs"
             textSize = 16f
@@ -451,8 +451,10 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                     peReportView?.text = "Preparando proceso Win32: PE32, DLL recursivas, PEB/TEB, DllMain y punto de entrada..."
                     Thread {
                         val output = try {
-                            if (path != null) nativeTryRunGame(path)
-                            else nativeTryRunPe(bytes!!)
+                            if (path != null) {
+                                if (selectedGameExecutablePath != null) verifyExtractedManifestForRun(path)
+                                nativeTryRunGame(path)
+                            } else nativeTryRunPe(bytes!!)
                         } catch (e: Exception) { "Error en el inicio Win32: ${e.message ?: "desconocido"}" }
                         runOnUiThread {
                             peReportView?.text = output
@@ -881,6 +883,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         var totalWritten = 0L
         var totalExpected = 0L
         var extractedCount = 0
+        var expectedFileCount = 0
         var specialInstallerRecords = 0
         var exeRelativePath: String? = null
         var exeSize = 0L
@@ -914,6 +917,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                 Triple(file, location, safe)
             }
             require(totalExpected <= 32L * 1024L * 1024L * 1024L) { "El juego supera el límite de extracción de 32 GiB." }
+            expectedFileCount = work.size
 
             for ((index, item) in work.withIndex()) {
                 val (file, location, relative) = item
@@ -969,8 +973,11 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                                     out.fd.sync()
                                 }
                             } ?: error("No se pudo releer Oblivion.exe desde la carpeta SAF.")
+                            require(temp.length() == exeSize) { "Oblivion.exe cambió de tamaño al releerlo desde SAF." }
+                            require(GameManifestCodec.sha256File(temp).equals(exeHash, true)) { "SHA-256 de Oblivion.exe no coincide después de releerlo desde SAF." }
                             GameManifestCodec.verifyPe32File(temp)
                             exeBytes = temp.readBytes()
+                            require(exeBytes?.size?.toLong() == exeSize) { "Lectura final de Oblivion.exe incompleta." }
                         } finally {
                             temp.delete()
                         }
@@ -979,6 +986,8 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             }
         }
 
+        require(totalWritten == totalExpected) { "Tamaño total extraído no coincide: escrito=$totalWritten, esperado=$totalExpected." }
+        require(extractedCount == expectedFileCount) { "Conteo de archivos extraídos no coincide: $extractedCount/$expectedFileCount." }
         val finalExePath = exeRelativePath ?: error("No se encontró Oblivion.exe entre los archivos instalables.")
         selectedGameExecutablePath = finalExePath
         val bytes = exeBytes ?: error("Oblivion.exe supera 128 MiB o no pudo cargarse para el análisis.")
@@ -991,9 +1000,14 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         }
         val manifestFile = gameRoot.createFile("application/json", "game-manifest.json")
             ?: error("No se pudo crear game-manifest.json.")
+        val encodedManifest = GameManifestCodec.encode(manifest)
         contentResolver.openOutputStream(manifestFile.uri, "w")?.bufferedWriter(Charsets.UTF_8)?.use {
-            it.write(GameManifestCodec.encode(manifest))
+            it.write(encodedManifest)
+            it.flush()
         } ?: error("No se pudo escribir game-manifest.json.")
+        val manifestReadback = contentResolver.openInputStream(manifestFile.uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            ?: error("No se pudo releer game-manifest.json desde SAF.")
+        require(GameManifestCodec.decode(manifestReadback) == manifest) { "El manifiesto guardado no coincide con el generado." }
 
         synchronized(gameFileUris) {
             gameFileUris.clear()
@@ -1015,6 +1029,56 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                 "El índice SAF queda conectado al puente de archivos del emulador. La siguiente fase es el arranque real del proceso Win32.",
             bytes
         )
+    }
+
+    /** Revalidates the saved manifest and actual EXE bytes immediately before native execution. */
+    private fun verifyExtractedManifestForRun(executablePath: String) {
+        val savedTree = getSharedPreferences(PREFS, MODE_PRIVATE).getString("game_tree_uri", null)
+            ?: error("No hay una carpeta SAF guardada para verificar el manifiesto.")
+        val tree = DocumentFile.fromTreeUri(this, android.net.Uri.parse(savedTree))
+            ?: error("No se pudo abrir la carpeta SAF del juego.")
+        val gameRoot = tree.findFile("Oblivion_Dovahkiin")?.takeIf { it.isDirectory }
+            ?: error("No existe la carpeta Oblivion_Dovahkiin.")
+        val manifestFile = gameRoot.findFile("game-manifest.json")
+            ?: error("Falta game-manifest.json; vuelve a extraer el juego.")
+        val json = contentResolver.openInputStream(manifestFile.uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            ?: error("No se pudo leer game-manifest.json.")
+        val manifest = GameManifestCodec.decode(json)
+        require(manifest.installerFamily == "INNO_SETUP" && manifest.architecture == "PE32 x86-32") {
+            "El manifiesto no corresponde a una instalación Inno Setup x86-32 compatible."
+        }
+        require(manifest.executableRelativePath.equals(executablePath, true)) {
+            "La ruta del EXE no coincide con el manifiesto. Esperado: ${manifest.executableRelativePath}; recibido: $executablePath."
+        }
+        val listed = manifest.files.singleOrNull { it.relativePath.equals(executablePath, true) }
+            ?: error("El EXE no aparece de forma única en la lista de archivos del manifiesto.")
+        require(listed.size == manifest.executableSize && listed.sha256.equals(manifest.executableSha256, true)) {
+            "Los datos del EXE en el manifiesto son inconsistentes."
+        }
+        val key = executablePath.replace('\\', '/')
+        val uri = synchronized(gameFileUris) {
+            gameFileUris.entries.singleOrNull { it.key.equals(key, true) }?.value
+        } ?: error("El EXE no está en el índice SAF actual; vuelve a indexar la carpeta.")
+        val digest = MessageDigest.getInstance("SHA-256")
+        var actualSize = 0L
+        contentResolver.openInputStream(uri)?.use { input ->
+            val buffer = ByteArray(1024 * 1024)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                if (n == 0) continue
+                actualSize = Math.addExact(actualSize, n.toLong())
+                require(actualSize <= manifest.executableSize) { "Oblivion.exe es mayor que el tamaño declarado en el manifiesto." }
+                digest.update(buffer, 0, n)
+            }
+        } ?: error("No se pudo abrir Oblivion.exe para la verificación final.")
+        val actualHash = digest.digest().joinToString("") { "%02x".format(it) }
+        require(actualSize == manifest.executableSize) {
+            "Tamaño de Oblivion.exe cambió: esperado ${manifest.executableSize}, leído $actualSize."
+        }
+        require(actualHash.equals(manifest.executableSha256, true)) {
+            "SHA-256 de Oblivion.exe cambió desde la extracción; se bloqueó el inicio."
+        }
     }
 
     private fun scanGameFolder(treeUri: android.net.Uri): String {

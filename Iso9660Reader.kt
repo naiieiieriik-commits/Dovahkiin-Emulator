@@ -427,8 +427,11 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
 
 
     data class InnoFileRecord(
-        val source:String,val destination:String,val destinationName:String,val locationEntry:Long,val attributes:Long,
-        val externalSize:Long,val permissions:Int,val options:Long,val fileType:Int
+        val source:String,val destination:String,val destinationName:String,
+        val components:String,val tasks:String,val languages:String,val check:String,
+        val afterInstall:String,val beforeInstall:String,
+        val locationEntry:Long,val attributes:Long,val externalSize:Long,
+        val permissions:Int,val options:Long,val fileType:Int
     )
     data class InnoLocationRecord(
         val firstSlice:Long,val lastSlice:Long,val startOffset:Long,val chunkSuboffset:Long,
@@ -501,7 +504,10 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
             val ss=c.strings(10);c.skip(20);val loc=c.u32();val attribs=c.u32();val externalSize=c.i64()
             val permissions=c.u16();val options=c.u32();val typ=c.u8();fileCount++
             val source=ss[0];val dest=ss[1];val destName=ss[2]
-            parsedFiles.add(InnoFileRecord(source,dest,destName,loc,attribs,externalSize,permissions,options,typ))
+            parsedFiles.add(InnoFileRecord(
+                source,dest,destName,ss[4],ss[5],ss[6],ss[7],ss[8],ss[9],
+                loc,attribs,externalSize,permissions,options,typ
+            ))
             if(source.contains(".exe",true)||dest.contains(".exe",true))
                 targets.add("Source="+source+" | Dest="+dest+" | LocationEntry="+loc+" | FileType="+typ+" | Options=0x"+options.toString(16))
         }

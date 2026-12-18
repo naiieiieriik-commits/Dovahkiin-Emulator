@@ -401,8 +401,146 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
             setup0LzmaProbeResult.getOrNull()?.let { appendLine("Prefijo metadatos descomprimidos (96 bytes máx.): ${it.previewHex}") }
             appendLine("El primer sub-bloque de setup-0 se valida con CRC-32 sobre hasta 4096 bytes, precedidos por su DWORD CRC.")
             appendLine("Formato de bloque confirmado para esta familia: CRC32 + StoredSize + bandera Compressed; los datos se almacenan en sub-bloques de hasta 4096 bytes con CRC32 propio.")
-            appendLine("Siguiente paso: implementar lector streaming de sub-bloques y descompresión LZMA1 de setup-0, después interpretar TSetupHeader e índice.")
+            val metadata = runCatching { inspectInno550Metadata(setup) }
+            appendLine()
+            appendLine("[METADATOS INNO 5.5.0]")
+            if (metadata.isSuccess) {
+                val m=metadata.getOrThrow()
+                val methods=listOf("Stored","ZIP","BZIP2","LZMA","LZMA2")
+                appendLine("TSetupHeader: CORRECTO")
+                appendLine("AppName="+m.appName+" | AppVersion="+m.appVersion)
+                appendLine("CompressMethod="+m.compressionMethod+" ("+methods.getOrElse(m.compressionMethod){"desconocido"}+")")
+                appendLine("Conteos: idiomas="+m.counts[0]+" mensajes="+m.counts[1]+" permisos="+m.counts[2]+" tipos="+m.counts[3]+" componentes="+m.counts[4]+" tareas="+m.counts[5]+" directorios="+m.counts[6]+" archivos="+m.counts[7]+" ubicaciones="+m.counts[8])
+                appendLine("Registros de archivos recorridos="+m.filesFound+"; ubicaciones verificadas="+m.locationsFound)
+                appendLine("Bloques: principal="+m.firstBlockBytes+" bytes; ubicaciones="+m.secondBlockBytes+" bytes; sobrantes="+m.trailingBytes)
+                if(m.targetFiles.isEmpty())appendLine("Oblivion.exe/OblivionLauncher.exe: no localizado en registros.")
+                else m.targetFiles.forEach{appendLine("  "+it)}
+                m.locationDetails.forEach{appendLine("  "+it)}
+                appendLine("Parser de encabezado, archivos e índice: CORRECTO")
+            } else appendLine("NO COMPLETADA: "+(metadata.exceptionOrNull()?.message ?: "error desconocido"))
+            appendLine("Siguiente paso: lectura de chunks setup-1 y extracción selectiva segura de Oblivion.exe y DLLs.")
         }
+    }
+
+
+    data class InnoMetadataReport(
+        val appName:String,val appVersion:String,val compressionMethod:Int,val counts:List<Long>,
+        val filesFound:Int,val locationsFound:Int,val targetFiles:List<String>,val locationDetails:List<String>,
+        val firstBlockBytes:Int,val secondBlockBytes:Int,val trailingBytes:Int
+    )
+
+    /** Parses the real Inno Setup 5.5.0 Unicode header, file records and location table. */
+    fun inspectInno550Metadata(entry:Entry):InnoMetadataReport {
+        val sample=readEntryBytes(entry,0L,minOf(entry.size,16L*1024L*1024L).toInt())
+        val magic=byteArrayOf(0x72,0x44,0x6C,0x50,0x74,0x53,0xCD.toByte(),0xE6.toByte(),0xD7.toByte(),0x7B,0x0B,0x2A)
+        var at=-1
+        for(i in 0..(sample.size-magic.size).coerceAtLeast(-1)) if(magic.indices.all{sample[i+it]==magic[it]}){at=i;break}
+        require(at>=0 && at+44<=sample.size){"Tabla SetupLdr no localizada."}
+        val table=sample.copyOfRange(at,at+44)
+        require(u32(table,40)==crc32(table,0,40)){"CRC SetupLdr incorrecto."}
+        val offset0=u32(table,32)
+        val h1=readEntryBytes(entry,offset0+64L,9)
+        require(u32(h1,0)==crc32(h1,4,5)){"CRC cabecera bloque 1 incorrecto."}
+        val stored1=u32(h1,4)
+        val block1=decodeInnoFramedBlock(entry,offset0+73L,stored1,h1[8].toInt()!=0,8*1024*1024)
+        class Cur(val b:ByteArray){
+            var p=0
+            fun need(n:Int){require(n>=0 && p<=b.size-n){"Metadatos truncados en offset "+p}}
+            fun u8():Int{need(1);return b[p++].toInt() and 255}
+            fun u32():Long{need(4);val v=(b[p].toLong() and 255) or ((b[p+1].toLong() and 255) shl 8) or ((b[p+2].toLong() and 255) shl 16) or ((b[p+3].toLong() and 255) shl 24);p+=4;return v}
+            fun skip(n:Int){need(n);p+=n}
+            fun str(w:Boolean):String{val n=u32();require(n<=4L*1024*1024 && n<=b.size-p){"Cadena fuera de límites: "+n};val x=b.copyOfRange(p,p+n.toInt());p+=n.toInt();return if(w)String(x,Charsets.UTF_16LE).trimEnd('\u0000') else String(x,Charsets.ISO_8859_1).trimEnd('\u0000')}
+            fun strings(w:Int,a:Int=0):List<String>{val r=ArrayList<String>();repeat(w){r.add(str(true))};repeat(a){r.add(str(false))};return r}
+            fun skipStrings(w:Int,a:Int=0){repeat(w){str(true)};repeat(a){str(false)}}
+            fun blob(){val n=u32();require(n<=b.size-p){"Blob fuera de bloque."};skip(n.toInt())}
+        }
+        val c=Cur(block1)
+        val hs=c.strings(27)
+        c.skipStrings(0,4)
+        val counts=ArrayList<Long>(16);repeat(16){counts.add(c.u32())}
+        require(counts.all{it<=200000L}){"Contador de registros excesivo."}
+        val methodAt=c.p+141
+        require(methodAt<block1.size){"TSetupHeader incompleto."}
+        val method=block1[methodAt].toInt() and 255
+        require(method in 0..4){"CompressMethod no reconocido: "+method}
+        c.skip(160)
+        repeat(counts[0].toInt()){c.skipStrings(6,4);c.skip(25)}
+        repeat(counts[1].toInt()){c.skipStrings(2);c.skip(4)}
+        repeat(counts[2].toInt()){c.skipStrings(0,1)}
+        repeat(counts[3].toInt()){c.skipStrings(4);c.skip(22)}
+        repeat(counts[4].toInt()){c.skipStrings(5);c.skip(34)}
+        repeat(counts[5].toInt()){c.skipStrings(6);c.skip(26)}
+        repeat(counts[6].toInt()){c.skipStrings(7);c.skip(27)}
+        val targets=ArrayList<String>();var fileCount=0
+        repeat(counts[7].toInt()){
+            val ss=c.strings(10);c.skip(20);val loc=c.u32();c.skip(4+8+2+4);val typ=c.u8();fileCount++
+            val source=ss[0];val dest=ss[1]
+            if(source.contains("Oblivion.exe",true)||dest.contains("Oblivion.exe",true)||source.contains("OblivionLauncher.exe",true)||dest.contains("OblivionLauncher.exe",true))
+                targets.add("Source="+source+" | Dest="+dest+" | LocationEntry="+loc+" | FileType="+typ)
+        }
+        repeat(counts[9].toInt()){c.skipStrings(13);c.skip(32)}
+        repeat(counts[10].toInt()){c.skipStrings(10);c.skip(21)}
+        repeat(counts[11].toInt()){c.skipStrings(9);c.skip(29)}
+        repeat(counts[12].toInt()){c.skipStrings(7);c.skip(21)}
+        repeat(counts[13].toInt()){c.skipStrings(7);c.skip(21)}
+        repeat(counts[14].toInt()){c.skipStrings(13);c.skip(27)}
+        repeat(counts[15].toInt()){c.skipStrings(13);c.skip(27)}
+        c.blob();c.blob()
+        if(method==1||method==2)c.blob()
+        val trailing=block1.size-c.p
+        require(trailing==0){"Quedaron "+trailing+" bytes: registro stream no alineado."}
+        val h2off=offset0+73L+stored1
+        val h2=readEntryBytes(entry,h2off,9)
+        require(u32(h2,0)==crc32(h2,4,5)){"CRC cabecera bloque 2 incorrecto."}
+        val stored2=u32(h2,4)
+        val block2=decodeInnoFramedBlock(entry,h2off+9L,stored2,h2[8].toInt()!=0,4*1024*1024)
+        val locationCount=counts[8].toInt()
+        val recordSize=74
+        require(block2.size==locationCount*recordSize){"Bloque 2="+block2.size+" bytes; esperados="+(locationCount*recordSize)+" para "+locationCount+" ubicaciones."}
+        val details=ArrayList<String>()
+        for(line in targets){
+            val loc=Regex("LocationEntry=(\\d+)").find(line)?.groupValues?.get(1)?.toIntOrNull() ?: continue
+            if(loc !in 0 until locationCount)continue
+            val p=loc*recordSize
+            details.add("Location["+loc+"]: slices="+u32(block2,p)+".."+u32(block2,p+4)+" start="+u32(block2,p+8)+" chunkOffset="+readLongLE(block2,p+12)+" original="+readLongLE(block2,p+20)+" compressed="+readLongLE(block2,p+28))
+        }
+        return InnoMetadataReport(hs[0],hs[9],method,counts,fileCount,locationCount,targets,details,block1.size,block2.size,trailing)
+    }
+
+    private fun readLongLE(b:ByteArray,p:Int):Long {
+        require(p>=0 && p<=b.size-8)
+        var v=0L;for(i in 0..7)v=v or ((b[p+i].toLong() and 255L) shl (8*i));return v
+    }
+
+    /** Decodes one CRC-framed setup-0 block, validating every frame before use. */
+    private fun decodeInnoFramedBlock(entry:Entry,start:Long,stored:Long,compressed:Boolean,maxOutput:Int):ByteArray {
+        require(stored in 5L..(256L*1024L*1024L) && start>=0L && start<=entry.size-stored)
+        var consumed=0L
+        val framed=object:InputStream(){
+            var frame=ByteArray(0);var pos=0
+            override fun read():Int{val b=ByteArray(1);val n=read(b,0,1);return if(n<0)-1 else b[0].toInt() and 255}
+            override fun read(b:ByteArray,o:Int,l:Int):Int{
+                if(l==0)return 0
+                if(pos>=frame.size){if(consumed>=stored)return -1
+                    val rem=stored-consumed;if(rem<5)throw java.io.IOException("Frame CRC truncado.")
+                    val cb=readEntryBytes(entry,start+consumed,4);val n=minOf(4096L,rem-4).toInt()
+                    frame=readEntryBytes(entry,start+consumed+4,n)
+                    if(u32(cb,0)!=crc32(frame,0,frame.size))throw java.io.IOException("CRC incorrecto en frame.")
+                    consumed+=4L+n;pos=0}
+                val n=minOf(l,frame.size-pos);System.arraycopy(frame,pos,b,o,n);pos+=n;return n
+            }
+        }
+        val payload:InputStream=if(compressed){
+            val props=ByteArray(5);var got=0
+            while(got<5){val n=framed.read(props,got,5-got);if(n<0)throw java.io.IOException("Propiedades LZMA truncadas.");got+=n}
+            val dict=(props[1].toLong() and 255) or ((props[2].toLong() and 255) shl 8) or ((props[3].toLong() and 255) shl 16) or ((props[4].toLong() and 255) shl 24)
+            require(dict in 1L..(64L*1024L*1024L)){"Diccionario LZMA mayor de 64 MiB."}
+            object:InputStream(){val decoder=LZMAInputStream(BufferedInputStream(framed),-1L,props[0],dict.toInt());override fun read()=decoder.read();override fun read(b:ByteArray,o:Int,l:Int)=decoder.read(b,o,l);override fun close()=decoder.close()}
+        }else framed
+        val out=ByteArrayOutputStream()
+        payload.use{stream->val buf=ByteArray(64*1024);while(true){val n=stream.read(buf);if(n<0)break;if(n==0)continue;require(out.size()<=maxOutput-n){"Bloque supera límite de memoria."};out.write(buf,0,n)}}
+        require(consumed==stored){"Bloque CRC-framed no consumido completamente."}
+        return out.toByteArray()
     }
 
     data class InnoLzmaProbe(val decodedBytes: Long, val sha256: String, val previewHex: String, val chunkCount: Int, val dictionaryBytes: Long)

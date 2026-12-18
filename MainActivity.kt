@@ -993,7 +993,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         val bytes = exeBytes ?: error("Oblivion.exe supera 128 MiB o no pudo cargarse para el análisis.")
         val manifest = GameManifest(
             "The Elder Scrolls IV: Oblivion", "INNO_SETUP", finalExePath,
-            exeSize, exeHash, "PE32 x86-32", "8.25", Instant.now().toString(), manifestFiles
+            exeSize, exeHash, "PE32 x86-32", "8.26", Instant.now().toString(), manifestFiles
         )
         gameRoot.findFile("game-manifest.json")?.let {
             require(it.delete()) { "No se pudo reemplazar el manifiesto anterior." }

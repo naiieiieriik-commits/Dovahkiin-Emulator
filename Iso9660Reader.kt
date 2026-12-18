@@ -174,6 +174,79 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         return InnoPackageReport(candidates.map { it.first }, missing, candidates.sumOf { it.first.size })
     }
 
+
+    /**
+     * Builds a bounded diagnostic report for Inno Setup installers and external slices.
+     * It hashes setup.exe by streaming and samples only the first 256 KiB of each BIN.
+     * This is diagnostic only: no extraction and no compression algorithm is guessed.
+     */
+    fun buildInnoDiagnosticReport(entries: List<Entry>): String {
+        val setup = entries.firstOrNull {
+            !it.isDirectory && it.path.substringAfterLast('/').equals("setup.exe", true)
+        } ?: throw IllegalStateException("No se encontró setup.exe en el ISO.")
+        val bins = entries.filter {
+            !it.isDirectory && Regex("(?i)^setup-[0-9]+\\.bin$").matches(it.path.substringAfterLast('/'))
+        }.sortedBy {
+            it.path.substringAfterLast('/').substringAfter("setup-").substringBefore('.').toIntOrNull() ?: Int.MAX_VALUE
+        }
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        var hashed = 0L
+        while (hashed < setup.size) {
+            val count = minOf(1024L * 1024L, setup.size - hashed).toInt()
+            digest.update(readEntryBytes(setup, hashed, count))
+            hashed += count.toLong()
+        }
+        val hash = digest.digest().joinToString("") { "%02x".format(it) }
+        val pe = inspectPe(setup)
+        val installer = inspectInstaller(setup)
+        return buildString {
+            appendLine("DOVAHKIIN EMULATOR - INFORME DE DIAGNOSTICO INNO SETUP")
+            appendLine("Generado desde la ISO; no se ejecutó setup.exe ni se modificó el disco.")
+            appendLine()
+            appendLine("[SETUP.EXE]")
+            appendLine("Ruta: ${setup.path}")
+            appendLine("Tamaño: ${setup.size} bytes")
+            appendLine("SHA-256: $hash")
+            appendLine("PE: ${pe?.architecture ?: "no identificado"}")
+            appendLine("Marcador de versión: ${installer.version ?: "no localizado"}")
+            appendLine("Indicadores zlb en EXE (máximo 64): ${installer.zlbOffsets.joinToString { "0x" + it.toString(16) }}")
+            appendLine("Loader antiguo 'Inno' en offset 0x30: ${installer.hasLegacyLoaderMagic}")
+            appendLine()
+            appendLine("[PAQUETES EXTERNOS]")
+            appendLine("Cantidad: ${bins.size}")
+            appendLine("Tamaño total: ${bins.sumOf { it.size }} bytes")
+            appendLine("Muestras: primeros 256 KiB de cada BIN; no representa un escaneo completo.")
+            appendLine()
+            bins.forEach { bin ->
+                val sampleLength = minOf(256L * 1024L, bin.size).toInt()
+                val sample = readEntryBytes(bin, 0L, sampleLength)
+                val signature = String(sample.copyOfRange(0, minOf(8, sample.size)), Charsets.US_ASCII)
+                    .map { if (it.code in 32..126) it else '.' }.joinToString("")
+                val sliceSize = if (sample.size >= 12) u32(sample, 8) else -1L
+                val zlbOffsets = ArrayList<Int>()
+                val zlb = byteArrayOf(0x7A, 0x6C, 0x62, 0x1A)
+                for (i in 0..(sample.size - 4).coerceAtLeast(-1)) {
+                    if (sample[i] == zlb[0] && sample[i + 1] == zlb[1] &&
+                        sample[i + 2] == zlb[2] && sample[i + 3] == zlb[3]) {
+                        if (zlbOffsets.size < 32) zlbOffsets.add(i)
+                    }
+                }
+                appendLine("Archivo: ${bin.path}")
+                appendLine("Tamaño: ${bin.size} bytes")
+                appendLine("Primeros 8 bytes ASCII: $signature")
+                appendLine("Primeros 64 bytes HEX: ${sample.copyOfRange(0, minOf(64, sample.size)).joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }}")
+                appendLine("DWORD LE en offset 8 (campo TotalSize candidato): ${if (sliceSize >= 0) sliceSize else "no disponible"}")
+                appendLine("Marcadores zlb en muestra (máximo 32): ${zlbOffsets.joinToString { "0x" + it.toString(16) }.ifEmpty { "ninguno" }}")
+                appendLine()
+            }
+            appendLine("[LIMITES Y SIGUIENTE PASO]")
+            appendLine("Este informe no descomprime ni reconstruye archivos.")
+            appendLine("La firma idska32 identifica el tipo de slice, no el algoritmo de compresión.")
+            appendLine("Los marcadores zlb señalan bloques/chunks, pero no identifican por sí solos el codec.")
+            appendLine("Para cerrar el formato se deben validar el índice/headers de setup.exe, offsets y metadatos de compresión contra estos bytes reales.")
+        }
+    }
+
     private fun indexOf(data: ByteArray, pattern: ByteArray): Int {
         if (pattern.isEmpty() || data.size < pattern.size) return -1
         for (i in 0..data.size - pattern.size) {

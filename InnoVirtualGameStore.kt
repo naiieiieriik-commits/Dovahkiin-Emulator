@@ -160,9 +160,9 @@ internal class InnoVirtualGameStore(
     }
 
     private fun appRelativePath(record: Iso9660Reader.InnoFileRecord): String? {
-        val dir = record.destination.replace('\\\\', '/').trim().trimEnd('/')
-        val rawName = record.destinationName.replace('\\\\', '/').trim().trim('/')
-        val sourceLeaf = record.source.replace('\\\\', '/').substringAfterLast('/').trim()
+        val dir = record.destination.replace('\\', '/').trim().trimEnd('/')
+        val rawName = record.destinationName.replace('\\', '/').trim().trim('/')
+        val sourceLeaf = record.source.replace('\\', '/').substringAfterLast('/').trim()
         if (sourceLeaf.isBlank() && rawName.isBlank()) return null
 
         // DestName is normally a leaf name. If it is blank, Inno uses the

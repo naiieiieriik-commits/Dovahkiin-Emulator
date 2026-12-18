@@ -261,6 +261,11 @@ internal class IsoInnoSetupExtractor(
             val location = parsed.locations.getOrNull(file.locationEntry.toInt())
                 ?: throw IllegalArgumentException("LocationEntry fuera de rango: ${file.locationEntry}.")
             val rawPath = file.destination.ifBlank { file.source.substringAfterLast('\\').substringAfterLast('/') }
+            // Temporary Inno Setup assets are not installed game files.
+            val normalizedForMacro = rawPath.replace(92.toChar(), '/')
+            if (normalizedForMacro.equals("{tmp}", true) || normalizedForMacro.startsWith("{tmp}/", true)) {
+                return@mapNotNull null
+            }
             val safePath = ExtractionSafety.validateRelativePath(rawPath)
             ExtractableEntry(safePath, location.originalSize, location.sha1)
         }

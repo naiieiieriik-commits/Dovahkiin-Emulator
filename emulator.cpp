@@ -1730,6 +1730,203 @@ Java_com_dovahkiin_emulator_MainActivity_nativeTestDllLoader(JNIEnv* env,jobject
  }
 }
 
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_dovahkiin_emulator_MainActivity_nativeTryRunGame(JNIEnv* env,jobject thiz,jstring input_path) {
+ try {
+  if(!input_path) throw std::runtime_error("Selecciona Oblivion.exe desde la carpeta extraída.");
+  const char* raw=env->GetStringUTFChars(input_path,nullptr);
+  if(!raw) throw std::runtime_error("No se pudo convertir la ruta del EXE.");
+  const std::string exe_path=canonical_game_path(raw);
+  env->ReleaseStringUTFChars(input_path,raw);
+  Cpu host; host.jni_env=env; host.activity=thiz;
+  auto read_whole_file=[&](const std::string& path)->std::vector<uint8_t> {
+   const jlong size=java_game_file_size(host,path);
+   if(size<=0 || size>128ll*1024ll*1024ll)
+    throw std::runtime_error("Archivo no encontrado, vacío o supera 128 MB: "+path);
+   std::vector<uint8_t> bytes(static_cast<size_t>(size));
+   uint32_t offset=0;
+   while(uint64_t(offset)<uint64_t(size)) {
+    const uint32_t count=uint32_t(std::min<uint64_t>(1024u*1024u,uint64_t(size)-offset));
+    std::vector<uint8_t> part;
+    if(!java_game_file_read(host,path,offset,count,part) || part.size()!=count)
+     throw std::runtime_error("Lectura SAF incompleta de "+path+" en offset "+std::to_string(offset));
+    std::copy(part.begin(),part.end(),bytes.begin()+offset);
+    offset+=count;
+   }
+   return bytes;
+  };
+
+  const std::vector<uint8_t> exe_bytes=read_whole_file(exe_path);
+  pe32::LoadedImage main_image=pe32::map_image(exe_bytes);
+  const pe32::EntryPoint entry=pe32::resolve_entry_point(main_image);
+  pe32::GuestAddressSpace guest;
+  guest.map_image(main_image);
+  guest.map(0x70000000u,std::vector<uint8_t>(0x00100000u,0));
+  guest.map(0x7FFE0000u,std::vector<uint8_t>(0x00010000u,0));
+  const std::string win_path="C:\\Game\\"+win32env::basename_windows(exe_path);
+  const auto process=win32env::initialize(guest,main_image.metadata.image_base,win_path,
+      "\""+win_path+"\"","C:\\Game",main_image.metadata.entry_rva,main_image.metadata.size_of_image);
+
+  uint32_t next_entry=0x7FFB0000u;
+  std::unordered_map<uint32_t,uint32_t> entry_by_base;
+  std::unordered_map<std::string,uint32_t> system_bases,system_offsets;
+  std::vector<pe32::ApiBinding> known_apis;
+  std::vector<std::string> unresolved_apis;
+  uint32_t known_api_count=0,placeholder_api_count=0,real_dll_count=0;
+  const std::set<std::string> system_libraries={
+   "kernel32.dll","kernelbase.dll","ntdll.dll","user32.dll","gdi32.dll",
+   "advapi32.dll","shell32.dll","ole32.dll","oleaut32.dll","comctl32.dll",
+   "winmm.dll","version.dll","ws2_32.dll","msvcrt.dll","msvcr71.dll",
+   "msvcr80.dll","msvcr90.dll","msvcr100.dll","msvcr110.dll","msvcr120.dll",
+   "msvcr140.dll","ucrtbase.dll","d3d9.dll","d3d8.dll","ddraw.dll"
+  };
+  auto builtin_resolver=[&](const pe32::ImportSymbol& symbol)->uint32_t {
+   const std::string library=pe32::lower_ascii(symbol.library);
+   if(system_libraries.find(library)==system_libraries.end()) return 0;
+   uint32_t base=0;
+   auto found=system_bases.find(library);
+   if(found==system_bases.end()) {
+    const uint32_t index=uint32_t(system_bases.size());
+    base=0x71000000u+index*0x10000u;
+    guest.map(base,std::vector<uint8_t>(0x10000u,0xC3u));
+    if(next_entry>0x7FFBE000u) throw std::runtime_error("Se agotaron entradas LDR para DLL de sistema.");
+    win32env::append_module(guest,next_entry,base,0,0x10000u,"C:\\Windows\\System32\\"+library);
+    entry_by_base[base]=next_entry; next_entry+=0x1000u;
+    system_bases.emplace(library,base); system_offsets.emplace(library,0u);
+   } else base=found->second;
+   uint32_t& offset=system_offsets[library];
+   if(offset>0xFFF0u) throw std::runtime_error("Se agotaron stubs de API para "+library);
+   const uint32_t address=base+offset; offset+=4u;
+   if(!symbol.by_ordinal) {
+    pe32::ApiBinding binding;
+    if(make_dynamic_api(symbol.name,address,binding)) {
+     binding.library=library; known_apis.push_back(binding); ++known_api_count;
+    } else {
+     ++placeholder_api_count;
+     unresolved_apis.push_back(symbol.library+"!"+symbol.name);
+    }
+   } else {
+    ++placeholder_api_count;
+    unresolved_apis.push_back(symbol.library+"!#"+std::to_string(symbol.ordinal));
+   }
+   return address;
+  };
+
+  pe32::ModuleLoader loader(guest,
+   [&](const std::string& name)->std::vector<uint8_t> {
+    auto bytes=read_whole_file(name); ++real_dll_count; return bytes;
+   },
+   builtin_resolver,
+   [&](const std::string& path,uint32_t base,uint32_t entry_rva,uint32_t image_size) {
+    if(next_entry>0x7FFBE000u) throw std::runtime_error("Se agotaron entradas LDR para DLL.");
+    win32env::append_module(guest,next_entry,base,entry_rva,image_size,"C:\\Game\\"+path);
+    entry_by_base[base]=next_entry; next_entry+=0x1000u;
+   },
+   [&](const std::string&,uint32_t base) {
+    auto found=entry_by_base.find(base);
+    if(found!=entry_by_base.end()) { win32env::remove_module(guest,found->second); entry_by_base.erase(found); }
+   });
+
+  const auto imports=pe32::parse_imports(main_image);
+  for(const auto& symbol:imports) {
+   uint32_t address=builtin_resolver(symbol);
+   if(!address) address=loader.resolve_import(symbol);
+   if(!address) throw std::runtime_error("IAT principal no resuelta: "+symbol.library+"!"+
+       (symbol.by_ordinal?("#"+std::to_string(symbol.ordinal)):symbol.name));
+   guest.write32(main_image.metadata.image_base+symbol.iat_rva,address);
+  }
+
+  std::ostringstream out;
+  out<<"INTENTO DE INICIO WIN32 x86-32\n";
+  out<<"Ejecutable: "<<exe_path<<"\n";
+  out<<"PE32: válido · ImageBase=0x"<<std::hex<<main_image.metadata.image_base
+     <<" · EntryPoint=0x"<<entry.virtual_address<<std::dec<<"\n";
+  out<<"Importaciones directas: "<<imports.size()<<"\n";
+  out<<"DLL PE reales cargadas recursivamente: "<<loader.module_count()
+     <<" · lecturas de DLL: "<<real_dll_count<<"\n";
+  out<<"DLL de sistema modeladas: "<<system_bases.size()
+     <<" · APIs reconocidas: "<<known_api_count
+     <<" · APIs todavía provisionales: "<<placeholder_api_count<<"\n";
+  if(placeholder_api_count) {
+   out<<"INICIO BLOQUEADO ANTES DEL ENTRYPOINT: hay APIs que aún solo tienen stub RET.\n";
+   out<<"Dependencias pendientes:\n";
+   std::sort(unresolved_apis.begin(),unresolved_apis.end());
+   unresolved_apis.erase(std::unique(unresolved_apis.begin(),unresolved_apis.end()),unresolved_apis.end());
+   for(size_t i=0;i<std::min<size_t>(unresolved_apis.size(),100u);++i) out<<" • "<<unresolved_apis[i]<<"\n";
+   if(unresolved_apis.size()>100u) out<<" • ... y "<<(unresolved_apis.size()-100u)<<" más\n";
+   out<<"No se ejecutó el punto de entrada porque una API provisional podría corromper el estado del proceso.";
+   return env->NewStringUTF(out.str().c_str());
+  }
+
+  Cpu cpu;
+  cpu.jni_env=env; cpu.activity=thiz; cpu.guest=&guest;
+  cpu.api_bindings=&known_apis; cpu.module_loader=&loader;
+  cpu.stack_low=0x70000000u; cpu.stack_high=0x70100000u;
+  cpu.module_base=main_image.metadata.image_base;
+  cpu.module_path=win_path; cpu.command_line="\""+win_path+"\"";
+  cpu.current_directory="C:\\Game";
+  cpu.process_data_ready=true; cpu.fs_base=process.teb;
+  cpu.process_command_line_a=process.command_line_ansi;
+  cpu.process_command_line_w=process.command_line_wide;
+  cpu.process_environment_a=process.environment_ansi;
+  cpu.process_environment_w=process.environment;
+  register_import_modules(cpu);
+  for(const std::string& name:loader.load_order()) {
+   const auto* module=loader.find_loaded(name);
+   if(module) { cpu.loaded_modules[name]=module->base; cpu.module_refcounts[module->base]=1u; }
+  }
+
+  constexpr uint32_t return_trap=0x7FFEFFF0u;
+  guest.write8(return_trap,0xF4u);
+  auto invoke_guest=[&](uint32_t address,const std::vector<uint32_t>& args,uint32_t budget)->uint32_t {
+   for(uint32_t& reg:cpu.r) reg=0;
+   cpu.halted=false; cpu.exit_code=0; cpu.last_error=0;
+   cpu.eip=address;
+   const uint32_t sp=cpu.stack_high-0x100u;
+   guest.write32(sp,return_trap);
+   for(size_t i=0;i<args.size();++i) guest.write32(sp+4u+uint32_t(i)*4u,args[i]);
+   cpu.r[ESP]=sp; cpu.r[EBP]=0;
+   const uint32_t executed=run(cpu,budget);
+   if(!cpu.halted) throw std::runtime_error("La rutina huésped no terminó dentro del presupuesto.");
+   if(cpu.eip!=return_trap+1u && cpu.exit_code==0)
+    throw std::runtime_error("La rutina huésped se detuvo antes de regresar al centinela (EIP=0x"+
+      [&](){std::ostringstream x;x<<std::hex<<cpu.eip;return x.str();}()+").");
+   return executed;
+  };
+
+  std::set<std::string> attached;
+  bool added=true;
+  uint32_t dll_attach_calls=0;
+  while(added) {
+   added=false;
+   const std::vector<std::string> order=loader.load_order();
+   for(auto it=order.rbegin();it!=order.rend();++it) {
+    if(attached.find(*it)!=attached.end()) continue;
+    const auto* module=loader.find_loaded(*it);
+    attached.insert(*it); added=true;
+    if(!module || !module->image.metadata.entry_rva) continue;
+    const uint32_t result=invoke_guest(module->base+module->image.metadata.entry_rva,
+                                       {module->base,1u,0u},2000000u);
+    ++dll_attach_calls;
+    if(result==0u) throw std::runtime_error("DllMain rechazó DLL_PROCESS_ATTACH: "+*it);
+   }
+  }
+
+  const uint32_t executed=invoke_guest(entry.virtual_address,{},10000000u);
+  out<<"PEB/TEB: inicializados · módulos en PEB: "<<loader.module_count()+system_bases.size()+1u<<"\n";
+  out<<"DllMain ejecutados: "<<dll_attach_calls<<"\n";
+  out<<"Instrucciones x86 ejecutadas en entrypoint: "<<executed<<"\n";
+  out<<"EIP final: 0x"<<std::hex<<cpu.eip<<std::dec<<" · EAX=0x"<<std::hex<<cpu.r[EAX]<<std::dec<<"\n";
+  if(cpu.eip==return_trap+1u) out<<"RESULTADO: el entrypoint regresó al cargador huésped.\n";
+  else out<<"RESULTADO: el proceso terminó mediante ExitProcess/HLT (código "<<cpu.exit_code<<").\n";
+  out<<"LIMITACIONES ACTIVAS: no hay callbacks TLS, registro completo Win32, ventanas reales ni backend Direct3D 9 funcional. Este hito ejecuta el proceso x86 aislado; no confirma que el juego ya sea jugable.";
+  return env->NewStringUTF(out.str().c_str());
+ } catch(const std::exception& e) {
+  return env->NewStringUTF((std::string("INICIO WIN32 x86-32 NO COMPLETADO\n")+e.what()).c_str());
+ }
+}
+
 extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_nativeTestGameFileBridge(JNIEnv* env,jobject thiz,jstring input_path) {
  try {
   if(!input_path) throw std::runtime_error("No se recibió una ruta de archivo.");

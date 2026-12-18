@@ -34,7 +34,7 @@ internal class InnoVirtualGameStore(
         val size: Long
     )
 
-    private val cacheLimitBytes = 768L * 1024L * 1024L
+    private val cacheLimitBytes = 2L * 1024L * 1024L * 1024L
     private var prepared = false
     private var isoEntries: List<Iso9660Reader.Entry> = emptyList()
     private var metadata: Iso9660Reader.InnoMetadataReport? = null
@@ -71,7 +71,7 @@ internal class InnoVirtualGameStore(
                     if (record.locationEntry == 0xFFFFFFFFL) continue
                     val location = parsed.locations.getOrNull(record.locationEntry.toInt()) ?: continue
                     validLocations++
-                    if (location.originalSize !in 0L..(512L * 1024L * 1024L)) continue
+                    if (location.originalSize !in 0L..(8L * 1024L * 1024L * 1024L)) continue
                     val path = appRelativePath(record)
                     if (path == null) {
                         if (samples.size < 8) samples.add("destDir='${record.destination}' destName='${record.destinationName}' source='${record.source}'")
@@ -200,7 +200,7 @@ internal class InnoVirtualGameStore(
                 temporary.outputStream().buffered().use { output ->
                     reader.extractInno550File(
                         isoEntries, parsed, item.record,
-                        output, 512L * 1024L * 1024L
+                        output, 8L * 1024L * 1024L * 1024L
                     )
                 }
             }

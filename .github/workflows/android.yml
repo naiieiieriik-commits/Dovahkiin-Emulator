@@ -32,7 +32,7 @@ jobs:
           PROJECT_DIR="$(find /tmp/dovahkiin-source -name settings.gradle.kts -print -quit | xargs dirname)"
           test -n "$PROJECT_DIR" && test -f "$PROJECT_DIR/settings.gradle.kts"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-      - name: Apply v8.6 Vulkan presenter sources
+      - name: Apply hardened v8.26 sources and integrity checks
         run: |
           APP_DIR="$(find "$PROJECT_DIR" -path '*/app/build.gradle.kts' -print -quit | xargs dirname)"
           test -n "$APP_DIR"

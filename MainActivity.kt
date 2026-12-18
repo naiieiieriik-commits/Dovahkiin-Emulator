@@ -993,7 +993,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         }
         return Pair(
             "EXTRACCIÓN COMPLETA TERMINADA Y VERIFICADA.\n" +
-                "Archivos extraídos: $extractedCount\n" +
+                "Archivos del juego extraídos: $extractedCount · registros especiales del instalador omitidos: $specialInstallerRecords\n" +
                 "Tamaño total: ${totalWritten / (1024 * 1024)} MiB\n" +
                 "Carpeta: ${gameRoot.uri}\n" +
                 "Ejecutable: $finalExePath ($exeSize bytes)\n" +

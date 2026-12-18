@@ -95,15 +95,22 @@ internal object InstallerDetector {
         val head = source.read(selected.path, 0L, minOf(selected.size, 1024L * 1024L).toInt())
         val ext = selected.path.substringAfterLast('.', "").lowercase(Locale.ROOT)
         val evidence = ArrayList<String>()
-        val inno = contains(head, innoMarker) || siblings.any {
-            it.substringAfterLast('/').matches(Regex("(?i)setup-[0-9]+\\.bin"))
-        }
-        if (contains(head, innoMarker)) evidence.add("Marcador interno 'Inno Setup Setup Data'.")
-        if (siblings.any { it.substringAfterLast('/').matches(Regex("(?i)setup-[0-9]+\\.bin")) })
-            evidence.add("Paquetes hermanos setup-N.bin detectados.")
+        val hasInnoMarker = contains(head, innoMarker)
+        if (hasInnoMarker) evidence.add("Marcador interno 'Inno Setup Setup Data'.")
+        val validSlices = siblings.filter { it.substringAfterLast('/').matches(Regex("(?i)setup-[0-9]+\\.bin")) }
+            .filter { path ->
+                val item = files.firstOrNull { it.path.equals(path, true) } ?: return@filter false
+                if (item.size < 12L) return@filter false
+                val signature = source.read(path, 0L, 12)
+                val id = "idska32".toByteArray(Charsets.US_ASCII)
+                val declared = u32le(signature, 8)
+                startsWith(signature, id) && signature[7] == 0x1A.toByte() && declared == item.size
+            }
+        if (validSlices.isNotEmpty()) evidence.add("Paquetes Inno verificados por firma idska32 y tamaño declarado (${validSlices.size}).")
+        val inno = hasInnoMarker || validSlices.isNotEmpty()
         if (inno) return InstallerEvidence(
-            InstallerFamily.INNO_SETUP, if (evidence.size > 1) 98 else 90,
-            "Inno Setup identificado por firmas y/o estructura de paquetes.", evidence, siblings
+            InstallerFamily.INNO_SETUP, if (hasInnoMarker && validSlices.isNotEmpty()) 99 else 92,
+            "Inno Setup identificado por evidencia binaria comprobada.", evidence, validSlices
         )
 
         val nsisHits = nsisMarkers.filter { contains(head, it) }
@@ -120,10 +127,10 @@ internal object InstallerDetector {
         }
 
         val wiseHits = wiseMarkers.filter { contains(head, it) }
-        if (ext == "msi" || startsWith(head, byteArrayOf(0xD0.toByte(),0xCF.toByte(),0x11,0xE0.toByte(),0xA1.toByte(),0xB1.toByte(),0x1A,0xE1.toByte()))) {
+        if (ext == "msi") {
             return InstallerEvidence(
-                InstallerFamily.MSI_WISE, 90, "Paquete MSI/OLE identificado.",
-                listOf(if (ext == "msi") "Extensión .msi." else "Firma OLE Compound File."), siblings
+                InstallerFamily.MSI_WISE, 96, "Paquete Windows Installer identificado por extensión .msi.",
+                listOf("Archivo MSI seleccionado; la validación de tablas internas queda pendiente."), siblings
             )
         }
         if (wiseHits.isNotEmpty()) return InstallerEvidence(
@@ -138,6 +145,19 @@ internal object InstallerDetector {
             publisherHits.map { "Cadena de publisher: " + String(it, Charsets.US_ASCII) }, siblings
         )
 
+        val leaf = selected.path.substringAfterLast('/').lowercase(Locale.ROOT)
+        val installerLikeName = leaf in setOf("setup.exe", "install.exe", "installer.exe", "unins000.exe", "uninstall.exe", "update.exe")
+        val hasPayloadSiblings = siblings.any { it.substringAfterLast('/').lowercase(Locale.ROOT).let { n ->
+            n.endsWith(".cab") || n.endsWith(".hdr") || n.endsWith(".msi") || n.matches(Regex("setup-[0-9]+\\.bin"))
+        } }
+        if (ext == "exe" && !installerLikeName && !hasPayloadSiblings && isPe32X86(head)) {
+            return InstallerEvidence(
+                InstallerFamily.PORTABLE, 78,
+                "Ejecutable PE32 x86 independiente; candidato a juego portable, sin extracción de instalador.",
+                listOf("Nombre no típico de instalador: $leaf", "Cabecera PE32 x86 válida."),
+                listOf(selected.path)
+            )
+        }
         return InstallerEvidence(
             InstallerFamily.UNKNOWN, 0, "Instalador desconocido: no se encontró una firma suficiente.",
             listOf("PE/archivo inspeccionado: ${selected.path}", "No se intentará extraer a ciegas."), siblings
@@ -156,6 +176,27 @@ internal object InstallerDetector {
 
     private fun startsWith(data: ByteArray, prefix: ByteArray): Boolean =
         data.size >= prefix.size && prefix.indices.all { data[it] == prefix[it] }
+
+    private fun u32le(data: ByteArray, offset: Int): Long {
+        if (offset < 0 || offset + 4 > data.size) return -1L
+        return (data[offset].toLong() and 0xFF) or
+            ((data[offset + 1].toLong() and 0xFF) shl 8) or
+            ((data[offset + 2].toLong() and 0xFF) shl 16) or
+            ((data[offset + 3].toLong() and 0xFF) shl 24)
+    }
+
+    private fun isPe32X86(data: ByteArray): Boolean {
+        if (data.size < 64 || data[0] != 'M'.code.toByte() || data[1] != 'Z'.code.toByte()) return false
+        val pe = u32le(data, 0x3C)
+        if (pe < 64 || pe + 26 > data.size) return false
+        val p = pe.toInt()
+        return data[p] == 'P'.code.toByte() && data[p + 1] == 'E'.code.toByte() &&
+            data[p + 2] == 0.toByte() && data[p + 3] == 0.toByte() &&
+            (data[p + 4].toInt() and 0xFF) == 0x4C &&
+            (data[p + 5].toInt() and 0xFF) == 0x01 &&
+            (data[p + 24].toInt() and 0xFF) == 0x0B &&
+            data[p + 25] == 0x01.toByte()
+    }
 }
 
 /** Shared safety policy used by every future extractor before creating output files. */

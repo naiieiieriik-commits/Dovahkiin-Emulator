@@ -57,8 +57,8 @@ jobs:
           NATIVE_TARGET="$(grep -m1 -E '^[[:space:]]*add_library\(' "$CMAKE_FILE" | sed -E 's/^[[:space:]]*add_library\(([A-Za-z0-9_]+).*/\1/')"
           test -n "$NATIVE_TARGET"
           printf '\ntarget_sources(%s PRIVATE vulkan_surface.cpp)\nfind_library(dovahkiin_dl_lib dl)\nfind_library(dovahkiin_android_lib android)\ntarget_link_libraries(%s ${dovahkiin_dl_lib} ${dovahkiin_android_lib})\n' "$NATIVE_TARGET" "$NATIVE_TARGET" >> "$CMAKE_FILE"
-          sed -i 's/versionCode = 7/versionCode = 91/; s/versionName = "0.7"/versionName = "8.11"/' "$APP_DIR/build.gradle.kts"
-          printf '\ndependencies { implementation("org.tukaani:xz:1.10") }\n' >> "$APP_DIR/build.gradle.kts"
+          sed -i 's/versionCode = 7/versionCode = 92/; s/versionName = "0.7"/versionName = "8.12"/' "$APP_DIR/build.gradle.kts"
+          printf '\ndependencies { implementation("org.tukaani:xz:1.10"); implementation("org.apache.commons:commons-compress:1.27.1") }\n' >> "$APP_DIR/build.gradle.kts"
       - name: Align Java and Kotlin JVM targets
         run: |
           cat > /tmp/dovahkiin-jvm-target.gradle <<'EOF'
@@ -72,6 +72,6 @@ jobs:
         run: gradle -I /tmp/dovahkiin-jvm-target.gradle -p "$PROJECT_DIR" assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: dovahkiin-emulator-v8.11-installer-pipeline-debug
+          name: dovahkiin-emulator-v8.12-inno-extractor-debug
           path: /tmp/dovahkiin-source/**/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error

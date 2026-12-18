@@ -22,7 +22,7 @@ struct GuestSyncObject { enum Type { Event, Mutex, Semaphore } type=Event; bool 
 struct GuestFindEntry { std::string name; uint32_t attributes=0; uint64_t size=0; };
 struct GuestFindHandle { std::vector<GuestFindEntry> entries; size_t next_index=0; };
 static constexpr uint32_t MEM_SIZE=65536, STACK_TOP=0xF000;
-struct Cpu { JNIEnv* jni_env=nullptr; jobject activity=nullptr; uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false,df=false, halted=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; pe32::ModuleLoader* module_loader=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,virtual_time_ms=0,qpc_reads=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_set<std::string> virtual_directories; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,GuestSyncObject> sync_handles; std::unordered_map<uint32_t,GuestFindHandle> find_handles; std::unordered_map<uint32_t,std::string> registry_handles; std::unordered_set<uint32_t> token_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<std::string,uint32_t> loaded_modules; std::unordered_map<uint32_t,uint32_t> module_refcounts; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game",dll_directory; uint32_t search_path_mode=1u,dep_policy_flags=0u,next_redirection_cookie=0xD0A70002u; std::vector<uint32_t> wow64_redirection_cookies; uint32_t module_base=0x400000u; uint32_t process_command_line_a=0,process_command_line_w=0,process_environment_a=0,process_environment_w=0; bool process_data_ready=false; uint32_t fs_base=0,gs_base=0,segment_override=0; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
+struct Cpu { JNIEnv* jni_env=nullptr; jobject activity=nullptr; uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false,df=false, halted=false,exit_requested=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; pe32::ModuleLoader* module_loader=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,virtual_time_ms=0,qpc_reads=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_set<std::string> virtual_directories; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,GuestSyncObject> sync_handles; std::unordered_map<uint32_t,GuestFindHandle> find_handles; std::unordered_map<uint32_t,std::string> registry_handles; std::unordered_set<uint32_t> token_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<std::string,uint32_t> loaded_modules; std::unordered_map<uint32_t,uint32_t> module_refcounts; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game",dll_directory; uint32_t search_path_mode=1u,dep_policy_flags=0u,next_redirection_cookie=0xD0A70002u; std::vector<uint32_t> wow64_redirection_cookies; uint32_t module_base=0x400000u; uint32_t process_command_line_a=0,process_command_line_w=0,process_environment_a=0,process_environment_w=0; bool process_data_ready=false; uint32_t fs_base=0,gs_base=0,segment_override=0; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
 static uint8_t f8(Cpu&c){if(c.guest){uint8_t v=c.guest->read8(c.eip);if(c.eip==UINT32_MAX)throw std::runtime_error("EIP desbordado");++c.eip;return v;}if(c.eip>=MEM_SIZE)throw std::runtime_error("EIP fuera de memoria");return c.mem[c.eip++];}
 static uint32_t rd(const std::vector<uint8_t>&m,uint32_t a){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Lectura fuera de memoria");return uint32_t(m[a])|(uint32_t(m[a+1])<<8)|(uint32_t(m[a+2])<<16)|(uint32_t(m[a+3])<<24);}
 static void wr(std::vector<uint8_t>&m,uint32_t a,uint32_t v){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Escritura fuera de memoria");for(int i=0;i<4;i++)m[a+i]=uint8_t(v>>(i*8));}
@@ -969,7 +969,7 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
             case pe32::ApiId::GetExitCodeProcess:case pe32::ApiId::GetExitCodeThread:{uint32_t handle=arg(0),output=arg(1);bool valid=(api.id==pe32::ApiId::GetExitCodeProcess)?(handle==0xFFFFFFFFu):(handle==0xFFFFFFFEu);if(!valid||!c.guest||!output){c.r[EAX]=0;c.last_error=6;break;}try{c.guest->write32(output,259u);c.r[EAX]=1;c.last_error=0;}catch(...){c.r[EAX]=0;c.last_error=998;}break;}
             case pe32::ApiId::GetLastError:c.r[EAX]=c.last_error;break;
             case pe32::ApiId::SetLastError:c.last_error=arg0;break;
-            case pe32::ApiId::ExitProcess:c.exit_code=arg0;c.halted=true;break;
+            case pe32::ApiId::ExitProcess:c.exit_code=arg0;c.exit_requested=true;c.halted=true;break;
             case pe32::ApiId::VirtualAlloc: {
                 uint32_t requested=arg(0),size=arg(1),flags=arg(2),protect=arg(3);
                 (void)requested;
@@ -1773,6 +1773,7 @@ Java_com_dovahkiin_emulator_MainActivity_nativeTryRunGame(JNIEnv* env,jobject th
   std::unordered_map<std::string,uint32_t> system_bases,system_offsets;
   std::vector<pe32::ApiBinding> known_apis;
   std::vector<std::string> unresolved_apis;
+  std::unordered_map<uint32_t,std::string> unresolved_by_address;
   uint32_t known_api_count=0,placeholder_api_count=0,real_dll_count=0;
   const std::set<std::string> system_libraries={
    "kernel32.dll","kernelbase.dll","ntdll.dll","user32.dll","gdi32.dll",
@@ -1789,7 +1790,7 @@ Java_com_dovahkiin_emulator_MainActivity_nativeTryRunGame(JNIEnv* env,jobject th
    if(found==system_bases.end()) {
     const uint32_t index=uint32_t(system_bases.size());
     base=0x71000000u+index*0x10000u;
-    guest.map(base,std::vector<uint8_t>(0x10000u,0xC3u));
+    guest.map(base,std::vector<uint8_t>(0x10000u,0xF4u));
     if(next_entry>0x7FFBE000u) throw std::runtime_error("Se agotaron entradas LDR para DLL de sistema.");
     win32env::append_module(guest,next_entry,base,0,0x10000u,"C:\\Windows\\System32\\"+library);
     entry_by_base[base]=next_entry; next_entry+=0x1000u;
@@ -1805,10 +1806,12 @@ Java_com_dovahkiin_emulator_MainActivity_nativeTryRunGame(JNIEnv* env,jobject th
     } else {
      ++placeholder_api_count;
      unresolved_apis.push_back(symbol.library+"!"+symbol.name);
+     unresolved_by_address[address]=symbol.library+"!"+symbol.name;
     }
    } else {
     ++placeholder_api_count;
     unresolved_apis.push_back(symbol.library+"!#"+std::to_string(symbol.ordinal));
+    unresolved_by_address[address]=symbol.library+"!#"+std::to_string(symbol.ordinal);
    }
    return address;
   };
@@ -1849,14 +1852,11 @@ Java_com_dovahkiin_emulator_MainActivity_nativeTryRunGame(JNIEnv* env,jobject th
      <<" · APIs reconocidas: "<<known_api_count
      <<" · APIs todavía provisionales: "<<placeholder_api_count<<"\n";
   if(placeholder_api_count) {
-   out<<"INICIO BLOQUEADO ANTES DEL ENTRYPOINT: hay APIs que aún solo tienen stub RET.\n";
-   out<<"Dependencias pendientes:\n";
+   out<<"Aviso: hay "<<placeholder_api_count<<" APIs aún sin implementación; sus stubs detienen el proceso con un error identificable si el juego las llama.\n";
    std::sort(unresolved_apis.begin(),unresolved_apis.end());
    unresolved_apis.erase(std::unique(unresolved_apis.begin(),unresolved_apis.end()),unresolved_apis.end());
-   for(size_t i=0;i<std::min<size_t>(unresolved_apis.size(),100u);++i) out<<" • "<<unresolved_apis[i]<<"\n";
-   if(unresolved_apis.size()>100u) out<<" • ... y "<<(unresolved_apis.size()-100u)<<" más\n";
-   out<<"No se ejecutó el punto de entrada porque una API provisional podría corromper el estado del proceso.";
-   return env->NewStringUTF(out.str().c_str());
+   for(size_t i=0;i<std::min<size_t>(unresolved_apis.size(),40u);++i) out<<" • pendiente: "<<unresolved_apis[i]<<"\n";
+   if(unresolved_apis.size()>40u) out<<" • ... y "<<(unresolved_apis.size()-40u)<<" más\n";
   }
 
   Cpu cpu;
@@ -1881,7 +1881,7 @@ Java_com_dovahkiin_emulator_MainActivity_nativeTryRunGame(JNIEnv* env,jobject th
   guest.write8(return_trap,0xF4u);
   auto invoke_guest=[&](uint32_t address,const std::vector<uint32_t>& args,uint32_t budget)->uint32_t {
    for(uint32_t& reg:cpu.r) reg=0;
-   cpu.halted=false; cpu.exit_code=0; cpu.last_error=0;
+   cpu.halted=false; cpu.exit_requested=false; cpu.exit_code=0; cpu.last_error=0;
    cpu.eip=address;
    const uint32_t sp=cpu.stack_high-0x100u;
    guest.write32(sp,return_trap);
@@ -1889,9 +1889,13 @@ Java_com_dovahkiin_emulator_MainActivity_nativeTryRunGame(JNIEnv* env,jobject th
    cpu.r[ESP]=sp; cpu.r[EBP]=0;
    const uint32_t executed=run(cpu,budget);
    if(!cpu.halted) throw std::runtime_error("La rutina huésped no terminó dentro del presupuesto.");
-   if(cpu.eip!=return_trap+1u && cpu.exit_code==0)
+   if(cpu.eip!=return_trap+1u && !cpu.exit_requested) {
+    auto missing=unresolved_by_address.find(cpu.eip?cpu.eip-1u:0u);
+    if(missing!=unresolved_by_address.end())
+     throw std::runtime_error("Primera API Windows no implementada alcanzada: "+missing->second);
     throw std::runtime_error("La rutina huésped se detuvo antes de regresar al centinela (EIP=0x"+
       [&](){std::ostringstream x;x<<std::hex<<cpu.eip;return x.str();}()+").");
+   }
    return executed;
   };
 

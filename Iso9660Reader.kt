@@ -545,8 +545,8 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
             require(file.locationEntry==0xFFFFFFFFL || file.locationEntry<locationCount.toLong()){"LocationEntry ${file.locationEntry} fuera de rango para ${file.destination}."}
         }
         val offset1=u32(table,36)
-        // In the 5.5.0 Unicode header string table: AppVersion is index 8, DefaultDirName index 9, DefaultGroupName index 10.
-        return InnoMetadataReport(hs[0],hs[8],hs[9],hs[10],method,counts,fileCount,locationCount,targets,details,block1.size,block2.size,trailing,parsedFiles,parsedLocations,offset1)
+        // Struct5500.pas TSetupHeader order: AppVersion=9, DefaultDirName=10, DefaultGroupName=11.
+        return InnoMetadataReport(hs[0],hs[9],hs[10],hs[11],method,counts,fileCount,locationCount,targets,details,block1.size,block2.size,trailing,parsedFiles,parsedLocations,offset1)
     }
 
     private fun readLongLE(b:ByteArray,p:Int):Long {

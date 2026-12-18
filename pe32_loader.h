@@ -194,6 +194,35 @@ static TlsInfo parse_tls(const LoadedImage& image) {
     out.present=true;
     return out;
 }
+
+static bool self_test_tls() {
+    try {
+        std::vector<uint8_t> file(0x400u,0);
+        auto w16=[&](size_t p,uint16_t v){file[p]=uint8_t(v);file[p+1]=uint8_t(v>>8);};
+        auto w32=[&](size_t p,uint32_t v){for(unsigned i=0;i<4;i++)file[p+i]=uint8_t(v>>(8u*i));};
+        file[0]='M';file[1]='Z';w32(0x3Cu,0x80u);w32(0x80u,0x00004550u);
+        w16(0x84u,0x014Cu);w16(0x86u,1u);w16(0x94u,0x00E0u);
+        const size_t opt=0x98u;w16(opt,0x010Bu);w32(opt+16u,0x1000u);
+        w32(opt+28u,0x00400000u);w32(opt+32u,0x1000u);w32(opt+36u,0x200u);
+        w32(opt+56u,0x2000u);w32(opt+60u,0x200u);w32(opt+92u,16u);
+        w32(opt+168u,0x1100u);w32(opt+172u,24u);
+        const size_t sh=opt+0xE0u;
+        const char name[]=".text";for(unsigned i=0;i<5;i++)file[sh+i]=uint8_t(name[i]);
+        w32(sh+8u,0x200u);w32(sh+12u,0x1000u);w32(sh+16u,0x200u);
+        w32(sh+20u,0x200u);w32(sh+36u,0x60000020u);
+        // TLS directory: template at RVA 0x1180, index at 0x1190, callbacks at 0x11A0.
+        w32(0x300u,0x00401180u);w32(0x304u,0x00401184u);
+        w32(0x308u,0x00401190u);w32(0x30Cu,0x004011A0u);
+        w32(0x310u,8u);w32(0x314u,0u);
+        file[0x380u]=0x11u;file[0x381u]=0x22u;file[0x382u]=0x33u;file[0x383u]=0x44u;
+        w32(0x3A0u,0x00401000u);w32(0x3A4u,0u);
+        const LoadedImage image=map_image(file);
+        const TlsInfo info=parse_tls(image);
+        return info.present&&info.raw_start_rva==0x1180u&&info.raw_size==4u&&
+               info.index_rva==0x1190u&&info.zero_fill==8u&&
+               info.callbacks.size()==1u&&info.callbacks[0]==0x00401000u;
+    } catch(...) { return false; }
+}
 static std::string image_string(const LoadedImage& image,uint32_t rva) {
     if (rva>=image.memory.size()) throw std::runtime_error("Cadena PE32 fuera de imagen");
     std::string out;

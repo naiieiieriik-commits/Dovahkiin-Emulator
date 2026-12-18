@@ -199,6 +199,15 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         val hash = digest.digest().joinToString("") { "%02x".format(it) }
         val pe = inspectPe(setup)
         val installer = inspectInstaller(setup)
+        val setupSample = readEntryBytes(setup, 0L, minOf(setup.size, 16L * 1024L * 1024L).toInt())
+        val loaderMagic = byteArrayOf(0x72, 0x44, 0x6C, 0x50, 0x74, 0x53, 0x30, 0x35, 0x87.toByte(), 0x65, 0x56, 0x78)
+        var loaderTableOffset = -1
+        if (setupSample.size >= loaderMagic.size) {
+            for (i in 0..(setupSample.size - loaderMagic.size)) {
+                if (loaderMagic.indices.all { setupSample[i + it] == loaderMagic[it] }) { loaderTableOffset = i; break }
+            }
+        }
+        val loaderTable = if (loaderTableOffset >= 0 && loaderTableOffset + 44 <= setupSample.size) setupSample.copyOfRange(loaderTableOffset, loaderTableOffset + 44) else null
         return buildString {
             appendLine("DOVAHKIIN EMULATOR - INFORME DE DIAGNOSTICO INNO SETUP")
             appendLine("Generado desde la ISO; no se ejecutó setup.exe ni se modificó el disco.")
@@ -211,6 +220,15 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
             appendLine("Marcador de versión: ${installer.version ?: "no localizado"}")
             appendLine("Indicadores zlb en EXE (máximo 64): ${installer.zlbOffsets.joinToString { "0x" + it.toString(16) }}")
             appendLine("Loader antiguo 'Inno' en offset 0x30: ${installer.hasLegacyLoaderMagic}")
+            if (loaderTable != null) {
+                appendLine("Tabla SetupLdr rDlPtS05 en offset 0x${loaderTableOffset.toString(16)}")
+                appendLine("  Version=${u32(loaderTable, 12)} TotalSize=${u32(loaderTable, 16)} OffsetEXE=${u32(loaderTable, 20)}")
+                appendLine("  UncompressedSizeEXE=${u32(loaderTable, 24)} CRCEXE=0x${u32(loaderTable, 28).toString(16)}")
+                appendLine("  Offset0=${u32(loaderTable, 32)} Offset1=${u32(loaderTable, 36)} TableCRC=0x${u32(loaderTable, 40).toString(16)}")
+                appendLine("  CRC de tabla todavía no validado.")
+            } else {
+                appendLine("Tabla SetupLdr rDlPtS05 no localizada en los primeros 16 MiB del EXE.")
+            }
             appendLine()
             appendLine("[PAQUETES EXTERNOS]")
             appendLine("Cantidad: ${bins.size}")

@@ -862,6 +862,14 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         val gameRoot = tree.findFile("Oblivion_Dovahkiin")?.takeIf { it.isDirectory }
             ?: tree.createDirectory("Oblivion_Dovahkiin")
             ?: error("No se pudo crear Oblivion_Dovahkiin en la carpeta elegida.")
+        gameRoot.findFile("game-manifest.json")?.let {
+            require(it.delete()) { "No se pudo invalidar el manifiesto anterior antes de extraer." }
+        }
+        selectedGameExecutablePath = null
+        synchronized(gameFileUris) {
+            gameFileUris.clear()
+            gameIndexReady = false
+        }
 
         var exeBytes: ByteArray? = null
         val manifestFiles = ArrayList<ManifestFile>()
@@ -870,6 +878,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         var totalWritten = 0L
         var totalExpected = 0L
         var extractedCount = 0
+        var specialInstallerRecords = 0
         var exeRelativePath: String? = null
         var exeSize = 0L
         var exeHash = ""
@@ -883,7 +892,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             require(metadata.files.isNotEmpty()) { "El índice Inno no contiene archivos instalables." }
             require(metadata.files.size <= 50000) { "El instalador supera el límite seguro de 50,000 archivos." }
             val gamePayloadFiles = metadata.files.filter { it.fileType == 0 }
-            val specialInstallerRecords = metadata.files.size - gamePayloadFiles.size
+            specialInstallerRecords = metadata.files.size - gamePayloadFiles.size
             require(gamePayloadFiles.isNotEmpty()) { "El instalador no contiene archivos normales del juego." }
 
             val work = gamePayloadFiles.map { file ->

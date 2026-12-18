@@ -575,7 +575,8 @@ static bool dispatch_api(Cpu& c) {
             case pe32::ApiId::LoadLibraryW: {
                 try {
                     const std::string name=builtin_module_name(api.id==pe32::ApiId::LoadLibraryW?guest_wide_string(c,arg0):guest_string(c,arg0));
-                    uint32_t handle=builtin_module_handle(name);
+                    auto already_loaded=c.loaded_modules.find(name);
+                    uint32_t handle=already_loaded!=c.loaded_modules.end()?already_loaded->second:builtin_module_handle(name);
                     if(!handle && c.module_loader) {
                         const auto& real=c.module_loader->load(name);
                         handle=real.base;
@@ -650,8 +651,10 @@ static bool dispatch_api(Cpu& c) {
                         if(name_ptr<=0xFFFFu) address=c.module_loader->resolve_loaded(module,"",uint16_t(name_ptr),true);
                         else address=c.module_loader->resolve_loaded(module,guest_string(c,name_ptr),0,false);
                     } else {
-                        const bool builtin=(module==0x76000000u||module==0x77000000u||module==0x75000000u||
-                            module==0x74000000u||module==0x73000000u||module==0x72000000u);
+                        bool builtin=false;
+                        for(const auto& loaded_module:c.loaded_modules) {
+                            if(loaded_module.second==module) { builtin=true; break; }
+                        }
                         if(!builtin || name_ptr<=0xFFFFu) {c.r[EAX]=0;c.last_error=127;break;}
                         const std::string name=guest_string(c,name_ptr);
                         for(const auto& candidate:*c.api_bindings) if(candidate.name==name){address=candidate.address;break;}
@@ -1872,6 +1875,12 @@ Java_com_dovahkiin_emulator_MainActivity_nativeTryRunGame(JNIEnv* env,jobject th
   cpu.process_environment_a=process.environment_ansi;
   cpu.process_environment_w=process.environment;
   register_import_modules(cpu);
+  // Imported system DLLs are already represented by guest stubs and PEB entries.
+  // Publish their real guest bases so GetModuleHandle/LoadLibrary/GetProcAddress agree.
+  for(const auto& item:system_bases) {
+   cpu.loaded_modules[item.first]=item.second;
+   cpu.module_refcounts[item.second]=1u;
+  }
   for(const std::string& name:loader.load_order()) {
    const auto* module=loader.find_loaded(name);
    if(module) { cpu.loaded_modules[name]=module->base; cpu.module_refcounts[module->base]=1u; }

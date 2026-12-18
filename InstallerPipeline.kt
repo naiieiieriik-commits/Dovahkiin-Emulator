@@ -161,7 +161,7 @@ internal object InstallerDetector {
 /** Shared safety policy used by every future extractor before creating output files. */
 internal object ExtractionSafety {
     fun validateRelativePath(path: String): String {
-        val normalized = path.replace('\\\\', '/')
+        val normalized = path.replace('\\', '/')
         require(normalized.isNotBlank()) { "Ruta de salida vacía." }
         require(!normalized.startsWith("/") && !Regex("^[A-Za-z]:").containsMatchIn(normalized)) {
             "Ruta absoluta rechazada."

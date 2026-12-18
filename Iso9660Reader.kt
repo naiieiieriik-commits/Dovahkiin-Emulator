@@ -200,7 +200,7 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         val pe = inspectPe(setup)
         val installer = inspectInstaller(setup)
         val setupSample = readEntryBytes(setup, 0L, minOf(setup.size, 16L * 1024L * 1024L).toInt())
-        val loaderMagic = byteArrayOf(0x72, 0x44, 0x6C, 0x50, 0x74, 0x53, 0x30, 0x35, 0x87.toByte(), 0x65, 0x56, 0x78)
+        val loaderMagic = byteArrayOf(0x72, 0x44, 0x6C, 0x50, 0x74, 0x53, 0xCD.toByte(), 0xE6.toByte(), 0xD7.toByte(), 0x7B, 0x0B, 0x2A)
         var loaderTableOffset = -1
         if (setupSample.size >= loaderMagic.size) {
             for (i in 0..(setupSample.size - loaderMagic.size)) {
@@ -253,13 +253,14 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
                 appendLine("Tamaño: ${bin.size} bytes")
                 appendLine("Primeros 8 bytes ASCII: $signature")
                 appendLine("Primeros 64 bytes HEX: ${sample.copyOfRange(0, minOf(64, sample.size)).joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }}")
-                appendLine("DWORD LE en offset 8 (campo TotalSize candidato): ${if (sliceSize >= 0) sliceSize else "no disponible"}")
+                appendLine("DWORD LE en offset 8 (TDiskSliceHeader.TotalSize): ${if (sliceSize >= 0) sliceSize else "no disponible"}")
                 appendLine("Marcadores zlb en muestra (máximo 32): ${zlbOffsets.joinToString { "0x" + it.toString(16) }.ifEmpty { "ninguno" }}")
                 appendLine()
             }
             appendLine("[LIMITES Y SIGUIENTE PASO]")
             appendLine("Este informe no descomprime ni reconstruye archivos.")
             appendLine("La firma idska32 identifica el tipo de slice, no el algoritmo de compresión.")
+            appendLine("Inno Setup 5.5.0 define Stored, Zip, Bzip, LZMA y LZMA2; el codec real se determina leyendo el metadato de compresión de cada bloque.")
             appendLine("Los marcadores zlb señalan bloques/chunks, pero no identifican por sí solos el codec.")
             appendLine("Para cerrar el formato se deben validar el índice/headers de setup.exe, offsets y metadatos de compresión contra estos bytes reales.")
         }

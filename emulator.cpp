@@ -1895,9 +1895,40 @@ Java_com_dovahkiin_emulator_MainActivity_nativeTryRunGame(JNIEnv* env,jobject th
    return executed;
   };
 
+  // Allocate a per-process TLS slot vector and one zero-initialized block per PE module.
+  constexpr uint32_t tls_slots_base=0x78000000u;
+  guest.map(tls_slots_base,std::vector<uint8_t>(0x1000u,0));
+  guest.write32(process.teb+0x2Cu,tls_slots_base);
+  uint32_t tls_next=0x78001000u;
+  uint32_t tls_index=0;
+  std::unordered_map<std::string,std::vector<uint32_t>> dll_tls_callbacks;
+  auto prepare_tls=[&](const pe32::LoadedImage& image,uint32_t base)->std::vector<uint32_t> {
+   const pe32::TlsInfo info=pe32::parse_tls(image);
+   if(!info.present) return {};
+   if(tls_index>=64u) throw std::runtime_error("El proceso supera 64 módulos con TLS estático.");
+   const uint64_t total64=uint64_t(info.raw_size)+info.zero_fill;
+   if(total64>16u*1024u*1024u) throw std::runtime_error("Bloque TLS supera 16 MiB.");
+   const uint32_t allocation=uint32_t(std::max<uint64_t>(1u,total64));
+   const uint32_t page_size=(allocation+0xFFFu)&~0xFFFu;
+   if(uint64_t(tls_next)+page_size>0x7F000000u) throw std::runtime_error("Se agotó el espacio reservado para TLS.");
+   guest.map(tls_next,std::vector<uint8_t>(page_size,0));
+   for(uint32_t i=0;i<info.raw_size;i++) guest.write8(tls_next+i,guest.read8(base+info.raw_start_rva+i));
+   guest.write32(tls_slots_base+tls_index*4u,tls_next);
+   if(info.index_rva) guest.write32(base+info.index_rva,tls_index);
+   tls_next+=page_size;
+   ++tls_index;
+   return info.callbacks;
+  };
+  const std::vector<std::string> initial_order=loader.load_order();
+  for(auto it=initial_order.rbegin();it!=initial_order.rend();++it) {
+   const auto* module=loader.find_loaded(*it);
+   if(module) dll_tls_callbacks[*it]=prepare_tls(module->image,module->base);
+  }
+  const std::vector<uint32_t> exe_tls_callbacks=prepare_tls(main_image,main_image.metadata.image_base);
+
   std::set<std::string> attached;
   bool added=true;
-  uint32_t dll_attach_calls=0;
+  uint32_t dll_attach_calls=0,tls_callback_calls=0;
   while(added) {
    added=false;
    const std::vector<std::string> order=loader.load_order();
@@ -1905,16 +1936,31 @@ Java_com_dovahkiin_emulator_MainActivity_nativeTryRunGame(JNIEnv* env,jobject th
     if(attached.find(*it)!=attached.end()) continue;
     const auto* module=loader.find_loaded(*it);
     attached.insert(*it); added=true;
-    if(!module || !module->image.metadata.entry_rva) continue;
+    if(!module) continue;
+    auto callbacks=dll_tls_callbacks.find(*it);
+    if(callbacks==dll_tls_callbacks.end()) {
+     dll_tls_callbacks[*it]=prepare_tls(module->image,module->base);
+     callbacks=dll_tls_callbacks.find(*it);
+    }
+    for(uint32_t callback:callbacks->second) {
+     (void)invoke_guest(callback,{module->base,1u,0u},1000000u);
+     ++tls_callback_calls;
+    }
+    if(!module->image.metadata.entry_rva) continue;
     const uint32_t result=invoke_guest(module->base+module->image.metadata.entry_rva,
                                        {module->base,1u,0u},2000000u);
     ++dll_attach_calls;
     if(result==0u) throw std::runtime_error("DllMain rechazó DLL_PROCESS_ATTACH: "+*it);
    }
   }
+  for(uint32_t callback:exe_tls_callbacks) {
+   (void)invoke_guest(callback,{main_image.metadata.image_base,1u,0u},1000000u);
+   ++tls_callback_calls;
+  }
 
   const uint32_t executed=invoke_guest(entry.virtual_address,{},10000000u);
   out<<"PEB/TEB: inicializados · módulos en PEB: "<<loader.module_count()+system_bases.size()+1u<<"\n";
+  out<<"TLS estático: "<<tls_index<<" módulos · callbacks ejecutados: "<<tls_callback_calls<<"\n";
   out<<"DllMain ejecutados: "<<dll_attach_calls<<"\n";
   out<<"Instrucciones x86 ejecutadas en entrypoint: "<<executed<<"\n";
   out<<"EIP final: 0x"<<std::hex<<cpu.eip<<std::dec<<" · EAX=0x"<<std::hex<<cpu.r[EAX]<<std::dec<<"\n";

@@ -89,7 +89,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             gravity = Gravity.TOP
             setPadding(28, 36, 28, 28)
         }
-        val title = TextView(this).apply { text = "Dovahkiin Emulator v8.7"; textSize = 24f }
+        val title = TextView(this).apply { text = "Dovahkiin Emulator v8.10"; textSize = 24f }
         val sub = TextView(this).apply {
             text = "Núcleo x86-32 · inventario ISO y detección PE · análisis de DLL / APIs"
             textSize = 16f
@@ -580,7 +580,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                                 .setItems(labels) { _, which ->
                                     val chosen = entries[which]
                                     val info = headers[chosen]
-                                    report.text = "CLASIFICACIÓN AUTOMÁTICA DEL INSTALADOR\nFamilia: ${installerDetection.family}\nConfianza orientativa: ${installerDetection.confidence}%\nVeredicto: ${installerDetection.verdict}\nEvidencia: ${installerDetection.evidence.joinToString(" | ").ifEmpty { "ninguna" }}\nArchivos relacionados: ${installerDetection.relatedFiles.joinToString().ifEmpty { "ninguno" }}\n\nSeleccionado: ${chosen.path}\nTamaño: ${chosen.size} bytes\nCabecera: ${info?.architecture ?: "no es un PE reconocido"}"
+                                    report.text = "CLASIFICACIÓN AUTOMÁTICA DEL INSTALADOR\nFamilia: ${installerDetection.family}\nConfianza orientativa: ${installerDetection.confidence}%\nVeredicto: ${installerDetection.verdict}\nEvidencia: ${installerDetection.evidence.joinToString(" | ").ifEmpty { "ninguna" }}\nArchivos relacionados: ${installerDetection.relatedFiles.joinToString().ifEmpty { "ninguno" }}\n${InstallerPipelineSelfTest.run()}\n\nSeleccionado: ${chosen.path}\nTamaño: ${chosen.size} bytes\nCabecera: ${info?.architecture ?: "no es un PE reconocido"}"
                                     if (!chosen.path.endsWith(".exe", true)) {
                                         report.append("\nNo es un EXE. CAB/MSI son paquetes de instalación, no ejecutables PE.")
                                         return@setItems

@@ -167,10 +167,12 @@ internal class InnoVirtualGameStore(
         val parsed = metadata ?: error("El índice Inno no está preparado.")
         try {
             Iso9660Reader(resolver, isoUri).use { reader ->
-                reader.extractInno550File(
-                    isoEntries, parsed, item.record,
-                    temporary.outputStream().buffered(), 512L * 1024L * 1024L
-                )
+                temporary.outputStream().buffered().use { output ->
+                    reader.extractInno550File(
+                        isoEntries, parsed, item.record,
+                        output, 512L * 1024L * 1024L
+                    )
+                }
             }
             require(temporary.isFile && temporary.length() == item.size) {
                 "El archivo virtual no coincide con el tamaño declarado: " + item.path

@@ -187,9 +187,9 @@ El análisis por sí solo no ejecuta el EXE. La prueba de arranque intenta ejecu
 - La ampliación de APIs Windows continúa siendo incremental: las APIs del catálogo solo se consideran implementadas cuando tienen semántica huésped y pruebas; los nombres reconocidos no garantizan compatibilidad del instalador o del juego.
 
 
-## v8.31 — correcciones del índice Inno y límites de archivos grandes
+## v8.32 — correcciones del índice Inno y diagnóstico de montaje
 
-- La compilación Android v8.31 se completó correctamente en GitHub Actions.
+- La compilación v8.31 fue correcta; v8.32 incluye la corrección del parser y los diagnósticos ampliados, pendiente de compilación.
 - El parser distingue ahora correctamente los campos del encabezado Unicode: AppVersion (cadena 8), DefaultDirName (cadena 9) y DefaultGroupName (cadena 10). Antes se etiquetaba erróneamente la cadena 9 como AppVersion.
 - El diagnóstico del montaje virtual ahora incluye AppName, AppVersion, DefaultDirName, CompressMethod y muestras de los registros Source/DestDir/DestName/FileType/LocationEntry si no logra construir rutas bajo {app}.
 - La resolución virtual de destinos acepta únicamente rutas explícitamente relativas a {app}; constantes no resueltas como {tmp}, {pf}, {sys}, {win}, {commonappdata} y {userappdata} no se incorporan por coincidencia accidental.

@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <set>
@@ -35,6 +36,7 @@ private:
     ModuleUnregistrar unregister_;
     std::vector<std::string> registered_;
     std::map<std::string,Module> modules_;
+    std::vector<std::string> load_order_;
     std::vector<std::string> transaction_;
     std::set<std::string> resolving_;
     uint32_t next_base_=0x60000000u;
@@ -94,6 +96,7 @@ private:
             module.exports=parse_exports(module.image);
             auto inserted=modules_.emplace(key,std::move(module));
             transaction_.push_back(key);
+            load_order_.push_back(key);
             Module& current=inserted.first->second;
 
             // A module is visible while Loading so ordinary dependency cycles
@@ -120,6 +123,7 @@ private:
         } catch(...) {
             auto it=modules_.find(key);
             if(it!=modules_.end()) modules_.erase(it);
+            load_order_.erase(std::remove(load_order_.begin(),load_order_.end(),key),load_order_.end());
             if(mapped) { try { guest_.unmap(base); } catch(...) {} }
             throw;
         }
@@ -192,6 +196,7 @@ private:
                 try { guest_.unmap(found->second.base); } catch(...) {}
                 modules_.erase(found);
             }
+            load_order_.erase(std::remove(load_order_.begin(),load_order_.end(),*it),load_order_.end());
         }
         transaction_.clear();
         resolving_.clear();
@@ -245,6 +250,22 @@ public:
     bool is_loaded(const std::string& name) const {
         return modules_.find(dll_name(name))!=modules_.end();
     }
+    const Module* find_loaded(const std::string& name) const {
+        auto found=modules_.find(dll_name(name));
+        return found==modules_.end()?nullptr:&found->second;
+    }
+    const Module* find_loaded_base(uint32_t base) const {
+        for(const auto& item:modules_) if(item.second.base==base) return &item.second;
+        return nullptr;
+    }
+    uint32_t resolve_loaded(uint32_t base,const std::string& name,uint16_t ordinal=0,bool by_ordinal=false) {
+        for(auto& item:modules_) {
+            Module& module=item.second;
+            if(module.base==base) return resolve_export(module,name,ordinal,by_ordinal,0);
+        }
+        return 0;
+    }
+    const std::vector<std::string>& load_order() const { return load_order_; }
     static std::vector<uint8_t> make_test_pe(bool is_dll,bool export_func,bool import_dep,bool ordinal_import,uint32_t image_base) {
         std::vector<uint8_t> b(0x400u,0);
         auto w16=[&](size_t p,uint16_t v){b[p]=uint8_t(v);b[p+1]=uint8_t(v>>8);};

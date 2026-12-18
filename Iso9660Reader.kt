@@ -4,6 +4,9 @@ import android.content.ContentResolver
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import java.io.FileInputStream
+import java.io.InputStream
+import java.io.BufferedInputStream
+import org.tukaani.xz.LZMAInputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -396,6 +399,113 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
             appendLine("Formato de bloque confirmado para esta familia: CRC32 + StoredSize + bandera Compressed; los datos se almacenan en sub-bloques de hasta 4096 bytes con CRC32 propio.")
             appendLine("Siguiente paso: implementar lector streaming de sub-bloques y descompresión LZMA1 de setup-0, después interpretar TSetupHeader e índice.")
         }
+    }
+
+    data class InnoLzmaProbe(val decodedBytes: Long, val sha256: String, val previewHex: String, val chunkCount: Int, val dictionaryBytes: Long)
+
+    /**
+     * Streams and validates the first CRC-framed setup-0 block, then probes its raw LZMA1 stream.
+     * Output is hashed and only a tiny prefix is retained; decoded metadata is never accumulated in RAM.
+     */
+    fun probeInnoSetup0Lzma(entry: Entry, maximumDecodedBytes: Long = 64L * 1024L * 1024L,
+                            maximumDictionaryBytes: Int = 64 * 1024 * 1024): InnoLzmaProbe {
+        require(!entry.isDirectory && maximumDecodedBytes in 1L..256L * 1024L * 1024L)
+        val setupId = readEntryBytes(entry, 0L, 64)
+        val expectedId = "Inno Setup Setup Data (5.5.0) (u)".toByteArray(Charsets.US_ASCII)
+        if (!setupId.copyOfRange(0, expectedId.size).contentEquals(expectedId))
+            throw IllegalArgumentException("SetupID no corresponde a Inno Setup 5.5.0 Unicode.")
+        val sample = readEntryBytes(entry, 0L, minOf(entry.size, 16L * 1024L * 1024L).toInt())
+        val loaderMagic = byteArrayOf(0x72, 0x44, 0x6C, 0x50, 0x74, 0x53, 0xCD.toByte(), 0xE6.toByte(), 0xD7.toByte(), 0x7B, 0x0B, 0x2A)
+        var tableAt = -1
+        for (i in 0..(sample.size - loaderMagic.size).coerceAtLeast(-1)) {
+            if (loaderMagic.indices.all { sample[i + it] == loaderMagic[it] }) { tableAt = i; break }
+        }
+        if (tableAt < 0 || tableAt + 44 > sample.size) throw IllegalArgumentException("Tabla SetupLdr no localizada.")
+        val table = sample.copyOfRange(tableAt, tableAt + 44)
+        if (u32(table, 40) != crc32(table, 0, 40)) throw IllegalArgumentException("CRC de tabla SetupLdr incorrecto.")
+        val offset0 = u32(table, 32)
+        if (offset0 < 0L || offset0 > entry.size - 73L) throw IllegalArgumentException("Offset0 fuera del instalador.")
+        val blockHeader = readEntryBytes(entry, offset0 + 64L, 9)
+        if (u32(blockHeader, 0) != crc32(blockHeader, 4, 5)) throw IllegalArgumentException("CRC de cabecera setup-0 incorrecto.")
+        val storedSize = u32(blockHeader, 4)
+        val compressed = blockHeader[8].toInt() != 0
+        val dataStart = offset0 + 73L
+        if (storedSize < 5L || storedSize > 256L * 1024L * 1024L || dataStart > entry.size - storedSize)
+            throw IllegalArgumentException("Tamaño del bloque setup-0 no válido.")
+        var remaining = storedSize
+        var frameData = ByteArray(0)
+        var framePosition = 0
+        var chunks = 0
+        val framed = object : InputStream() {
+            override fun read(): Int {
+                val one = ByteArray(1)
+                val n = read(one, 0, 1)
+                return if (n < 0) -1 else one[0].toInt() and 0xFF
+            }
+            override fun read(target: ByteArray, offset: Int, length: Int): Int {
+                if (length == 0) return 0
+                if (framePosition >= frameData.size) {
+                    if (remaining == 0L) return -1
+                    if (remaining < 5L) throw java.io.IOException("Subbloque CRC truncado.")
+                    val frameOffset = dataStart + (storedSize - remaining)
+                    val crcBytes = readEntryBytes(entry, frameOffset, 4)
+                    val payloadLength = minOf(4096L, remaining - 4L).toInt()
+                    frameData = readEntryBytes(entry, frameOffset + 4L, payloadLength)
+                    if (frameData.size != payloadLength) throw java.io.IOException("Subbloque incompleto.")
+                    if (u32(crcBytes, 0) != crc32(frameData, 0, frameData.size))
+                        throw java.io.IOException("CRC incorrecto en subbloque $chunks.")
+                    remaining -= 4L + payloadLength
+                    framePosition = 0
+                    chunks++
+                }
+                val count = minOf(length, frameData.size - framePosition)
+                System.arraycopy(frameData, framePosition, target, offset, count)
+                framePosition += count
+                return count
+            }
+        }
+        val payload: InputStream = if (compressed) {
+            val props = ByteArray(5)
+            var got = 0
+            while (got < props.size) {
+                val n = framed.read(props, got, props.size - got)
+                if (n < 0) throw java.io.IOException("Propiedades LZMA truncadas.")
+                got += n
+            }
+            val dict = (props[1].toLong() and 0xFF) or ((props[2].toLong() and 0xFF) shl 8) or
+                ((props[3].toLong() and 0xFF) shl 16) or ((props[4].toLong() and 0xFF) shl 24)
+            if (dict <= 0L || dict > maximumDictionaryBytes.toLong())
+                throw java.io.IOException("Diccionario LZMA fuera del límite seguro: $dict bytes.")
+            object : InputStream() {
+                private val decoder = LZMAInputStream(BufferedInputStream(framed), -1L, props[0], dict.toInt())
+                override fun read(): Int = decoder.read()
+                override fun read(b: ByteArray, off: Int, len: Int): Int = decoder.read(b, off, len)
+                override fun close() = decoder.close()
+            }
+        } else framed
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        val prefix = ByteArrayOutputStreamCompat()
+        val buffer = ByteArray(64 * 1024)
+        var decoded = 0L
+        payload.use { stream ->
+            while (true) {
+                val n = stream.read(buffer)
+                if (n < 0) break
+                if (n == 0) continue
+                decoded += n.toLong()
+                if (decoded > maximumDecodedBytes) throw java.io.IOException("Metadatos superan el límite de $maximumDecodedBytes bytes.")
+                digest.update(buffer, 0, n)
+                if (prefix.size() < 96) prefix.write(buffer, 0, minOf(n, 96 - prefix.size()))
+            }
+        }
+        val hash = digest.digest().joinToString("") { "%02x".format(it) }
+        val preview = prefix.toByteArray().joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
+        return InnoLzmaProbe(decoded, hash, preview, chunks, if (compressed) {
+            (readEntryBytes(entry, dataStart + 4L, 5)[1].toLong() and 0xFF) or
+                ((readEntryBytes(entry, dataStart + 4L, 5)[2].toLong() and 0xFF) shl 8) or
+                ((readEntryBytes(entry, dataStart + 4L, 5)[3].toLong() and 0xFF) shl 16) or
+                ((readEntryBytes(entry, dataStart + 4L, 5)[4].toLong() and 0xFF) shl 24)
+        } else 0L)
     }
 
     /** CRC-32/ISO-HDLC for bounded Inno metadata validation. */

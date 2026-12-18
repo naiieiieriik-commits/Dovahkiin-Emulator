@@ -577,7 +577,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                         }
                         val manifest = GameManifestCodec.manifestForExtractedFile(
                             "The Elder Scrolls IV: Oblivion", "INNO_SETUP",
-                            "games/oblivion/Oblivion.exe", internalExe, "8.18"
+                            "games/oblivion/Oblivion.exe", internalExe, "8.19"
                         )
                         val manifestJson = GameManifestCodec.encode(manifest)
                         val manifestFile = java.io.File(gameDir, "game-manifest.json")
@@ -586,7 +586,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                         val manifestVerifiedExe = GameManifestCodec.resolveAndVerify(filesDir, manifestReloaded)
                         if (internalExe.length() in 1L..(128L * 1024L * 1024L)) {
                             extractedPeBytes = manifestVerifiedExe.readBytes()
-                            extractedPeAnalysis = nativeInspectPe(extractedPeBytes!!)
+                            extractedPeAnalysis = runCatching { nativeInspectPe(extractedPeBytes!!) }.getOrElse { "Error en auditoría PE/importaciones: ${it.message ?: "desconocido"}" }
                         }
                         val destination = contentResolver.openOutputStream(uri, "w")
                             ?: throw IllegalStateException("Android no permitió escribir el EXE de destino.")

@@ -220,6 +220,19 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         val setup0HeaderCrcCalculated = offset0Preview?.takeIf { it.size >= 73 }?.let { crc32(it, 68, 5) }
         val setup0StoredSize = offset0Preview?.takeIf { it.size >= 73 }?.let { u32(it, 68) }
         val setup0CompressedFlag = offset0Preview?.takeIf { it.size >= 73 }?.get(72)?.toInt()?.and(0xFF)
+        val setup0FirstChunkOffset = (offset0 ?: -1L) + 73L
+        val setup0FirstChunkHeader = if (offset0 != null && setup0StoredSize != null &&
+            setup0StoredSize >= 4L && setup0FirstChunkOffset + 4L <= setup.size)
+            readEntryBytes(setup, setup0FirstChunkOffset, 4) else null
+        val setup0FirstChunkCrcStored = setup0FirstChunkHeader?.let { u32(it, 0) }
+        val setup0FirstChunkDataLength = if (setup0StoredSize != null)
+            minOf(4096L, (setup0StoredSize - 4L).coerceAtLeast(0L)).toInt() else 0
+        val setup0FirstChunkData = if (setup0FirstChunkHeader != null && setup0FirstChunkDataLength > 0 &&
+            setup0FirstChunkOffset + 4L + setup0FirstChunkDataLength <= setup.size)
+            readEntryBytes(setup, setup0FirstChunkOffset + 4L, setup0FirstChunkDataLength) else null
+        val setup0FirstChunkCrcCalculated = setup0FirstChunkData?.let {
+            java.util.zip.CRC32().apply { update(it) }.value
+        }
         return buildString {
             appendLine("DOVAHKIIN EMULATOR - INFORME DE DIAGNOSTICO INNO SETUP")
             appendLine("Generado desde la ISO; no se ejecutó setup.exe ni se modificó el disco.")
@@ -244,6 +257,9 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
                     appendLine("  setup-0 bloque inicial: StoredSize=${setup0StoredSize} CompressedFlag=${setup0CompressedFlag}")
                     appendLine("  CRC cabecera bloque setup-0 almacenado=0x${setup0HeaderCrcStored.toString(16)} calculado=0x${setup0HeaderCrcCalculated.toString(16)}")
                     appendLine("  Validación CRC cabecera setup-0: ${if (setup0HeaderCrcStored == setup0HeaderCrcCalculated) "CORRECTA" else "NO COINCIDE"}")
+                    appendLine("  Primer sub-bloque setup-0: offset=${setup0FirstChunkOffset} bytesDatos=${setup0FirstChunkDataLength}")
+                    appendLine("  CRC sub-bloque almacenado=${setup0FirstChunkCrcStored?.let { "0x" + it.toString(16) } ?: "no disponible"} calculado=${setup0FirstChunkCrcCalculated?.let { "0x" + it.toString(16) } ?: "no disponible"}")
+                    appendLine("  Validación CRC primer sub-bloque: ${if (setup0FirstChunkCrcStored != null && setup0FirstChunkCrcCalculated != null && setup0FirstChunkCrcStored == setup0FirstChunkCrcCalculated) "CORRECTA" else "NO COINCIDE / INCOMPLETA"}")
                 } else {
                     appendLine("  CRC cabecera bloque setup-0: no hay bytes suficientes para validarlo.")
                 }
@@ -293,7 +309,9 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
             appendLine("La validación CRC de la tabla SetupLdr y de la primera cabecera comprimida de setup-0 se calcula sobre los bytes leídos.")
             appendLine("El flag Compressed de setup-0 describe su bloque de metadatos; no revela por sí solo el codec de los archivos de setup-1.")
             appendLine("El método de compresión de los archivos se obtiene del campo CompressMethod dentro del TSetupHeader descomprimido.")
-            appendLine("Siguiente paso: validar/descomprimir setup-0 por streaming, interpretar TSetupHeader y localizar el índice de archivos y los bloques setup-1.")
+            appendLine("El primer sub-bloque de setup-0 se valida con CRC-32 sobre hasta 4096 bytes, precedidos por su DWORD CRC.")
+            appendLine("Formato de bloque confirmado para esta familia: CRC32 + StoredSize + bandera Compressed; los datos se almacenan en sub-bloques de hasta 4096 bytes con CRC32 propio.")
+            appendLine("Siguiente paso: implementar lector streaming de sub-bloques y descompresión LZMA1 de setup-0, después interpretar TSetupHeader e índice.")
         }
     }
 

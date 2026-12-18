@@ -65,7 +65,11 @@ internal class InnoVirtualGameStore(
                 var validLocations = 0
                 var appPaths = 0
                 val samples = ArrayList<String>()
+                val recordSamples = ArrayList<String>()
                 for (record in parsed.files) {
+                    if (recordSamples.size < 12) {
+                        recordSamples.add("type=${record.fileType} loc=${record.locationEntry} source='${record.source}' destDir='${record.destination}' destName='${record.destinationName}'")
+                    }
                     if (record.fileType != 0) continue
                     normalFiles++
                     if (record.locationEntry == 0xFFFFFFFFL) continue
@@ -83,9 +87,11 @@ internal class InnoVirtualGameStore(
                     indexed[key] = VirtualFile(path, record, location.originalSize)
                 }
                 require(indexed.isNotEmpty()) {
-                    "Índice Inno sin rutas utilizables: registros=${parsed.files.size}, fileType=${fileTypeCounts}, " +
-                    "archivos normales=${normalFiles}, ubicaciones válidas=${validLocations}, rutas bajo {app}=${appPaths}. " +
-                    "Muestras: " + samples.joinToString(" | ")
+                    "Índice Inno sin rutas utilizables: AppName='${parsed.appName}', AppVersion='${parsed.appVersion}', " +
+                    "DefaultDirName='${parsed.defaultDirName}', CompressMethod=${parsed.compressionMethod}; " +
+                    "registros=${parsed.files.size}, fileType=${fileTypeCounts}, archivos normales=${normalFiles}, " +
+                    "ubicaciones válidas=${validLocations}, rutas bajo {app}=${appPaths}. " +
+                    "Registros: " + recordSamples.joinToString(" | ") + ". Destinos rechazados: " + samples.joinToString(" | ")
                 }
                 val exe = indexed.values.filter {
                     it.path.substringAfterLast('/').equals("Oblivion.exe", true)
@@ -154,26 +160,41 @@ internal class InnoVirtualGameStore(
     }
 
     private fun appRelativePath(record: Iso9660Reader.InnoFileRecord): String? {
-        // Inno records DestDir and DestName separately, but installers may
-        // encode the {app} macro in either field. Normalize both layouts.
-        val dir = record.destination.replace('\\', '/').trim()
-        val name = record.destinationName.replace('\\', '/').trim()
-        val sourceFallback = record.source.replace('\\', '/').substringAfterLast('/').trim()
-        val fileName = (name.takeIf { it.isNotBlank() } ?: sourceFallback).trim('/')
-        if (fileName.isBlank() || fileName.contains('*') || fileName.contains('?')) return null
-        if (dir.startsWith("{tmp}", true) || fileName.startsWith("{tmp}", true)) return null
-        val raw = when {
-            dir.equals("{app}", true) -> fileName
-            dir.startsWith("{app}/", true) -> dir.substring(6).trim('/') + "/" + fileName
-            dir.contains("{app}/", true) -> dir.substringAfter("{app}/", "").trim('/') + "/" + fileName
-            fileName.startsWith("{app}/", true) -> fileName.substring(6)
-            dir.isBlank() -> fileName
-            dir.contains('{') || dir.contains('}') || fileName.contains('{') || fileName.contains('}') -> return null
-            else -> dir.trim('/') + "/" + fileName
-        }.replace(Regex("/+/"), "/").trim('/')
-        if (raw.isBlank()) return null
-        return runCatching { ExtractionSafety.validateRelativePath(raw) }.getOrNull()
+        val dir = record.destination.replace('\\\\', '/').trim().trimEnd('/')
+        val rawName = record.destinationName.replace('\\\\', '/').trim().trim('/')
+        val sourceLeaf = record.source.replace('\\\\', '/').substringAfterLast('/').trim()
+        if (sourceLeaf.isBlank() && rawName.isBlank()) return null
+
+        // DestName is normally a leaf name. If it is blank, Inno uses the
+        // source file name, not the source directory tree.
+        val name = rawName.ifBlank { sourceLeaf }
+        if (name.contains('*') || name.contains('?') || name.startsWith("{tmp}", true)) return null
+
+        // Only content explicitly rooted at {app} belongs in the game VFS.
+        // Other Inno constants are deliberately excluded until their Windows
+        // destination semantics are implemented.
+        val dirLower = dir.lowercase(Locale.ROOT)
+        val nameLower = name.lowercase(Locale.ROOT)
+        val dirRelative = when {
+            dirLower == "{app}" -> ""
+            dirLower.startsWith("{app}/") -> dir.substring(6).trim('/')
+            dir.isBlank() -> ""
+            else -> return null
+        }
+        val nameRelative = when {
+            nameLower == "{app}" -> ""
+            nameLower.startsWith("{app}/") -> name.substring(6).trim('/')
+            name.contains('{') || name.contains('}') -> return null
+            else -> name
+        }
+        val combined = listOf(dirRelative, nameRelative).filter { it.isNotBlank() }
+            .joinToString("/")
+            .replace(Regex("/+"), "/")
+            .trim('/')
+        if (combined.isBlank()) return null
+        return runCatching { ExtractionSafety.validateRelativePath(combined) }.getOrNull()
     }
+
     private fun materialize(item: VirtualFile): File {
         val root = File(cacheRoot, "files")
         val target = File(root, item.path).canonicalFile

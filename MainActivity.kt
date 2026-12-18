@@ -547,10 +547,15 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                             val ext = entry.path.substringAfterLast('.', "").lowercase()
                             if (ext == "exe" || ext == "dll") reader.inspectPe(entry) else null
                         }
-                        Pair(found, headers)
+                        val setupPath = found.firstOrNull {
+                            it.path.substringAfterLast('/').equals("setup.exe", true)
+                        }?.path
+                        val detection = InstallerDetector.detect(IsoInstallerSource(reader, found), setupPath)
+                        Triple(found, headers, detection)
                     }
                     val entries = scanResult.first
                     val headers = scanResult.second
+                    val installerDetection = scanResult.third
                     selectedIsoEntries = entries
                     runOnUiThread {
                         if (entries.isEmpty()) {
@@ -575,7 +580,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                                 .setItems(labels) { _, which ->
                                     val chosen = entries[which]
                                     val info = headers[chosen]
-                                    report.text = "Seleccionado: ${chosen.path}\nTamaño: ${chosen.size} bytes\nCabecera: ${info?.architecture ?: "no es un PE reconocido"}"
+                                    report.text = "CLASIFICACIÓN AUTOMÁTICA DEL INSTALADOR\nFamilia: ${installerDetection.family}\nConfianza orientativa: ${installerDetection.confidence}%\nVeredicto: ${installerDetection.verdict}\nEvidencia: ${installerDetection.evidence.joinToString(" | ").ifEmpty { "ninguna" }}\nArchivos relacionados: ${installerDetection.relatedFiles.joinToString().ifEmpty { "ninguno" }}\n\nSeleccionado: ${chosen.path}\nTamaño: ${chosen.size} bytes\nCabecera: ${info?.architecture ?: "no es un PE reconocido"}"
                                     if (!chosen.path.endsWith(".exe", true)) {
                                         report.append("\nNo es un EXE. CAB/MSI son paquetes de instalación, no ejecutables PE.")
                                         return@setItems

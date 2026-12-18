@@ -900,7 +900,14 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             require(metadata.offset1 == 0L) { "Este instalador usa payload embebido en setup.exe; el modo actual requiere slices externos." }
             require(metadata.files.isNotEmpty()) { "El índice Inno no contiene archivos instalables." }
             require(metadata.files.size <= 50000) { "El instalador supera el límite seguro de 50,000 archivos." }
-            val gamePayloadFiles = metadata.files.filter { it.fileType == 0 }
+            // Inno {tmp} records are temporary installer assets, not installed game files.
+            // Skip only this known macro; every other unresolved macro remains a hard error.
+            val gamePayloadFiles = metadata.files.filter { file ->
+                if (file.fileType != 0) return@filter false
+                val destination = file.destination.lowercase(Locale.ROOT)
+                !(destination == "{tmp}" || destination.startsWith("{tmp}/") ||
+                    destination.startsWith("{tmp}" + 92.toChar()))
+            }
             specialInstallerRecords = metadata.files.size - gamePayloadFiles.size
             require(gamePayloadFiles.isNotEmpty()) { "El instalador no contiene archivos normales del juego." }
 

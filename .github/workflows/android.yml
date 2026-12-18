@@ -58,7 +58,7 @@ jobs:
           NATIVE_TARGET="$(grep -m1 -E '^[[:space:]]*add_library\(' "$CMAKE_FILE" | sed -E 's/^[[:space:]]*add_library\(([A-Za-z0-9_]+).*/\1/')"
           test -n "$NATIVE_TARGET"
           printf '\ntarget_sources(%s PRIVATE vulkan_surface.cpp)\nfind_library(dovahkiin_dl_lib dl)\nfind_library(dovahkiin_android_lib android)\ntarget_link_libraries(%s ${dovahkiin_dl_lib} ${dovahkiin_android_lib})\n' "$NATIVE_TARGET" "$NATIVE_TARGET" >> "$CMAKE_FILE"
-          sed -i 's/versionCode = 7/versionCode = 112/; s/versionName = "0.7"/versionName = "8.32"/' "$APP_DIR/build.gradle.kts"
+          sed -i 's/versionCode = 7/versionCode = 113/; s/versionName = "0.7"/versionName = "8.33"/' "$APP_DIR/build.gradle.kts"
           printf '\ndependencies { implementation("org.tukaani:xz:1.10"); implementation("org.apache.commons:commons-compress:1.27.1"); implementation("androidx.documentfile:documentfile:1.0.1") }\n' >> "$APP_DIR/build.gradle.kts"
       - name: Align Java and Kotlin JVM targets
         run: |
@@ -69,8 +69,18 @@ jobs:
             }
           }
           EOF
-      - name: Build debug APK
-        run: gradle -I /tmp/dovahkiin-jvm-target.gradle -p "$PROJECT_DIR" assembleDebug
+      - name: Build debug APK (retry transient Maven failures)
+        run: |
+          for attempt in 1 2 3; do
+            if gradle -I /tmp/dovahkiin-jvm-target.gradle -p "$PROJECT_DIR" assembleDebug; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Gradle failed (attempt $attempt); waiting before retry for transient repository errors."
+              sleep $((attempt * 20))
+            fi
+          done
+          exit 1
       - uses: actions/upload-artifact@v4
         with:
           name: dovahkiin-emulator-v8.33-inno-destname-path-debug

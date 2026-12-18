@@ -464,7 +464,7 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         val method=block1[methodAt].toInt() and 255
         require(method in 0..4){"CompressMethod no reconocido: "+method}
         c.skip(160)
-        repeat(counts[0].toInt()){c.skipStrings(6,4);c.skip(25)}
+        repeat(counts[0].toInt()){c.skipStrings(6,4);c.skip(21)}
         repeat(counts[1].toInt()){c.skipStrings(2);c.skip(4)}
         repeat(counts[2].toInt()){c.skipStrings(0,1)}
         repeat(counts[3].toInt()){c.skipStrings(4);c.skip(22)}

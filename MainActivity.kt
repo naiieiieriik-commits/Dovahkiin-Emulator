@@ -308,6 +308,24 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                 }
             }
         }
+        val extractOblivionButton = Button(this).apply {
+            text = "Extraer Oblivion.exe del instalador"
+            setOnClickListener {
+                val isoUri = selectedIsoUri
+                if (isoUri == null || selectedIsoEntries.none {
+                        it.path.substringAfterLast('/').equals("setup.exe", true)
+                    }) {
+                    peReportView?.text = "Primero selecciona el ISO de Oblivion."
+                } else {
+                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "application/vnd.microsoft.portable-executable"
+                        putExtra(Intent.EXTRA_TITLE, "Oblivion.exe")
+                    }
+                    startActivityForResult(intent, 615)
+                }
+            }
+        }
 
         val folderButton = Button(this).apply {
             text = "Seleccionar carpeta del juego"
@@ -440,6 +458,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         layout.addView(isoButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(exportSetupButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(innoReportButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        layout.addView(extractOblivionButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(folderButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(bridgeTestButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(dllLoaderButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -501,6 +520,59 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                     }
                 } catch (e: Exception) {
                     "No se pudo exportar setup.exe: ${e.message ?: "error desconocido"}"
+                }
+                runOnUiThread { report.text = output }
+            }.start()
+            return
+        }
+
+
+        if (requestCode == 615) {
+            val isoUri = selectedIsoUri
+            val report = peReportView ?: return
+            if (isoUri == null) {
+                report.text = "No hay un ISO seleccionado."
+                return
+            }
+            report.text = "Leyendo el índice Inno, localizando Oblivion.exe y extrayendo el chunk con verificación SHA-1..."
+            Thread {
+                var temporary: java.io.File? = null
+                val output = try {
+                    val result = Iso9660Reader(contentResolver, isoUri).use { reader ->
+                        val entries = reader.scan()
+                        val setup = entries.firstOrNull { !it.isDirectory && it.path.substringAfterLast('/').equals("setup.exe", true) }
+                            ?: throw IllegalStateException("No se encontró setup.exe.")
+                        val metadata = reader.inspectInno550Metadata(setup)
+                        val candidates = metadata.files.filter { file ->
+                            file.fileType == 0 &&
+                                (file.source.contains("Oblivion.exe", true) || file.destination.contains("Oblivion.exe", true))
+                        }
+                        if (candidates.size != 1) throw IllegalStateException(
+                            "Se esperaba un único registro Oblivion.exe y se encontraron ${candidates.size}. Consulta el informe Inno."
+                        )
+                        temporary = java.io.File.createTempFile("dovahkiin-oblivion-", ".exe", cacheDir)
+                        val extraction = java.io.FileOutputStream(temporary!!).use { stream ->
+                            reader.extractInno550File(entries, metadata, candidates.single(), stream)
+                        }
+                        val destination = contentResolver.openOutputStream(uri, "w")
+                            ?: throw IllegalStateException("Android no permitió escribir el EXE de destino.")
+                        destination.use { out ->
+                            java.io.FileInputStream(temporary!!).use { input ->
+                                val buffer = ByteArray(1024 * 1024)
+                                while (true) {
+                                    val n = input.read(buffer)
+                                    if (n < 0) break
+                                    if (n > 0) out.write(buffer, 0, n)
+                                }
+                            }
+                        }
+                        extraction
+                    }
+                    result + "\n\nEl ejecutable se guardó en la ubicación elegida. Aún falta analizar sus DLL y preparar su arranque en el núcleo x86-32."
+                } catch (e: Exception) {
+                    "No se pudo extraer Oblivion.exe: ${e.message ?: "error desconocido"}"
+                } finally {
+                    try { temporary?.delete() } catch (_: Exception) {}
                 }
                 runOnUiThread { report.text = output }
             }.start()

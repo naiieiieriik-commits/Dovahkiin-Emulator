@@ -21,18 +21,18 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      # Crear la clave antes de cachearla; así la primera ejecución también la conserva.
-      - name: Create stable Android debug signing key
-        run: |
-          mkdir -p ~/.android
-          if [ ! -f ~/.android/debug.keystore ]; then
-            keytool -genkeypair -v -keystore ~/.android/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-          fi
+      # Restaurar primero la clave persistente; solo crear una nueva en el primer build.
       - name: Restore persistent Android debug signing key
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
           key: dovahkiin-android-debug-signing-v2
+      - name: Create stable Android debug signing key if missing
+        run: |
+          mkdir -p ~/.android
+          if [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkeypair -v -keystore ~/.android/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
       - name: Install Android SDK packages
         run: |
           yes | sdkmanager --licenses
@@ -44,7 +44,7 @@ jobs:
           PROJECT_DIR="$(find /tmp/dovahkiin-source -name settings.gradle.kts -print -quit | xargs dirname)"
           test -n "$PROJECT_DIR" && test -f "$PROJECT_DIR/settings.gradle.kts"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-      - name: Apply v8.36 versioning, v8.35 duplicate-path handling and persistent signing
+      - name: Apply v8.37 versioning, v8.35 duplicate-path handling and persistent signing
         run: |
           APP_DIR="$(find "$PROJECT_DIR" -path '*/app/build.gradle.kts' -print -quit | xargs dirname)"
           test -n "$APP_DIR"
@@ -65,12 +65,11 @@ jobs:
           cp pe64_loader.h "$APP_DIR/src/main/cpp/pe64_loader.h"
           cp win32_process_environment.h "$APP_DIR/src/main/cpp/win32_process_environment.h"
           cp d3d9_vk_formats.h "$APP_DIR/src/main/cpp/d3d9_vk_formats.h"
-          # Vulkan se carga dinámicamente desde libvulkan.so; enlazar libdl para dlopen/dlsym.
           CMAKE_FILE="$APP_DIR/src/main/cpp/CMakeLists.txt"
           NATIVE_TARGET="$(grep -m1 -E '^[[:space:]]*add_library\(' "$CMAKE_FILE" | sed -E 's/^[[:space:]]*add_library\(([A-Za-z0-9_]+).*/\1/')"
           test -n "$NATIVE_TARGET"
           printf '\ntarget_sources(%s PRIVATE vulkan_surface.cpp)\nfind_library(dovahkiin_dl_lib dl)\nfind_library(dovahkiin_android_lib android)\ntarget_link_libraries(%s ${dovahkiin_dl_lib} ${dovahkiin_android_lib})\n' "$NATIVE_TARGET" "$NATIVE_TARGET" >> "$CMAKE_FILE"
-          sed -i 's/versionCode = 7/versionCode = 116/; s/versionName = "0.7"/versionName = "8.36"/' "$APP_DIR/build.gradle.kts"
+          sed -i 's/versionCode = 7/versionCode = 117/; s/versionName = "0.7"/versionName = "8.37"/' "$APP_DIR/build.gradle.kts"
           printf '\ndependencies { implementation("org.tukaani:xz:1.10"); implementation("org.apache.commons:commons-compress:1.27.1"); implementation("androidx.documentfile:documentfile:1.0.1") }\n' >> "$APP_DIR/build.gradle.kts"
       - name: Align Java and Kotlin JVM targets
         run: |
@@ -95,6 +94,6 @@ jobs:
           exit 1
       - uses: actions/upload-artifact@v4
         with:
-          name: dovahkiin-emulator-v8.36-stable-signing-inno-debug
+          name: dovahkiin-emulator-v8.37-stable-signing-inno-debug
           path: /tmp/dovahkiin-source/**/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error

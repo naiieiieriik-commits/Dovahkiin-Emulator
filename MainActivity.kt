@@ -32,6 +32,8 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import androidx.documentfile.provider.DocumentFile
+import java.time.Instant
 import java.util.Locale
 import java.io.ByteArrayOutputStream
 import java.security.DigestOutputStream
@@ -327,6 +329,41 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             }
         }
 
+        val extractFullGameButton = Button(this).apply {
+            text = "EXTRAER JUEGO COMPLETO (Oblivion)"
+            setOnClickListener {
+                val savedTree = getSharedPreferences(PREFS, MODE_PRIVATE).getString("game_tree_uri", null)
+                if (selectedIsoUri == null) {
+                    peReportView?.text = "Primero selecciona el ISO de Oblivion."
+                } else if (savedTree.isNullOrBlank()) {
+                    peReportView?.text = "Primero pulsa 'Seleccionar carpeta del juego' y elige una carpeta con espacio suficiente."
+                } else {
+                    isEnabled = false
+                    peReportView?.text = "Preparando extracción completa. Se comprobará cada archivo y se conservará la estructura del juego..."
+                    Thread {
+                        var readyBytes: ByteArray? = null
+                        val result = try {
+                            val (message, exeBytes) = extractCompleteInnoGame(android.net.Uri.parse(savedTree)) { status ->
+                                runOnUiThread { peReportView?.text = status }
+                            }
+                            readyBytes = exeBytes
+                            message
+                        } catch (e: Exception) {
+                            "EXTRACCIÓN COMPLETA DETENIDA: ${e.message ?: "error desconocido"}. No se generó un manifiesto de instalación completa."
+                        }
+                        runOnUiThread {
+                            isEnabled = true
+                            selectedPeBytes = readyBytes
+                            peRunButton.isEnabled = readyBytes != null
+                            peReportView?.text = result + if (readyBytes != null)
+                                "\n\nEl ejecutable verificado quedó preparado para la prueba de inicio x86-32."
+                            else "\n\nLa extracción no quedó lista para ejecutar."
+                        }
+                    }.start()
+                }
+            }
+        }
+
         val folderButton = Button(this).apply {
             text = "Seleccionar carpeta del juego"
             setOnClickListener {
@@ -462,6 +499,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         layout.addView(folderButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(bridgeTestButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(dllLoaderButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        layout.addView(extractFullGameButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(peRunButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(peReportView)
         layout.addView(copyButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))

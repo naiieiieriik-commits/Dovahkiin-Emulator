@@ -10,7 +10,7 @@ import java.security.MessageDigest
 import java.util.Locale
 
 /**
- * Read-only virtual view of an Inno Setup 5.5.0 game payload.
+ * Read-only virtual view of an Inno Setup 5.5.0 game payload. Path indexing is defensive and reports rejected records.
  *
  * Files are decompressed only on first access and kept in an app-private,
  * persistent cache. Later launches reuse verified cache files. The ISO is

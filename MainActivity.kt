@@ -93,7 +93,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             gravity = Gravity.TOP
             setPadding(28, 36, 28, 28)
         }
-        val title = TextView(this).apply { text = "Dovahkiin Emulator v8.21"; textSize = 24f }
+        val title = TextView(this).apply { text = "Dovahkiin Emulator v8.22"; textSize = 24f }
         val sub = TextView(this).apply {
             text = "Núcleo x86-32 · inventario ISO y detección PE · análisis de DLL / APIs"
             textSize = 16f
@@ -620,7 +620,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                         }
                         val manifest = GameManifestCodec.manifestForExtractedFile(
                             "The Elder Scrolls IV: Oblivion", "INNO_SETUP",
-                            "games/oblivion/Oblivion.exe", internalExe, "8.21"
+                            "games/oblivion/Oblivion.exe", internalExe, "8.22"
                         )
                         val manifestJson = GameManifestCodec.encode(manifest)
                         val manifestFile = java.io.File(gameDir, "game-manifest.json")
@@ -882,9 +882,11 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             require(metadata.offset1 == 0L) { "Este instalador usa payload embebido en setup.exe; el modo actual requiere slices externos." }
             require(metadata.files.isNotEmpty()) { "El índice Inno no contiene archivos instalables." }
             require(metadata.files.size <= 50000) { "El instalador supera el límite seguro de 50,000 archivos." }
+            val gamePayloadFiles = metadata.files.filter { it.fileType == 0 }
+            val specialInstallerRecords = metadata.files.size - gamePayloadFiles.size
+            require(gamePayloadFiles.isNotEmpty()) { "El instalador no contiene archivos normales del juego." }
 
-            val work = metadata.files.map { file ->
-                require(file.fileType == 0) { "Tipo de archivo Inno no compatible (${file.fileType}) en ${file.destination}." }
+            val work = gamePayloadFiles.map { file ->
                 require(file.locationEntry != 0xFFFFFFFFL) { "Entrada externa sin payload incorporado: ${file.destination}." }
                 val location = metadata.locations.getOrNull(file.locationEntry.toInt())
                     ?: error("LocationEntry fuera de rango para ${file.destination}.")
@@ -970,7 +972,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         val bytes = exeBytes ?: error("Oblivion.exe supera 128 MiB o no pudo cargarse para el análisis.")
         val manifest = GameManifest(
             "The Elder Scrolls IV: Oblivion", "INNO_SETUP", finalExePath,
-            exeSize, exeHash, "PE32 x86-32", "8.21", Instant.now().toString(), manifestFiles
+            exeSize, exeHash, "PE32 x86-32", "8.22", Instant.now().toString(), manifestFiles
         )
         gameRoot.findFile("game-manifest.json")?.let {
             require(it.delete()) { "No se pudo reemplazar el manifiesto anterior." }

@@ -973,7 +973,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                 require(!raw.contains('{') && !raw.contains('}')) { "Macro de ruta Inno no resuelta en: ${file.destination}" }
                 val safe = ExtractionSafety.validateRelativePath(raw)
                 require(seenPaths.add(safe.lowercase(Locale.ROOT))) { "El instalador contiene rutas de destino duplicadas: $safe" }
-                require(location.originalSize in 0L..(512L * 1024L * 1024L)) { "Archivo fuera del límite de 512 MiB: $safe" }
+                require(location.originalSize in 0L..(8L * 1024L * 1024L * 1024L)) { "Archivo fuera del límite seguro de 8 GiB: $safe" }
                 totalExpected = Math.addExact(totalExpected, location.originalSize)
                 Triple(file, location, safe)
             }
@@ -1016,7 +1016,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                                 "SHA-1 incorrecto para el archivo vacío: $relative"
                             }
                         } else {
-                            reader.extractInno550File(entries, metadata, file, hashed, 512L * 1024L * 1024L)
+                            reader.extractInno550File(entries, metadata, file, hashed, 8L * 1024L * 1024L * 1024L)
                         }
                     }
                 } catch (e: Exception) {

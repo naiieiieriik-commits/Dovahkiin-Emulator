@@ -221,13 +221,13 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
             appendLine("Indicadores zlb en EXE (máximo 64): ${installer.zlbOffsets.joinToString { "0x" + it.toString(16) }}")
             appendLine("Loader antiguo 'Inno' en offset 0x30: ${installer.hasLegacyLoaderMagic}")
             if (loaderTable != null) {
-                appendLine("Tabla SetupLdr rDlPtS05 en offset 0x${loaderTableOffset.toString(16)}")
+                appendLine("Tabla SetupLdr (ID de 12 bytes) en offset 0x${loaderTableOffset.toString(16)}")
                 appendLine("  Version=${u32(loaderTable, 12)} TotalSize=${u32(loaderTable, 16)} OffsetEXE=${u32(loaderTable, 20)}")
                 appendLine("  UncompressedSizeEXE=${u32(loaderTable, 24)} CRCEXE=0x${u32(loaderTable, 28).toString(16)}")
                 appendLine("  Offset0=${u32(loaderTable, 32)} Offset1=${u32(loaderTable, 36)} TableCRC=0x${u32(loaderTable, 40).toString(16)}")
                 appendLine("  CRC de tabla todavía no validado.")
             } else {
-                appendLine("Tabla SetupLdr rDlPtS05 no localizada en los primeros 16 MiB del EXE.")
+                appendLine("Tabla SetupLdr (ID de 12 bytes) no localizada en los primeros 16 MiB del EXE.")
             }
             appendLine()
             appendLine("[PAQUETES EXTERNOS]")

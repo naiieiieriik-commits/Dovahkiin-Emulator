@@ -21,6 +21,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      # Mantiene la misma clave debug entre compilaciones para permitir actualizar sobre la APK instalada.
+      - name: Restore persistent Android debug signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: dovahkiin-android-debug-signing-v1
       - name: Install Android SDK packages
         run: |
           yes | sdkmanager --licenses
@@ -32,7 +38,7 @@ jobs:
           PROJECT_DIR="$(find /tmp/dovahkiin-source -name settings.gradle.kts -print -quit | xargs dirname)"
           test -n "$PROJECT_DIR" && test -f "$PROJECT_DIR/settings.gradle.kts"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-      - name: Apply v8.33 Inno 5.5.0 file destination and header corrections
+      - name: Apply v8.34 persistent signing and v8.33 Inno corrections
         run: |
           APP_DIR="$(find "$PROJECT_DIR" -path '*/app/build.gradle.kts' -print -quit | xargs dirname)"
           test -n "$APP_DIR"
@@ -83,6 +89,6 @@ jobs:
           exit 1
       - uses: actions/upload-artifact@v4
         with:
-          name: dovahkiin-emulator-v8.33-inno-destname-path-debug
+          name: dovahkiin-emulator-v8.34-stable-debug-signature
           path: /tmp/dovahkiin-source/**/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error

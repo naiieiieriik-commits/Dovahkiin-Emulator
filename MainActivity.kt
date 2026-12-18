@@ -864,8 +864,11 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         val isoUri = selectedIsoUri ?: error("No hay ISO seleccionado.")
         val tree = DocumentFile.fromTreeUri(this, treeUri) ?: error("Android no pudo abrir la carpeta SAF.")
         require(tree.isDirectory && tree.canWrite()) { "La carpeta elegida no permite escritura." }
-        val gameRoot = tree.findFile("Oblivion_Dovahkiin")?.takeIf { it.isDirectory }
-            ?: tree.createDirectory("Oblivion_Dovahkiin")
+        val existingGameRoot = tree.findFile("Oblivion_Dovahkiin")
+        require(existingGameRoot == null || existingGameRoot.isDirectory) {
+            "Ya existe un archivo llamado Oblivion_Dovahkiin; elige otra carpeta de salida o renómbralo."
+        }
+        val gameRoot = existingGameRoot ?: tree.createDirectory("Oblivion_Dovahkiin")
             ?: error("No se pudo crear Oblivion_Dovahkiin en la carpeta elegida.")
         gameRoot.findFile("game-manifest.json")?.let {
             require(it.delete()) { "No se pudo invalidar el manifiesto anterior antes de extraer." }
@@ -926,12 +929,21 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                 val parts = relative.split('/')
                 var parent = gameRoot
                 for (part in parts.dropLast(1)) {
-                    parent = parent.findFile(part)?.takeIf { it.isDirectory }
-                        ?: parent.createDirectory(part)
-                        ?: error("No se pudo crear el directorio $part para $relative")
+                    val existingDirectory = parent.findFile(part)
+                    if (existingDirectory != null) {
+                        require(existingDirectory.isDirectory) {
+                            "Conflicto de rutas: se necesita un directorio llamado $part, pero ya existe como archivo."
+                        }
+                        parent = existingDirectory
+                    } else {
+                        parent = parent.createDirectory(part)
+                            ?: error("No se pudo crear el directorio $part para $relative")
+                    }
                 }
                 val leaf = parts.last()
                 parent.findFile(leaf)?.let { old ->
+                    require(old.isFile) { "Conflicto de rutas: se necesita un archivo llamado $leaf, pero ya existe como directorio."
+                    }
                     require(old.delete()) { "No se pudo reemplazar el archivo existente: $relative" }
                 }
                 val target = parent.createFile("application/octet-stream", leaf)

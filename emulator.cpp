@@ -1647,7 +1647,7 @@ Java_com_dovahkiin_emulator_MainActivity_nativeTestDllLoader(JNIEnv* env,jobject
   const std::string win_path="C:\\Game\\"+win32env::basename_windows(exe_path);
   const auto process=win32env::initialize(guest,main_image.metadata.image_base,win_path,
       "\""+win_path+"\"","C:\\Game",main_image.metadata.entry_rva,main_image.metadata.size_of_image);
-  uint32_t next_entry=0x7FFB0000u;
+  uint32_t next_entry=0x7FF90000u;
   std::unordered_map<uint32_t,uint32_t> entry_by_base;
   std::unordered_map<std::string,uint32_t> system_bases,system_offsets;
   std::vector<pe32::ApiBinding> known_apis;
@@ -1668,7 +1668,7 @@ Java_com_dovahkiin_emulator_MainActivity_nativeTestDllLoader(JNIEnv* env,jobject
     const uint32_t index=uint32_t(system_bases.size());
     base=0x71000000u+index*0x10000u;
     guest.map(base,std::vector<uint8_t>(0x10000u,0xC3u));
-    if(next_entry>0x7FFBE000u) throw std::runtime_error("Se agotaron entradas LDR para DLL de sistema.");
+    if(next_entry>=0x7FFB0000u) throw std::runtime_error("Se agotaron entradas LDR para DLL de sistema.");
     win32env::append_module(guest,next_entry,base,0,0x10000u,"C:\\Windows\\System32\\"+library);
     entry_by_base[base]=next_entry; next_entry+=0x1000u;
     system_bases.emplace(library,base); system_offsets.emplace(library,0u);

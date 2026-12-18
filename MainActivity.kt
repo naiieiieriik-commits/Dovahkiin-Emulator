@@ -93,7 +93,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             gravity = Gravity.TOP
             setPadding(28, 36, 28, 28)
         }
-        val title = TextView(this).apply { text = "Dovahkiin Emulator v8.22"; textSize = 24f }
+        val title = TextView(this).apply { text = "Dovahkiin Emulator v8.23"; textSize = 24f }
         val sub = TextView(this).apply {
             text = "Núcleo x86-32 · inventario ISO y detección PE · análisis de DLL / APIs"
             textSize = 16f
@@ -620,7 +620,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                         }
                         val manifest = GameManifestCodec.manifestForExtractedFile(
                             "The Elder Scrolls IV: Oblivion", "INNO_SETUP",
-                            "games/oblivion/Oblivion.exe", internalExe, "8.22"
+                            "games/oblivion/Oblivion.exe", internalExe, "8.23"
                         )
                         val manifestJson = GameManifestCodec.encode(manifest)
                         val manifestFile = java.io.File(gameDir, "game-manifest.json")
@@ -981,7 +981,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         val bytes = exeBytes ?: error("Oblivion.exe supera 128 MiB o no pudo cargarse para el análisis.")
         val manifest = GameManifest(
             "The Elder Scrolls IV: Oblivion", "INNO_SETUP", finalExePath,
-            exeSize, exeHash, "PE32 x86-32", "8.22", Instant.now().toString(), manifestFiles
+            exeSize, exeHash, "PE32 x86-32", "8.23", Instant.now().toString(), manifestFiles
         )
         gameRoot.findFile("game-manifest.json")?.let {
             require(it.delete()) { "No se pudo reemplazar el manifiesto anterior." }

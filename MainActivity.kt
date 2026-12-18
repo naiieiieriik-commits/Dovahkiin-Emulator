@@ -289,6 +289,26 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             }
         }
 
+
+        val innoReportButton = Button(this).apply {
+            text = "Exportar informe técnico Inno Setup"
+            setOnClickListener {
+                val isoUri = selectedIsoUri
+                if (isoUri == null || selectedIsoEntries.none {
+                        it.path.substringAfterLast('/').equals("setup.exe", true)
+                    }) {
+                    peReportView?.text = "Primero selecciona el ISO que contiene setup.exe."
+                } else {
+                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TITLE, "inno_setup_diagnostico.txt")
+                    }
+                    startActivityForResult(intent, 614)
+                }
+            }
+        }
+
         val folderButton = Button(this).apply {
             text = "Seleccionar carpeta del juego"
             setOnClickListener {
@@ -419,6 +439,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         layout.addView(peButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(isoButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(exportSetupButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        layout.addView(innoReportButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(folderButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(bridgeTestButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(dllLoaderButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -480,6 +501,32 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                     }
                 } catch (e: Exception) {
                     "No se pudo exportar setup.exe: ${e.message ?: "error desconocido"}"
+                }
+                runOnUiThread { report.text = output }
+            }.start()
+            return
+        }
+
+        if (requestCode == 614) {
+            val isoUri = selectedIsoUri
+            val report = peReportView ?: return
+            if (isoUri == null) {
+                report.text = "No hay una ISO seleccionada. Vuelve a seleccionar el disco."
+                return
+            }
+            report.text = "Analizando setup.exe y muestras acotadas de los 12 paquetes BIN..."
+            Thread {
+                val output = try {
+                    val diagnostic = Iso9660Reader(contentResolver, isoUri).use { reader ->
+                        val entries = reader.scan()
+                        reader.buildInnoDiagnosticReport(entries)
+                    }
+                    val destination = contentResolver.openOutputStream(uri, "w")
+                        ?: throw IllegalStateException("Android no permitió crear el informe.")
+                    destination.use { it.write(diagnostic.toByteArray(Charsets.UTF_8)) }
+                    "Informe técnico exportado correctamente: inno_setup_diagnostico.txt.\nNo se extrajo ni ejecutó ningún archivo. Adjunta ese TXT aquí para terminar de identificar offsets, cabeceras y compresión."
+                } catch (e: Exception) {
+                    "No se pudo generar el informe Inno Setup: ${e.message ?: "error desconocido"}"
                 }
                 runOnUiThread { report.text = output }
             }.start()

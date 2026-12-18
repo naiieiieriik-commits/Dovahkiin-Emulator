@@ -584,7 +584,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                         val manifestReloaded = GameManifestCodec.decode(manifestFile.readText(Charsets.UTF_8))
                         val manifestVerifiedExe = GameManifestCodec.resolveAndVerify(filesDir, manifestReloaded)
                         if (internalExe.length() in 1L..(128L * 1024L * 1024L)) {
-                            extractedPeBytes = internalExe.readBytes()
+                            extractedPeBytes = manifestVerifiedExe.readBytes()
                         }
                         val destination = contentResolver.openOutputStream(uri, "w")
                             ?: throw IllegalStateException("Android no permitió escribir el EXE de destino.")

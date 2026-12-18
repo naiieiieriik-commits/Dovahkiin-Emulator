@@ -414,10 +414,6 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
     fun probeInnoSetup0Lzma(entry: Entry, maximumDecodedBytes: Long = 64L * 1024L * 1024L,
                             maximumDictionaryBytes: Int = 64 * 1024 * 1024): InnoLzmaProbe {
         require(!entry.isDirectory && maximumDecodedBytes in 1L..256L * 1024L * 1024L)
-        val setupId = readEntryBytes(entry, 0L, 64)
-        val expectedId = "Inno Setup Setup Data (5.5.0) (u)".toByteArray(Charsets.US_ASCII)
-        if (!setupId.copyOfRange(0, expectedId.size).contentEquals(expectedId))
-            throw IllegalArgumentException("SetupID no corresponde a Inno Setup 5.5.0 Unicode.")
         val sample = readEntryBytes(entry, 0L, minOf(entry.size, 16L * 1024L * 1024L).toInt())
         val loaderMagic = byteArrayOf(0x72, 0x44, 0x6C, 0x50, 0x74, 0x53, 0xCD.toByte(), 0xE6.toByte(), 0xD7.toByte(), 0x7B, 0x0B, 0x2A)
         var tableAt = -1
@@ -429,6 +425,11 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         if (u32(table, 40) != crc32(table, 0, 40)) throw IllegalArgumentException("CRC de tabla SetupLdr incorrecto.")
         val offset0 = u32(table, 32)
         if (offset0 < 0L || offset0 > entry.size - 73L) throw IllegalArgumentException("Offset0 fuera del instalador.")
+        // SetupID belongs to the embedded setup-0 data at Offset0, not byte zero of setup.exe.
+        val setupId = readEntryBytes(entry, offset0, 64)
+        val expectedId = "Inno Setup Setup Data (5.5.0) (u)".toByteArray(Charsets.US_ASCII)
+        if (setupId.size < 64 || !setupId.copyOfRange(0, expectedId.size).contentEquals(expectedId))
+            throw IllegalArgumentException("SetupID en Offset0 no corresponde a Inno Setup 5.5.0 Unicode.")
         val blockHeader = readEntryBytes(entry, offset0 + 64L, 9)
         if (u32(blockHeader, 0) != crc32(blockHeader, 4, 5)) throw IllegalArgumentException("CRC de cabecera setup-0 incorrecto.")
         val storedSize = u32(blockHeader, 4)

@@ -575,7 +575,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                         }
                         val manifest = GameManifestCodec.manifestForExtractedFile(
                             "The Elder Scrolls IV: Oblivion", "INNO_SETUP",
-                            "games/oblivion/Oblivion.exe", internalExe, "8.13"
+                            "games/oblivion/Oblivion.exe", internalExe, "8.14"
                         )
                         val manifestJson = GameManifestCodec.encode(manifest)
                         val manifestFile = java.io.File(gameDir, "game-manifest.json")

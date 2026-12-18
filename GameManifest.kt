@@ -3,6 +3,9 @@ package com.dovahkiin.emulator
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
+import java.io.File
+import java.io.FileInputStream
+import java.io.RandomAccessFile
 import java.time.Instant
 import java.util.Locale
 
@@ -108,4 +111,64 @@ internal object GameManifestCodec {
 
     fun sha256Hex(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    /** Validates an extracted Windows PE32/x86 executable without loading the whole file. */
+    fun verifyPe32File(file: File): String {
+        require(file.isFile && file.length() >= 256L) { "El ejecutable extraído está vacío o truncado." }
+        RandomAccessFile(file, "r").use { raf ->
+            val dos = ByteArray(64); raf.readFully(dos)
+            require(dos[0] == 'M'.code.toByte() && dos[1] == 'Z'.code.toByte()) { "Falta la firma MZ." }
+            val peOffset = u32(dos, 0x3C)
+            require(peOffset >= 64L && peOffset <= file.length() - 24L) { "Desplazamiento PE fuera del archivo." }
+            raf.seek(peOffset)
+            val coff = ByteArray(24); raf.readFully(coff)
+            require(coff[0] == 'P'.code.toByte() && coff[1] == 'E'.code.toByte() &&
+                coff[2] == 0.toByte() && coff[3] == 0.toByte()) { "Firma PE incorrecta." }
+            val machine = u16(coff, 4)
+            val sections = u16(coff, 6)
+            val optionalSize = u16(coff, 20)
+            require(machine == 0x14C) { "Arquitectura no compatible: máquina 0x${machine.toString(16)}." }
+            require(sections in 1..96 && optionalSize >= 96) { "Cabeceras PE con secciones o tamaño opcional inválidos." }
+            val optional = ByteArray(optionalSize); raf.readFully(optional)
+            require(u16(optional, 0) == 0x10B) { "El ejecutable no es PE32 de 32 bits." }
+            val entry = u32(optional, 16)
+            require(entry > 0L) { "EntryPoint PE nulo." }
+            val sectionTableEnd = peOffset + 24L + optionalSize + sections.toLong() * 40L
+            require(sectionTableEnd <= file.length()) { "Tabla de secciones truncada." }
+            return "PE32 x86 válido · secciones=$sections · EntryPoint=0x${entry.toString(16)}"
+        }
+    }
+
+    fun sha256File(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use { input ->
+            val buffer = ByteArray(1024 * 1024)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                if (n > 0) digest.update(buffer, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    fun manifestForExtractedFile(
+        gameName: String, installerFamily: String, relativePath: String,
+        file: File, emulatorVersion: String
+    ): GameManifest {
+        val pe = verifyPe32File(file)
+        val hash = sha256File(file)
+        require(file.length() > 0L)
+        return GameManifest(
+            gameName, installerFamily, ExtractionSafety.validateRelativePath(relativePath),
+            file.length(), hash, "PE32 x86-32", emulatorVersion, Instant.now().toString()
+        )
+    }
+
+    private fun u16(data: ByteArray, offset: Int): Int =
+        (data[offset].toInt() and 255) or ((data[offset + 1].toInt() and 255) shl 8)
+
+    private fun u32(data: ByteArray, offset: Int): Long =
+        (data[offset].toLong() and 255) or ((data[offset + 1].toLong() and 255) shl 8) or
+            ((data[offset + 2].toLong() and 255) shl 16) or ((data[offset + 3].toLong() and 255) shl 24)
 }

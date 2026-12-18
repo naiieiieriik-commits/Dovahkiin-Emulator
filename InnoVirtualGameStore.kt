@@ -68,7 +68,7 @@ internal class InnoVirtualGameStore(
                 val recordSamples = ArrayList<String>()
                 for (record in parsed.files) {
                     if (recordSamples.size < 12) {
-                        recordSamples.add("type=${record.fileType} loc=${record.locationEntry} source='${record.source}' destDir='${record.destination}' destName='${record.destinationName}'")
+                        recordSamples.add("type=${record.fileType} loc=${record.locationEntry} sourceFilename='${record.source}' destNamePath='${record.destination}' installFontName='${record.destinationName}'")
                     }
                     if (record.fileType != 0) continue
                     normalFiles++
@@ -78,7 +78,7 @@ internal class InnoVirtualGameStore(
                     if (location.originalSize !in 0L..(8L * 1024L * 1024L * 1024L)) continue
                     val path = appRelativePath(record)
                     if (path == null) {
-                        if (samples.size < 8) samples.add("destDir='${record.destination}' destName='${record.destinationName}' source='${record.source}'")
+                        if (samples.size < 8) samples.add("destNamePath='${record.destination}' installFontName='${record.destinationName}' sourceFilename='${record.source}'")
                         continue
                     }
                     appPaths++
@@ -159,40 +159,23 @@ internal class InnoVirtualGameStore(
         return matches.singleOrNull()
     }
 
+    /**
+     * Inno Setup 5.5.0 TSetupFileEntry has no separate DestDir field.
+     * Its second serialized string is DestName and this ISO stores the full
+     * destination path there, e.g. {app}\Data\Video\2k games.bik.
+     * The third string is InstallFontName, not a destination filename.
+     */
     private fun appRelativePath(record: Iso9660Reader.InnoFileRecord): String? {
-        val dir = record.destination.replace('\\', '/').trim().trimEnd('/')
-        val rawName = record.destinationName.replace('\\', '/').trim().trim('/')
-        val sourceLeaf = record.source.replace('\\', '/').substringAfterLast('/').trim()
-        if (sourceLeaf.isBlank() && rawName.isBlank()) return null
-
-        // DestName is normally a leaf name. If it is blank, Inno uses the
-        // source file name, not the source directory tree.
-        val name = rawName.ifBlank { sourceLeaf }
-        if (name.contains('*') || name.contains('?') || name.startsWith("{tmp}", true)) return null
-
-        // Only content explicitly rooted at {app} belongs in the game VFS.
-        // Other Inno constants are deliberately excluded until their Windows
-        // destination semantics are implemented.
-        val dirLower = dir.lowercase(Locale.ROOT)
-        val nameLower = name.lowercase(Locale.ROOT)
-        val dirRelative = when {
-            dirLower == "{app}" -> ""
-            dirLower.startsWith("{app}/") -> dir.substring(6).trim('/')
-            dir.isBlank() -> ""
+        val target = record.destination.replace('\\', '/').trim()
+        if (target.isBlank() || target.contains('*') || target.contains('?')) return null
+        val lower = target.lowercase(Locale.ROOT)
+        val relative = when {
+            lower == "{app}" -> ""
+            lower.startsWith("{app}/") -> target.substring(6).trim('/')
             else -> return null
         }
-        val nameRelative = when {
-            nameLower == "{app}" -> ""
-            nameLower.startsWith("{app}/") -> name.substring(6).trim('/')
-            name.contains('{') || name.contains('}') -> return null
-            else -> name
-        }
-        val combined = listOf(dirRelative, nameRelative).filter { it.isNotBlank() }
-            .joinToString("/")
-            .replace(Regex("/+"), "/")
-            .trim('/')
-        if (combined.isBlank()) return null
-        return runCatching { ExtractionSafety.validateRelativePath(combined) }.getOrNull()
+        if (relative.isBlank()) return null
+        return runCatching { ExtractionSafety.validateRelativePath(relative) }.getOrNull()
     }
 
     private fun materialize(item: VirtualFile): File {

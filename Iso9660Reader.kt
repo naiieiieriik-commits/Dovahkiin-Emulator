@@ -411,7 +411,7 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
                 val m=metadata.getOrThrow()
                 val methods=listOf("Stored","ZIP","BZIP2","LZMA","LZMA2")
                 appendLine("TSetupHeader: CORRECTO")
-                appendLine("AppName="+m.appName+" | AppVersion="+m.appVersion)
+                appendLine("AppName="+m.appName+" | AppVersion="+m.appVersion+" | DefaultDirName="+m.defaultDirName+" | DefaultGroupName="+m.defaultGroupName)
                 appendLine("CompressMethod="+m.compressionMethod+" ("+methods.getOrElse(m.compressionMethod){"desconocido"}+")")
                 appendLine("Conteos: idiomas="+m.counts[0]+" mensajes="+m.counts[1]+" permisos="+m.counts[2]+" tipos="+m.counts[3]+" componentes="+m.counts[4]+" tareas="+m.counts[5]+" directorios="+m.counts[6]+" archivos="+m.counts[7]+" ubicaciones="+m.counts[8])
                 appendLine("Registros de archivos recorridos="+m.filesFound+"; ubicaciones verificadas="+m.locationsFound)
@@ -435,7 +435,7 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         val originalSize:Long,val compressedSize:Long,val sha1:String,val flags:Int
     )
     data class InnoMetadataReport(
-        val appName:String,val appVersion:String,val compressionMethod:Int,val counts:List<Long>,
+        val appName:String,val appVersion:String,val defaultDirName:String,val defaultGroupName:String,val compressionMethod:Int,val counts:List<Long>,
         val filesFound:Int,val locationsFound:Int,val targetFiles:List<String>,val locationDetails:List<String>,
         val firstBlockBytes:Int,val secondBlockBytes:Int,val trailingBytes:Int,
         val files:List<InnoFileRecord>,val locations:List<InnoLocationRecord>,val offset1:Long
@@ -545,7 +545,7 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
             require(file.locationEntry==0xFFFFFFFFL || file.locationEntry<locationCount.toLong()){"LocationEntry ${file.locationEntry} fuera de rango para ${file.destination}."}
         }
         val offset1=u32(table,36)
-        return InnoMetadataReport(hs[0],hs[9],method,counts,fileCount,locationCount,targets,details,block1.size,block2.size,trailing,parsedFiles,parsedLocations,offset1)
+        // In the 5.5.0 Unicode header string table: AppVersion is index 8, DefaultDirName index 9, DefaultGroupName index 10.\n        return InnoMetadataReport(hs[0],hs[8],hs[9],hs[10],method,counts,fileCount,locationCount,targets,details,block1.size,block2.size,trailing,parsedFiles,parsedLocations,offset1)
     }
 
     private fun readLongLE(b:ByteArray,p:Int):Long {

@@ -156,9 +156,9 @@ internal class InnoVirtualGameStore(
     private fun appRelativePath(record: Iso9660Reader.InnoFileRecord): String? {
         // Inno records DestDir and DestName separately, but installers may
         // encode the {app} macro in either field. Normalize both layouts.
-        val dir = record.destination.replace('\\\\', '/').trim()
-        val name = record.destinationName.replace('\\\\', '/').trim()
-        val sourceFallback = record.source.replace('\\\\', '/').substringAfterLast('/').trim()
+        val dir = record.destination.replace('\\', '/').trim()
+        val name = record.destinationName.replace('\\', '/').trim()
+        val sourceFallback = record.source.replace('\\', '/').substringAfterLast('/').trim()
         val fileName = (name.takeIf { it.isNotBlank() } ?: sourceFallback).trim('/')
         if (fileName.isBlank() || fileName.contains('*') || fileName.contains('?')) return null
         if (dir.startsWith("{tmp}", true) || fileName.startsWith("{tmp}", true)) return null

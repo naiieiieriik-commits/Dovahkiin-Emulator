@@ -66,6 +66,8 @@ internal class InnoVirtualGameStore(
                 var appPaths = 0
                 val samples = ArrayList<String>()
                 val recordSamples = ArrayList<String>()
+                var duplicatePaths = 0
+                var overwrittenPaths = 0
                 for (record in parsed.files) {
                     if (recordSamples.size < 12) {
                         recordSamples.add("type=${record.fileType} loc=${record.locationEntry} sourceFilename='${record.source}' destNamePath='${record.destination}' installFontName='${record.destinationName}'")
@@ -83,7 +85,13 @@ internal class InnoVirtualGameStore(
                     }
                     appPaths++
                     val key = path.lowercase(Locale.ROOT)
-                    require(!indexed.containsKey(key)) { "Ruta virtual duplicada en el instalador: " + path }
+                    if (indexed.containsKey(key)) {
+                        duplicatePaths++
+                        overwrittenPaths++
+                        // Inno applies eligible [Files] records in script order.
+                        // A later record targeting the same destination replaces
+                        // the earlier one; retain that final record in the VFS.
+                    }
                     indexed[key] = VirtualFile(path, record, location.originalSize)
                 }
                 require(indexed.isNotEmpty()) {
@@ -92,6 +100,9 @@ internal class InnoVirtualGameStore(
                     "registros=${parsed.files.size}, fileType=${fileTypeCounts}, archivos normales=${normalFiles}, " +
                     "ubicaciones válidas=${validLocations}, rutas bajo {app}=${appPaths}. " +
                     "Registros: " + recordSamples.joinToString(" | ") + ". Destinos rechazados: " + samples.joinToString(" | ")
+                }
+                if (duplicatePaths > 0 && recordSamples.size < 12) {
+                    recordSamples.add("rutas duplicadas resueltas por orden Inno=$duplicatePaths (sobrescrituras=$overwrittenPaths)")
                 }
                 val exe = indexed.values.filter {
                     it.path.substringAfterLast('/').equals("Oblivion.exe", true)

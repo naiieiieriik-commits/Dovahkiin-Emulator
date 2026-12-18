@@ -75,7 +75,7 @@ internal object InstallerDetector {
         val names = files.filter { !it.isDirectory }.map { it.path }
         val selected = selectedPath?.let { path -> files.firstOrNull { it.path.equals(path, true) } }
             ?: files.firstOrNull { it.path.substringAfterLast('/').equals("setup.exe", true) }
-            ?: files.firstOrNull { it.path.substringAfterLast('/').endsWith(".exe", true) }
+            ?: files.firstOrNull { it.path.substringAfterLast('/').endsWith(".exe", true) || it.path.substringAfterLast('/').endsWith(".msi", true) }
 
         val siblings = names.filter {
             val leaf = it.substringAfterLast('/').lowercase(Locale.ROOT)

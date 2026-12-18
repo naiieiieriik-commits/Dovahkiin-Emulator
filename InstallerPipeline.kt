@@ -263,3 +263,70 @@ internal class IsoInstallerSource(
 
     override fun close() {}
 }
+
+
+/** Fast deterministic regression checks for the common detection/safety layer. */
+internal object InstallerPipelineSelfTest {
+    private class MemorySource(private val content: Map<String, ByteArray>) : InstallerSource {
+        override fun files(): List<InstallerFile> = content.map { InstallerFile(it.key, it.value.size.toLong()) }
+        override fun read(path: String, offset: Long, length: Int): ByteArray {
+            val bytes = content[path] ?: error("missing test file")
+            require(offset >= 0 && length >= 0 && offset + length <= bytes.size)
+            return bytes.copyOfRange(offset.toInt(), (offset + length).toInt())
+        }
+        override fun close() {}
+    }
+
+    private fun pe32(): ByteArray {
+        val b = ByteArray(512)
+        b[0] = 'M'.code.toByte(); b[1] = 'Z'.code.toByte()
+        b[0x3C] = 0x80.toByte()
+        b[0x80] = 'P'.code.toByte(); b[0x81] = 'E'.code.toByte()
+        b[0x84] = 0x4C; b[0x85] = 0x01
+        b[0x98] = 0x0B; b[0x99] = 0x01
+        return b
+    }
+
+    fun run(): String {
+        val passed = ArrayList<String>()
+        val failed = ArrayList<String>()
+        fun check(name: String, block: () -> Boolean) {
+            try { if (block()) passed.add(name) else failed.add(name) }
+            catch (_: Throwable) { failed.add(name) }
+        }
+        check("Inno marker") {
+            InstallerDetector.detect(MemorySource(mapOf("setup.exe" to ("Inno Setup Setup Data (5.5.0) (u)".toByteArray()))), "setup.exe").family == InstallerFamily.INNO_SETUP
+        }
+        check("Inno slice signature + declared size") {
+            val slice = ByteArray(32)
+            "idska32".toByteArray().copyInto(slice); slice[7] = 0x1A
+            slice[8] = 32
+            InstallerDetector.detect(MemorySource(mapOf("setup.exe" to byteArrayOf(0x4D,0x5A), "setup-1.bin" to slice)), "setup.exe").family == InstallerFamily.INNO_SETUP
+        }
+        check("NSIS marker") {
+            InstallerDetector.detect(MemorySource(mapOf("setup.exe" to "NullsoftInst".toByteArray())), "setup.exe").family == InstallerFamily.NSIS
+        }
+        check("MSI extension") {
+            InstallerDetector.detect(MemorySource(mapOf("game.msi" to byteArrayOf(1,2,3))), "game.msi").family == InstallerFamily.MSI_WISE
+        }
+        check("Portable PE32 x86") {
+            InstallerDetector.detect(MemorySource(mapOf("Oblivion.exe" to pe32())), "Oblivion.exe").family == InstallerFamily.PORTABLE
+        }
+        check("Unknown stays unknown") {
+            InstallerDetector.detect(MemorySource(mapOf("setup.exe" to byteArrayOf(1,2,3))), "setup.exe").family == InstallerFamily.UNKNOWN
+        }
+        check("Reject path traversal") {
+            try { ExtractionSafety.validateRelativePath("../outside.exe"); false }
+            catch (_: IllegalArgumentException) { true }
+        }
+        check("Accept safe relative path") {
+            ExtractionSafety.validateRelativePath("Data/Oblivion.esm") == "Data/Oblivion.esm"
+        }
+        check("Reject excessive size") {
+            try { ExtractionSafety.requireSafeSize(101, 100); false }
+            catch (_: IllegalArgumentException) { true }
+        }
+        return "Pruebas internas del pipeline: ${passed.size}/${passed.size + failed.size} correctas" +
+            (if (failed.isEmpty()) " · " + passed.joinToString(", ") else " · FALLOS: " + failed.joinToString(", "))
+    }
+}

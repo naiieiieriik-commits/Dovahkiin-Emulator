@@ -185,3 +185,16 @@ El análisis por sí solo no ejecuta el EXE. La prueba de arranque intenta ejecu
 - El lector ISO ahora puede copiar una entrada a un OutputStream en bloques de 1 MiB y con límite de tamaño, evitando cargar un CAB/MSI/archivo de juego completo en RAM.
 - Límite explícito: falta conectar ese flujo a un destino SAF desde la interfaz y falta implementar el desempaquetado real de Inno Setup/CAB/MSI. Detectar marcadores del instalador no extrae ni instala el juego.
 - La ampliación de APIs Windows continúa siendo incremental: las APIs del catálogo solo se consideran implementadas cuando tienen semántica huésped y pruebas; los nombres reconocidos no garantizan compatibilidad del instalador o del juego.
+
+
+## v8.31 — correcciones del índice Inno y límites de archivos grandes
+
+- La compilación Android v8.31 se completó correctamente en GitHub Actions.
+- El parser distingue ahora correctamente los campos del encabezado Unicode: AppVersion (cadena 8), DefaultDirName (cadena 9) y DefaultGroupName (cadena 10). Antes se etiquetaba erróneamente la cadena 9 como AppVersion.
+- El diagnóstico del montaje virtual ahora incluye AppName, AppVersion, DefaultDirName, CompressMethod y muestras de los registros Source/DestDir/DestName/FileType/LocationEntry si no logra construir rutas bajo {app}.
+- La resolución virtual de destinos acepta únicamente rutas explícitamente relativas a {app}; constantes no resueltas como {tmp}, {pf}, {sys}, {win}, {commonappdata} y {userappdata} no se incorporan por coincidencia accidental.
+- El límite de archivo individual para el extractor Inno está elevado a 8 GiB; el montaje virtual conserva caché privada con techo configurado de 2 GiB y expulsión por antigüedad al materializar archivos.
+- La extracción virtual sigue siendo por archivo completo a caché. **No existe todavía lectura aleatoria por bloques comprimidos de Inno ni caché LRU de bloques.**
+- El montaje virtual y la extracción de Meshes.bsa todavía requieren validación con la ISO real en el dispositivo.
+
+Documento técnico: [INNO_550_FORMAT_OBSERVED.md](docs/INNO_550_FORMAT_OBSERVED.md).

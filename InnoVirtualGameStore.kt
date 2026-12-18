@@ -138,19 +138,22 @@ internal class InnoVirtualGameStore(
     }
 
     private fun appRelativePath(record: Iso9660Reader.InnoFileRecord): String? {
-        val raw = (record.destination.ifBlank {
-            record.source.substringAfterLast('\\').substringAfterLast('/')
-        }).replace('\\', '/')
-        val appPrefix = "{app}/"
-        val path = when {
-            raw.equals("{app}", true) -> return null
-            raw.startsWith(appPrefix, true) -> raw.substring(appPrefix.length)
-            raw.startsWith("{tmp}", true) -> return null
-            raw.contains('{') || raw.contains('}') -> return null
-            else -> raw
-        }
-        if (path.isBlank()) return null
-        return runCatching { ExtractionSafety.validateRelativePath(path) }.getOrNull()
+        // Inno stores DestDir and DestName separately. Combine them so files
+        // installed directly into {app} (including Oblivion.exe) are indexed.
+        val destinationDir = record.destination.replace('\\', '/').trimEnd('/')
+        val sourceName = record.destinationName.takeIf { it.isNotBlank() }
+            ?: record.source.replace('\\', '/').substringAfterLast('/')
+        if (sourceName.isBlank() || sourceName.contains('*') || sourceName.contains('?')) return null
+        val raw = when {
+            destinationDir.equals("{app}", true) -> sourceName
+            destinationDir.startsWith("{app}/", true) -> destinationDir.substring(6) + "/" + sourceName
+            destinationDir.startsWith("{tmp}", true) -> return null
+            destinationDir.contains('{') || destinationDir.contains('}') -> return null
+            destinationDir.isBlank() -> sourceName
+            else -> destinationDir + "/" + sourceName
+        }.replace('\\', '/')
+        if (raw.isBlank()) return null
+        return runCatching { ExtractionSafety.validateRelativePath(raw) }.getOrNull()
     }
 
     private fun materialize(item: VirtualFile): File {

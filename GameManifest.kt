@@ -1,0 +1,111 @@
+package com.dovahkiin.emulator
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.security.MessageDigest
+import java.time.Instant
+import java.util.Locale
+
+/** A scored executable candidate; scoring ranks evidence but never pretends to execute a file. */
+internal data class ExecutableCandidate(
+    val path: String,
+    val size: Long,
+    val architecture: String,
+    val score: Int,
+    val reasons: List<String>,
+    val imports: List<String>
+)
+
+internal data class CandidateSelection(
+    val candidates: List<ExecutableCandidate>,
+    val selected: ExecutableCandidate?,
+    val needsUserChoice: Boolean,
+    val verdict: String
+)
+
+internal object ExecutableCandidateSelector {
+    private val excluded = listOf("setup", "install", "installer", "unins", "uninstall", "redist", "vcredist", "directx", "dxsetup", "update")
+
+    fun score(path: String, size: Long, pe: Iso9660Reader.PeInfo?, imports: List<String>): ExecutableCandidate {
+        val leaf = path.substringAfterLast('/').substringBeforeLast('.').lowercase(Locale.ROOT)
+        val dlls = imports.map { it.substringAfterLast('/').lowercase(Locale.ROOT) }
+        var score = 0
+        val reasons = ArrayList<String>()
+        if (pe?.architecture == "PE32 x86-32") { score += 50; reasons.add("PE32 x86-32") }
+        else if (pe?.architecture == "PE32+ x86-64") { score -= 100; reasons.add("PE32+ x86-64 fuera del objetivo actual") }
+        else { score -= 100; reasons.add("Arquitectura PE no válida para x86-32") }
+        if (pe != null && pe.entryRva > 0) { score += 10; reasons.add("EntryPoint válido") }
+        if (size in (512L * 1024L)..(150L * 1024L * 1024L)) { score += 10; reasons.add("Tamaño ejecutable razonable") }
+        if (excluded.any { leaf.startsWith(it) }) { score -= 80; reasons.add("Nombre típico de instalador/redist/uninstaller") }
+        else { score += 15; reasons.add("Nombre no típico de instalador") }
+        if (listOf("d3d9.dll", "d3d8.dll").any { it in dlls }) { score += 12; reasons.add("Importa Direct3D") }
+        if (listOf("dinput.dll", "dinput8.dll", "xinput1_3.dll").any { it in dlls }) { score += 5; reasons.add("Importa entrada/control") }
+        if (listOf("dsound.dll", "xaudio2_7.dll", "winmm.dll").any { it in dlls }) { score += 5; reasons.add("Importa audio") }
+        if (leaf in setOf("oblivion", "fallout3", "skyrim", "game")) { score += 12; reasons.add("Nombre compatible con ejecutable de juego") }
+        return ExecutableCandidate(path, size, pe?.architecture ?: "Desconocida", score, reasons, dlls)
+    }
+
+    fun select(candidates: List<ExecutableCandidate>): CandidateSelection {
+        val ranked = candidates.sortedWith(compareByDescending<ExecutableCandidate> { it.score }.thenBy { it.path })
+        if (ranked.isEmpty()) return CandidateSelection(emptyList(), null, false, "No se encontraron ejecutables candidatos.")
+        val best = ranked.first()
+        val second = ranked.getOrNull(1)
+        val valid = best.architecture == "PE32 x86-32" && best.score >= 60
+        val unique = valid && (second == null || best.score - second.score >= 12)
+        return when {
+            !valid -> CandidateSelection(ranked, null, true, "No hay candidato x86-32 con evidencia suficiente.")
+            unique -> CandidateSelection(ranked, best, false, "Candidato x86-32 único por puntuación y evidencia.")
+            else -> CandidateSelection(ranked, null, true, "Hay varios ejecutables plausibles; se requiere elegir.")
+        }
+    }
+}
+
+/** Portable manifest consumed by the future PE32 process loader. */
+internal data class GameManifest(
+    val gameName: String,
+    val installerFamily: String,
+    val executableRelativePath: String,
+    val executableSize: Long,
+    val executableSha256: String,
+    val architecture: String,
+    val emulatorVersion: String,
+    val createdUtc: String,
+    val files: List<ManifestFile> = emptyList()
+)
+
+internal data class ManifestFile(val relativePath: String, val size: Long, val sha256: String)
+
+internal object GameManifestCodec {
+    fun encode(manifest: GameManifest): String {
+        val exePath = ExtractionSafety.validateRelativePath(manifest.executableRelativePath)
+        require(manifest.executableSize > 0L) { "El ejecutable del manifiesto está vacío." }
+        require(manifest.executableSha256.matches(Regex("(?i)^[0-9a-f]{64}$"))) { "SHA-256 del ejecutable inválido." }
+        require(manifest.architecture == "PE32 x86-32") { "El cargador actual solo acepta PE32 x86-32." }
+        val json = JSONObject()
+            .put("schema", "dovahkiin.game-manifest")
+            .put("schemaVersion", 1)
+            .put("gameName", manifest.gameName)
+            .put("installerFamily", manifest.installerFamily)
+            .put("executable", JSONObject()
+                .put("path", exePath)
+                .put("size", manifest.executableSize)
+                .put("sha256", manifest.executableSha256.lowercase(Locale.ROOT))
+                .put("architecture", manifest.architecture))
+            .put("emulatorVersion", manifest.emulatorVersion)
+            .put("createdUtc", manifest.createdUtc)
+        val files = JSONArray()
+        manifest.files.forEach { file ->
+            val path = ExtractionSafety.validateRelativePath(file.relativePath)
+            require(file.size >= 0L && file.sha256.matches(Regex("(?i)^[0-9a-f]{64}$")))
+            files.put(JSONObject().put("path", path).put("size", file.size).put("sha256", file.sha256.lowercase(Locale.ROOT)))
+        }
+        json.put("files", files)
+        return json.toString(2)
+    }
+
+    fun newManifest(gameName: String, family: InstallerFamily, candidate: ExecutableCandidate, sha256: String, emulatorVersion: String): GameManifest =
+        GameManifest(gameName, family.name, candidate.path, candidate.size, sha256, candidate.architecture, emulatorVersion, Instant.now().toString())
+
+    fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+}

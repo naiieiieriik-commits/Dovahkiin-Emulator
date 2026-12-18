@@ -54,6 +54,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
     private var selectedPeBytes: ByteArray? = null
     private var selectedGameExecutablePath: String? = null
     private var selectedIsoUri: android.net.Uri? = null
+    @Volatile private var virtualInnoStore: InnoVirtualGameStore? = null
     private var pendingIsoExportPath: String? = null
     @Volatile private var selectedIsoEntries: List<Iso9660Reader.Entry> = emptyList()
     private val gameFileUris = HashMap<String, android.net.Uri>()
@@ -88,12 +89,13 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        selectedIsoUri = getSharedPreferences(PREFS, MODE_PRIVATE).getString("game_iso_uri", null)?.let { android.net.Uri.parse(it) }
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.TOP
             setPadding(28, 36, 28, 28)
         }
-        val title = TextView(this).apply { text = "Dovahkiin Emulator v8.26"; textSize = 24f }
+        val title = TextView(this).apply { text = "Dovahkiin Emulator v8.28"; textSize = 24f }
         val sub = TextView(this).apply {
             text = "Núcleo x86-32 · inventario ISO y detección PE · análisis de DLL / APIs"
             textSize = 16f
@@ -331,6 +333,43 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             }
         }
 
+        val virtualMountButton = Button(this).apply {
+            text = "MONTAR JUEGO VIRTUAL (SIN EXTRAER TODO)"
+            setOnClickListener {
+                val uri = selectedIsoUri
+                if (uri == null) {
+                    peReportView?.text = "Primero selecciona el ISO de Oblivion."
+                } else {
+                    isEnabled = false
+                    peRunButton.isEnabled = false
+                    selectedPeBytes = null
+                    selectedGameExecutablePath = null
+                    peReportView?.text = "Analizando Inno Setup y preparando montaje virtual. No se extraerá el juego completo..."
+                    Thread {
+                        val result = try {
+                            val store = InnoVirtualGameStore(this@MainActivity, contentResolver, uri)
+                            val status = store.prepare()
+                            virtualInnoStore = store
+                            selectedGameExecutablePath = status.executablePath
+                            "MONTAJE VIRTUAL PREPARADO.\n" +
+                                "Archivos indexados: " + status.indexedFiles + "\n" +
+                                "Ejecutable: " + status.executablePath + "\n" +
+                                "Caché reutilizable actual: " + (status.cacheBytes / (1024L * 1024L)) + " MiB / " +
+                                (status.cacheLimitBytes / (1024L * 1024L)) + " MiB\n\n" +
+                                "No se extrajo el juego completo. Los archivos se descomprimirán individualmente la primera vez que el emulador los solicite y se reutilizarán en siguientes partidas."
+                        } catch (e: Exception) {
+                            "No se pudo montar virtualmente la ISO: " + (e.message ?: "error desconocido")
+                        }
+                        runOnUiThread {
+                            isEnabled = true
+                            peRunButton.isEnabled = selectedGameExecutablePath != null
+                            peReportView?.text = result
+                        }
+                    }.start()
+                }
+            }
+        }
+
         val extractFullGameButton = Button(this).apply {
             text = "EXTRAER JUEGO COMPLETO (Oblivion)"
             setOnClickListener {
@@ -452,7 +491,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                     Thread {
                         val output = try {
                             if (path != null) {
-                                if (selectedGameExecutablePath != null) verifyExtractedManifestForRun(path)
+                                if (selectedGameExecutablePath != null && virtualInnoStore?.contains(path) != true) verifyExtractedManifestForRun(path)
                                 nativeTryRunGame(path)
                             } else nativeTryRunPe(bytes!!)
                         } catch (e: Exception) { "Error en el inicio Win32: ${e.message ?: "desconocido"}" }
@@ -509,6 +548,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         layout.addView(folderButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(bridgeTestButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(dllLoaderButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        layout.addView(virtualMountButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(extractFullGameButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(peRunButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(peReportView)
@@ -694,7 +734,18 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         }
         if (requestCode != 610 && requestCode != 611) return
         if (requestCode == 611) {
+            try {
+                val flags = data?.flags ?: 0
+                contentResolver.takePersistableUriPermission(uri, flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("game_iso_uri", uri.toString()).apply()
+            } catch (e: Exception) {
+                peReportView?.text = "No se pudo conservar el permiso de la ISO: " + (e.message ?: "desconocido")
+                return
+            }
             selectedIsoUri = uri
+            virtualInnoStore = null
+            selectedGameExecutablePath = null
+            selectedIsoEntries = emptyList()
             val report = peReportView ?: return
             selectedPeBytes = null
             peRunButton.isEnabled = false
@@ -1012,7 +1063,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         val bytes = exeBytes ?: error("Oblivion.exe supera 128 MiB o no pudo cargarse para el análisis.")
         val manifest = GameManifest(
             "The Elder Scrolls IV: Oblivion", "INNO_SETUP", finalExePath,
-            exeSize, exeHash, "PE32 x86-32", "8.26", Instant.now().toString(), manifestFiles
+            exeSize, exeHash, "PE32 x86-32", "8.28", Instant.now().toString(), manifestFiles
         )
         gameRoot.findFile("game-manifest.json")?.let {
             require(it.delete()) { "No se pudo reemplazar el manifiesto anterior." }
@@ -1188,6 +1239,8 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             // guardado de una sesión anterior.
             if (selectedIsoUri != null) {
                 resolveIsoEntry(relativePath)?.let { return it.size }
+                val virtualSize = runCatching { ensureVirtualInnoStore()?.size(relativePath) ?: -1L }.getOrDefault(-1L)
+                if (virtualSize >= 0L) return virtualSize
             }
             val uri = resolveGameFileUri(relativePath)
             if (uri == null) {
@@ -1217,6 +1270,10 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                     reader.readEntryRange(current, offset, requested)
                 }
             }
+            if (isoUri != null) {
+                val virtualBytes = ensureVirtualInnoStore()?.read(relativePath, offset, requested)
+                if (virtualBytes != null) return virtualBytes
+            }
             val uri = resolveGameFileUri(relativePath)
             if (uri == null) return null
             val stream = contentResolver.openInputStream(uri) ?: return null
@@ -1236,6 +1293,19 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                 buffer.copyOf(total)
             }
         } catch (_: Exception) { null }
+    }
+
+    @Synchronized
+    private fun ensureVirtualInnoStore(): InnoVirtualGameStore? {
+        val uri = selectedIsoUri ?: getSharedPreferences(PREFS, MODE_PRIVATE)
+            .getString("game_iso_uri", null)?.let { android.net.Uri.parse(it) } ?: return null
+        selectedIsoUri = uri
+        var store = virtualInnoStore
+        if (store == null) {
+            store = InnoVirtualGameStore(this, contentResolver, uri)
+            virtualInnoStore = store
+        }
+        return store
     }
 
     // Crea archivos únicamente dentro del árbol SAF que el usuario autorizó.

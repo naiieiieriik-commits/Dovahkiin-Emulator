@@ -842,6 +842,161 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         }.start()
     }
 
+    /**
+     * Full Inno Setup 5.5.0 extraction into the SAF folder selected by the user.
+     * Every regular payload entry is streamed, SHA-1 checked by the Inno reader,
+     * SHA-256 indexed in the game manifest, and exposed to the native file bridge.
+     */
+    private fun extractCompleteInnoGame(
+        treeUri: android.net.Uri,
+        progress: (String) -> Unit
+    ): Pair<String, ByteArray?> {
+        val isoUri = selectedIsoUri ?: error("No hay ISO seleccionado.")
+        val tree = DocumentFile.fromTreeUri(this, treeUri) ?: error("Android no pudo abrir la carpeta SAF.")
+        require(tree.isDirectory && tree.canWrite()) { "La carpeta elegida no permite escritura." }
+        val gameRoot = tree.findFile("Oblivion_Dovahkiin")?.takeIf { it.isDirectory }
+            ?: tree.createDirectory("Oblivion_Dovahkiin")
+            ?: error("No se pudo crear Oblivion_Dovahkiin en la carpeta elegida.")
+
+        var exeBytes: ByteArray? = null
+        val manifestFiles = ArrayList<ManifestFile>()
+        val seenPaths = HashSet<String>()
+        val uriIndex = HashMap<String, android.net.Uri>()
+        var totalWritten = 0L
+        var totalExpected = 0L
+        var extractedCount = 0
+        var exeRelativePath: String? = null
+        var exeSize = 0L
+        var exeHash = ""
+
+        Iso9660Reader(contentResolver, isoUri).use { reader ->
+            val entries = reader.scan()
+            val setup = entries.firstOrNull { !it.isDirectory && it.path.substringAfterLast('/').equals("setup.exe", true) }
+                ?: error("No se encontró setup.exe dentro del ISO.")
+            val metadata = reader.inspectInno550Metadata(setup)
+            require(metadata.offset1 == 0L) { "Este instalador usa payload embebido en setup.exe; el modo actual requiere slices externos." }
+            require(metadata.files.isNotEmpty()) { "El índice Inno no contiene archivos instalables." }
+            require(metadata.files.size <= 50000) { "El instalador supera el límite seguro de 50,000 archivos." }
+
+            val work = metadata.files.map { file ->
+                require(file.fileType == 0) { "Tipo de archivo Inno no compatible (${file.fileType}) en ${file.destination}." }
+                require(file.locationEntry != 0xFFFFFFFFL) { "Entrada externa sin payload incorporado: ${file.destination}." }
+                val location = metadata.locations.getOrNull(file.locationEntry.toInt())
+                    ?: error("LocationEntry fuera de rango para ${file.destination}.")
+                val raw = (file.destination.ifBlank { file.source.substringAfterLast('\\').substringAfterLast('/') })
+                    .replace('\\', '/')
+                    .replace(Regex("(?i)^\\{app\\}/?"), "")
+                    .removePrefix("./")
+                require(!raw.contains('{') && !raw.contains('}')) { "Macro de ruta Inno no resuelta en: ${file.destination}" }
+                val safe = ExtractionSafety.validateRelativePath(raw)
+                require(seenPaths.add(safe.lowercase(Locale.ROOT))) { "El instalador contiene rutas de destino duplicadas: $safe" }
+                require(location.originalSize in 0L..(512L * 1024L * 1024L)) { "Archivo fuera del límite de 512 MiB: $safe" }
+                totalExpected = Math.addExact(totalExpected, location.originalSize)
+                Triple(file, location, safe)
+            }
+            require(totalExpected <= 32L * 1024L * 1024L * 1024L) { "El juego supera el límite de extracción de 32 GiB." }
+
+            for ((index, item) in work.withIndex()) {
+                val (file, location, relative) = item
+                progress("Extrayendo ${index + 1}/${work.size}: $relative\n" +
+                    "Completado: ${totalWritten / (1024 * 1024)} MiB / ${totalExpected / (1024 * 1024)} MiB")
+                val parts = relative.split('/')
+                var parent = gameRoot
+                for (part in parts.dropLast(1)) {
+                    parent = parent.findFile(part)?.takeIf { it.isDirectory }
+                        ?: parent.createDirectory(part)
+                        ?: error("No se pudo crear el directorio $part para $relative")
+                }
+                val leaf = parts.last()
+                parent.findFile(leaf)?.let { old ->
+                    require(old.delete()) { "No se pudo reemplazar el archivo existente: $relative" }
+                }
+                val target = parent.createFile("application/octet-stream", leaf)
+                    ?: error("No se pudo crear el archivo: $relative")
+                val digest = MessageDigest.getInstance("SHA-256")
+                val output = contentResolver.openOutputStream(target.uri, "w")
+                    ?: error("No se pudo abrir para escritura: $relative")
+                try {
+                    java.security.DigestOutputStream(output, digest).use { hashed ->
+                        if (location.originalSize == 0L) {
+                            require(location.sha1.equals("da39a3ee5e6b4b0d3255bfef95601890afd80709", true)) {
+                                "SHA-1 incorrecto para el archivo vacío: $relative"
+                            }
+                        } else {
+                            reader.extractInno550File(entries, metadata, file, hashed, 512L * 1024L * 1024L)
+                        }
+                    }
+                } catch (e: Exception) {
+                    target.delete()
+                    throw e
+                }
+                val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
+                manifestFiles.add(ManifestFile(relative, location.originalSize, sha256))
+                uriIndex[relative.lowercase(Locale.ROOT)] = target.uri
+                totalWritten = Math.addExact(totalWritten, location.originalSize)
+                extractedCount++
+
+                if (leaf.equals("Oblivion.exe", true)) {
+                    require(exeRelativePath == null) { "Se encontraron varios archivos llamados Oblivion.exe; selección ambigua." }
+                    exeRelativePath = relative
+                    exeSize = location.originalSize
+                    exeHash = sha256
+                    if (exeSize in 1L..(128L * 1024L * 1024L)) {
+                        val temp = java.io.File.createTempFile("dovahkiin-oblivion-full-", ".exe", cacheDir)
+                        try {
+                            contentResolver.openInputStream(target.uri)?.use { input ->
+                                java.io.FileOutputStream(temp).use { out ->
+                                    input.copyTo(out, 1024 * 1024)
+                                    out.fd.sync()
+                                }
+                            } ?: error("No se pudo releer Oblivion.exe desde la carpeta SAF.")
+                            GameManifestCodec.verifyPe32File(temp)
+                            exeBytes = temp.readBytes()
+                        } finally {
+                            temp.delete()
+                        }
+                    }
+                }
+            }
+        }
+
+        val finalExePath = exeRelativePath ?: error("No se encontró Oblivion.exe entre los archivos instalables.")
+        val bytes = exeBytes ?: error("Oblivion.exe supera 128 MiB o no pudo cargarse para el análisis.")
+        val manifest = GameManifest(
+            "The Elder Scrolls IV: Oblivion", "INNO_SETUP", finalExePath,
+            exeSize, exeHash, "PE32 x86-32", "8.20", Instant.now().toString(), manifestFiles
+        )
+        gameRoot.findFile("game-manifest.json")?.let {
+            require(it.delete()) { "No se pudo reemplazar el manifiesto anterior." }
+        }
+        val manifestFile = gameRoot.createFile("application/json", "game-manifest.json")
+            ?: error("No se pudo crear game-manifest.json.")
+        contentResolver.openOutputStream(manifestFile.uri, "w")?.bufferedWriter(Charsets.UTF_8)?.use {
+            it.write(GameManifestCodec.encode(manifest))
+        } ?: error("No se pudo escribir game-manifest.json.")
+
+        synchronized(gameFileUris) {
+            gameFileUris.clear()
+            uriIndex.forEach { (path, fileUri) -> gameFileUris[path] = fileUri }
+            gameIndexReady = true
+        }
+        val analysis = runCatching { nativeInspectPe(bytes) }.getOrElse {
+            "Auditoría PE pendiente: ${it.message ?: "error desconocido"}"
+        }
+        return Pair(
+            "EXTRACCIÓN COMPLETA TERMINADA Y VERIFICADA.\n" +
+                "Archivos extraídos: $extractedCount\n" +
+                "Tamaño total: ${totalWritten / (1024 * 1024)} MiB\n" +
+                "Carpeta: ${gameRoot.uri}\n" +
+                "Ejecutable: $finalExePath ($exeSize bytes)\n" +
+                "SHA-256 Oblivion.exe: $exeHash\n" +
+                "Manifiesto: game-manifest.json (${manifestFiles.size} archivos)\n\n" +
+                "Auditoría de DLL y APIs:\n$analysis\n\n" +
+                "El índice SAF queda conectado al puente de archivos del emulador. La siguiente fase es el arranque real del proceso Win32.",
+            bytes
+        )
+    }
+
     private fun scanGameFolder(treeUri: android.net.Uri): String {
         val resolver = contentResolver
         synchronized(gameFileUris) { gameFileUris.clear(); gameIndexReady = false }

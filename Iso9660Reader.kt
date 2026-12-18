@@ -482,8 +482,9 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         val methodAt=tailStart+77
         val method=block1[methodAt].toInt() and 255
         require(method in 0..4){"CompressMethod no reconocido: "+method}
-        // shEncryptionUsed is option bit 37 in the 46-bit Unicode header option set.
-        val encryptionUsed=((block1[tailStart+94].toInt() and 255) and 0x20)!=0
+        // Inno 5.5.0 option order places shEncryptionUsed at bit 36:
+        // byte 4, bit 4, in the six-byte Options set at tailStart+90.
+        val encryptionUsed=((block1[tailStart+94].toInt() and 255) and 0x10)!=0
         c.skip(96)
         repeat(counts[0].toInt()){c.skipStrings(6,4);c.skip(21)}
         repeat(counts[1].toInt()){c.skipStrings(2);c.skip(4)}
@@ -573,7 +574,7 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         require(location.compressedSize in 1L..(1024L * 1024L * 1024L)) { "Tamaño del chunk comprimido no válido." }
         require((location.flags and 0x40) == 0) { "El chunk está cifrado. No se intentará eludir la contraseña." }
         val sliceFiles = entries.filter { !it.isDirectory && Regex("(?i)^setup-[0-9]+\\.bin$").matches(it.path.substringAfterLast('/')) }
-            .associateBy { it.path.substringAfterLast('/').substringAfter("setup-").substringBefore('.').toIntOrNull() ?: -1 }
+            .associateBy { it.path.substringAfterLast('/').lowercase(java.util.Locale.ROOT).substringAfter("setup-").substringBefore('.').toIntOrNull() ?: -1 }
         val firstNumber = location.firstSlice.toInt() + 1
         val lastNumber = location.lastSlice.toInt() + 1
         require(firstNumber in 1..999 && lastNumber in firstNumber..999) { "Rango de slices inválido." }
@@ -605,8 +606,8 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
                     require(prop in 0..40) { "Propiedad LZMA2 no válida." }
                     val dictLong = if (prop == 40) 0xFFFFFFFFL else
                         ((2L or (prop.toLong() and 1L)) shl (prop / 2 + 11))
-                    require(dictLong in 1L..(128L * 1024L * 1024L)) {
-                        "Diccionario LZMA2 supera el límite de 128 MiB."
+                    require(dictLong in 1L..(64L * 1024L * 1024L)) {
+                        "Diccionario LZMA2 supera el límite seguro de 64 MiB para el dispositivo."
                     }
                     LimitedInnoInputStream(LZMA2InputStream(source, dictLong.toInt()), needed)
                 }

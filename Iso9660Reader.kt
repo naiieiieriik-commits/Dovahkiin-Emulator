@@ -266,6 +266,51 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
             }
             setup0ChunkScanComplete = consumed == setup0StoredSize
         }
+        // Inno 5.5.0 setup-0 contains two consecutive CRC-framed blocks:
+        // block 1 = TSetupHeader and typed records; block 2 = file-location records.
+        // Locate and validate block 2 only after block 1's declared StoredSize.
+        var setup0Block2HeaderOffset: Long? = null
+        var setup0Block2StoredSize: Long? = null
+        var setup0Block2CompressedFlag: Int? = null
+        var setup0Block2HeaderCrcValid: Boolean? = null
+        var setup0Block2ChunksChecked = 0
+        var setup0Block2ChunksValid = 0
+        var setup0Block2ChunksInvalid = 0
+        var setup0Block2BytesChecked = 0L
+        var setup0Block2ScanComplete = false
+        if (offset0 != null && setup0StoredSize != null && setup0StoredSize >= 5L) {
+            val secondHeader = setup0FirstChunkOffset + setup0StoredSize
+            if (secondHeader >= 0L && secondHeader <= setup.size - 9L) {
+                val header = readEntryBytes(setup, secondHeader, 9)
+                val secondSize = u32(header, 4)
+                setup0Block2HeaderOffset = secondHeader
+                setup0Block2StoredSize = secondSize
+                setup0Block2CompressedFlag = header[8].toInt() and 0xFF
+                setup0Block2HeaderCrcValid = u32(header, 0) == crc32(header, 4, 5)
+                val dataStart = secondHeader + 9L
+                if (secondSize >= 5L && secondSize <= 256L * 1024L * 1024L &&
+                    dataStart <= setup.size - secondSize) {
+                    var consumed = 0L
+                    while (consumed < secondSize) {
+                        val remaining = secondSize - consumed
+                        if (remaining < 5L) { setup0Block2ChunksInvalid++; break }
+                        val frameOffset = dataStart + consumed
+                        val crcBytes = readEntryBytes(setup, frameOffset, 4)
+                        val dataLength = minOf(4096L, remaining - 4L).toInt()
+                        if (dataLength <= 0) { setup0Block2ChunksInvalid++; break }
+                        val data = readEntryBytes(setup, frameOffset + 4L, dataLength)
+                        if (data.size != dataLength) { setup0Block2ChunksInvalid++; break }
+                        val expected = u32(crcBytes, 0)
+                        val actual = java.util.zip.CRC32().apply { update(data) }.value
+                        setup0Block2ChunksChecked++
+                        if (expected == actual) setup0Block2ChunksValid++ else setup0Block2ChunksInvalid++
+                        setup0Block2BytesChecked += dataLength.toLong()
+                        consumed += 4L + dataLength.toLong()
+                    }
+                    setup0Block2ScanComplete = consumed == secondSize
+                }
+            }
+        }
         return buildString {
             appendLine("DOVAHKIIN EMULATOR - INFORME DE DIAGNOSTICO INNO SETUP")
             appendLine("Generado desde la ISO; no se ejecutó setup.exe ni se modificó el disco.")
@@ -294,6 +339,10 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
                     appendLine("  Sub-bloques CRC revisados=$setup0ChunksChecked correctos=$setup0ChunksValid incorrectos=$setup0ChunksInvalid")
                     appendLine("  Bytes de datos comprobados=$setup0ChunkBytesChecked")
                     appendLine("  Escaneo CRC completo del bloque setup-0: ${if (setup0ChunkScanComplete && setup0ChunksInvalid == 0) "COMPLETO Y CORRECTO" else if (setup0ChunkScanComplete) "COMPLETO CON ERRORES" else "INCOMPLETO / FUERA DE LIMITE"}")
+                    appendLine("  Segundo bloque setup-0: offsetCabecera=${setup0Block2HeaderOffset ?: "no localizado"} StoredSize=${setup0Block2StoredSize ?: "no disponible"} CompressedFlag=${setup0Block2CompressedFlag ?: "no disponible"}")
+                    appendLine("  CRC cabecera segundo bloque: ${when (setup0Block2HeaderCrcValid) { true -> "CORRECTO"; false -> "NO COINCIDE"; null -> "NO VALIDADO" }}")
+                    appendLine("  Segundo bloque sub-bloques CRC: revisados=$setup0Block2ChunksChecked correctos=$setup0Block2ChunksValid incorrectos=$setup0Block2ChunksInvalid bytes=$setup0Block2BytesChecked")
+                    appendLine("  Escaneo CRC segundo bloque: ${if (setup0Block2ScanComplete && setup0Block2ChunksInvalid == 0 && setup0Block2HeaderCrcValid == true) "COMPLETO Y CORRECTO" else if (setup0Block2ScanComplete) "COMPLETO CON ERRORES" else "INCOMPLETO / NO LOCALIZADO"}")
                 } else {
                     appendLine("  CRC cabecera bloque setup-0: no hay bytes suficientes para validarlo.")
                 }

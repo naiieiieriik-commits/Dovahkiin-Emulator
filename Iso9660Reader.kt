@@ -214,6 +214,12 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
             readEntryBytes(setup, offset0, 160) else null
         val offset1Preview = if (offset1 != null && offset1 > 0L && offset1 + 96L <= setup.size)
             readEntryBytes(setup, offset1, 96) else null
+        val tableCrcStored = loaderTable?.let { u32(it, 40) }
+        val tableCrcCalculated = loaderTable?.let { crc32(it, 0, 40) }
+        val setup0HeaderCrcStored = offset0Preview?.takeIf { it.size >= 73 }?.let { u32(it, 64) }
+        val setup0HeaderCrcCalculated = offset0Preview?.takeIf { it.size >= 73 }?.let { crc32(it, 68, 5) }
+        val setup0StoredSize = offset0Preview?.takeIf { it.size >= 73 }?.let { u32(it, 68) }
+        val setup0CompressedFlag = offset0Preview?.takeIf { it.size >= 73 }?.get(72)?.toInt()?.and(0xFF)
         return buildString {
             appendLine("DOVAHKIIN EMULATOR - INFORME DE DIAGNOSTICO INNO SETUP")
             appendLine("Generado desde la ISO; no se ejecutó setup.exe ni se modificó el disco.")
@@ -231,7 +237,16 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
                 appendLine("  Version=${u32(loaderTable, 12)} TotalSize=${u32(loaderTable, 16)} OffsetEXE=${u32(loaderTable, 20)}")
                 appendLine("  UncompressedSizeEXE=${u32(loaderTable, 24)} CRCEXE=0x${u32(loaderTable, 28).toString(16)}")
                 appendLine("  Offset0=${u32(loaderTable, 32)} Offset1=${u32(loaderTable, 36)} TableCRC=0x${u32(loaderTable, 40).toString(16)}")
-                appendLine("  CRC de tabla todavía no validado.")
+                appendLine("  CRC tabla calculado: ${tableCrcCalculated?.let { "0x" + it.toString(16) } ?: "no disponible"}")
+                appendLine("  Validación CRC tabla: ${if (tableCrcStored != null && tableCrcCalculated == tableCrcStored) "CORRECTA" else "NO VALIDADA / NO COINCIDE"}")
+                appendLine("  Offset1=0: ${if (u32(loaderTable, 36) == 0L) "datos de setup-1 en slices externos" else "datos setup-1 incrustados"}")
+                if (setup0HeaderCrcStored != null && setup0HeaderCrcCalculated != null) {
+                    appendLine("  setup-0 bloque inicial: StoredSize=${setup0StoredSize} CompressedFlag=${setup0CompressedFlag}")
+                    appendLine("  CRC cabecera bloque setup-0 almacenado=0x${setup0HeaderCrcStored.toString(16)} calculado=0x${setup0HeaderCrcCalculated.toString(16)}")
+                    appendLine("  Validación CRC cabecera setup-0: ${if (setup0HeaderCrcStored == setup0HeaderCrcCalculated) "CORRECTA" else "NO COINCIDE"}")
+                } else {
+                    appendLine("  CRC cabecera bloque setup-0: no hay bytes suficientes para validarlo.")
+                }
                 if (offset0Preview != null) {
                     appendLine("  Offset0 primeros 160 bytes HEX: ${offset0Preview.joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }}")
                     appendLine("  Offset0 ASCII: ${offset0Preview.map { val v = it.toInt() and 0xFF; if (v in 32..126) v.toChar() else '.' }.joinToString("")}")
@@ -275,8 +290,20 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
             appendLine("La firma idska32 identifica el tipo de slice, no el algoritmo de compresión.")
             appendLine("Inno Setup 5.5.0 define Stored, Zip, Bzip, LZMA y LZMA2; el codec real se determina leyendo el metadato de compresión de cada bloque.")
             appendLine("Los marcadores zlb señalan bloques/chunks, pero no identifican por sí solos el codec.")
-            appendLine("Para cerrar el formato se deben validar el índice/headers de setup.exe, offsets y metadatos de compresión contra estos bytes reales.")
+            appendLine("La validación CRC de la tabla SetupLdr y de la primera cabecera comprimida de setup-0 se calcula sobre los bytes leídos.")
+            appendLine("El flag Compressed de setup-0 describe su bloque de metadatos; no revela por sí solo el codec de los archivos de setup-1.")
+            appendLine("El método de compresión de los archivos se obtiene del campo CompressMethod dentro del TSetupHeader descomprimido.")
+            appendLine("Siguiente paso: validar/descomprimir setup-0 por streaming, interpretar TSetupHeader y localizar el índice de archivos y los bloques setup-1.")
         }
+    }
+
+    /** CRC-32/ISO-HDLC for bounded Inno metadata validation. */
+    private fun crc32(bytes: ByteArray, offset: Int, length: Int): Long {
+        if (offset < 0 || length < 0 || offset + length < offset || offset + length > bytes.size)
+            throw IllegalArgumentException("Rango CRC fuera de los límites.")
+        val crc = java.util.zip.CRC32()
+        crc.update(bytes, offset, length)
+        return crc.value
     }
 
     private fun indexOf(data: ByteArray, pattern: ByteArray): Int {

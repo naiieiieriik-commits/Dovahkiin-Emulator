@@ -97,11 +97,17 @@ internal object GameManifestCodec {
             .put("emulatorVersion", manifest.emulatorVersion)
             .put("createdUtc", manifest.createdUtc)
         val files = JSONArray()
+        val seenPaths = HashSet<String>()
+        require(manifest.files.size <= 50000) { "El manifiesto supera el límite de 50,000 archivos." }
         manifest.files.forEach { file ->
             val path = ExtractionSafety.validateRelativePath(file.relativePath)
-            require(file.size >= 0L && file.sha256.matches(Regex("(?i)^[0-9a-f]{64}$")))
+            require(seenPaths.add(path.lowercase(Locale.ROOT))) { "Ruta duplicada en el manifiesto: $path" }
+            require(file.size >= 0L && file.sha256.matches(Regex("(?i)^[0-9a-f]{64}$"))) {
+                "Tamaño o SHA-256 inválido en el manifiesto: $path"
+            }
             files.put(JSONObject().put("path", path).put("size", file.size).put("sha256", file.sha256.lowercase(Locale.ROOT)))
         }
+        require(seenPaths.contains(exePath.lowercase(Locale.ROOT))) { "El EXE no está incluido en la lista de archivos del manifiesto." }
         json.put("files", files)
         return json.toString(2)
     }
@@ -173,18 +179,29 @@ internal object GameManifestCodec {
         val exe = json.getJSONObject("executable")
         val filesJson = json.optJSONArray("files") ?: JSONArray()
         val files = ArrayList<ManifestFile>(filesJson.length())
+        require(filesJson.length() <= 50000) { "El manifiesto supera el límite de 50,000 archivos." }
+        val seenPaths = HashSet<String>()
         for (i in 0 until filesJson.length()) {
             val item = filesJson.getJSONObject(i)
-            files.add(ManifestFile(
-                ExtractionSafety.validateRelativePath(item.getString("path")),
-                item.getLong("size"), item.getString("sha256")
-            ))
+            val filePath = ExtractionSafety.validateRelativePath(item.getString("path"))
+            val fileSize = item.getLong("size")
+            val fileHash = item.getString("sha256")
+            require(seenPaths.add(filePath.lowercase(Locale.ROOT))) { "Ruta duplicada en el manifiesto: $filePath" }
+            require(fileSize >= 0L && fileHash.matches(Regex("(?i)^[0-9a-f]{64}$"))) {
+                "Tamaño o SHA-256 inválido en el manifiesto: $filePath"
+            }
+            files.add(ManifestFile(filePath, fileSize, fileHash.lowercase(Locale.ROOT)))
         }
         val path = ExtractionSafety.validateRelativePath(exe.getString("path"))
         val hash = exe.getString("sha256")
         require(hash.matches(Regex("(?i)^[0-9a-f]{64}$"))) { "SHA-256 del manifiesto inválido." }
         require(exe.getLong("size") > 0L) { "Tamaño de EXE inválido en manifiesto." }
         require(exe.getString("architecture") == "PE32 x86-32") { "Arquitectura del manifiesto no compatible." }
+        require(seenPaths.contains(path.lowercase(Locale.ROOT))) { "El EXE no está incluido en la lista de archivos del manifiesto." }
+        val listedExe = files.single { it.relativePath.equals(path, true) }
+        require(listedExe.size == exe.getLong("size") && listedExe.sha256.equals(hash, true)) {
+            "Los datos del EXE no coinciden entre el índice y el encabezado del manifiesto."
+        }
         return GameManifest(
             json.getString("gameName"), json.getString("installerFamily"), path,
             exe.getLong("size"), hash.lowercase(Locale.ROOT), exe.getString("architecture"),

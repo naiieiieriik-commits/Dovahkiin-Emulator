@@ -72,7 +72,8 @@ internal class InnoVirtualGameStore(
                     val location = parsed.locations.getOrNull(record.locationEntry.toInt()) ?: continue
                     validLocations++
                     if (location.originalSize !in 0L..(512L * 1024L * 1024L)) continue
-                    val path = appRelativePath(record) ?: run {
+                    val path = appRelativePath(record)
+                    if (path == null) {
                         if (samples.size < 8) samples.add("destDir='${record.destination}' destName='${record.destinationName}' source='${record.source}'")
                         continue
                     }
@@ -153,24 +154,26 @@ internal class InnoVirtualGameStore(
     }
 
     private fun appRelativePath(record: Iso9660Reader.InnoFileRecord): String? {
-        // Inno stores DestDir and DestName separately. Combine them so files
-        // installed directly into {app} (including Oblivion.exe) are indexed.
-        val destinationDir = record.destination.replace('\\', '/').trimEnd('/')
-        val sourceName = record.destinationName.takeIf { it.isNotBlank() }
-            ?: record.source.replace('\\', '/').substringAfterLast('/')
-        if (sourceName.isBlank() || sourceName.contains('*') || sourceName.contains('?')) return null
+        // Inno records DestDir and DestName separately, but installers may
+        // encode the {app} macro in either field. Normalize both layouts.
+        val dir = record.destination.replace('\\\\', '/').trim()
+        val name = record.destinationName.replace('\\\\', '/').trim()
+        val sourceFallback = record.source.replace('\\\\', '/').substringAfterLast('/').trim()
+        val fileName = (name.takeIf { it.isNotBlank() } ?: sourceFallback).trim('/')
+        if (fileName.isBlank() || fileName.contains('*') || fileName.contains('?')) return null
+        if (dir.startsWith("{tmp}", true) || fileName.startsWith("{tmp}", true)) return null
         val raw = when {
-            destinationDir.equals("{app}", true) -> sourceName
-            destinationDir.startsWith("{app}/", true) -> destinationDir.substring(6) + "/" + sourceName
-            destinationDir.startsWith("{tmp}", true) -> return null
-            destinationDir.contains('{') || destinationDir.contains('}') -> return null
-            destinationDir.isBlank() -> sourceName
-            else -> destinationDir + "/" + sourceName
-        }.replace('\\', '/')
+            dir.equals("{app}", true) -> fileName
+            dir.startsWith("{app}/", true) -> dir.substring(6).trim('/') + "/" + fileName
+            dir.contains("{app}/", true) -> dir.substringAfter("{app}/", "").trim('/') + "/" + fileName
+            fileName.startsWith("{app}/", true) -> fileName.substring(6)
+            dir.isBlank() -> fileName
+            dir.contains('{') || dir.contains('}') || fileName.contains('{') || fileName.contains('}') -> return null
+            else -> dir.trim('/') + "/" + fileName
+        }.replace(Regex("/+/"), "/").trim('/')
         if (raw.isBlank()) return null
         return runCatching { ExtractionSafety.validateRelativePath(raw) }.getOrNull()
     }
-
     private fun materialize(item: VirtualFile): File {
         val root = File(cacheRoot, "files")
         val target = File(root, item.path).canonicalFile

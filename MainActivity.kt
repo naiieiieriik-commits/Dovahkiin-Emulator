@@ -534,30 +534,54 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                 report.text = "No hay un ISO seleccionado."
                 return
             }
-            report.text = "Leyendo el índice Inno, localizando Oblivion.exe y extrayendo el chunk con verificación SHA-1..."
+            report.text = "Leyendo el índice Inno, extrayendo Oblivion.exe, verificando SHA-1 y validando PE32..."
             Thread {
                 var temporary: java.io.File? = null
                 val output = try {
-                    val result = Iso9660Reader(contentResolver, isoUri).use { reader ->
+                    val extraction = Iso9660Reader(contentResolver, isoUri).use { reader ->
                         val entries = reader.scan()
                         val setup = entries.firstOrNull { !it.isDirectory && it.path.substringAfterLast('/').equals("setup.exe", true) }
                             ?: throw IllegalStateException("No se encontró setup.exe.")
                         val metadata = reader.inspectInno550Metadata(setup)
                         val candidates = metadata.files.filter { file ->
                             file.fileType == 0 &&
-                                (file.source.contains("Oblivion.exe", true) || file.destination.contains("Oblivion.exe", true))
+                                (file.source.substringAfterLast('\\').equals("Oblivion.exe", true) ||
+                                 file.destination.substringAfterLast('\\').equals("Oblivion.exe", true))
                         }
                         if (candidates.size != 1) throw IllegalStateException(
                             "Se esperaba un único registro Oblivion.exe y se encontraron ${candidates.size}. Consulta el informe Inno."
                         )
-                        temporary = java.io.File.createTempFile("dovahkiin-oblivion-", ".exe", cacheDir)
-                        val extraction = java.io.FileOutputStream(temporary!!).use { stream ->
+                        val tempFile = java.io.File.createTempFile("dovahkiin-oblivion-", ".exe", cacheDir)
+                        temporary = tempFile
+                        val chunkResult = java.io.FileOutputStream(tempFile).use { stream ->
                             reader.extractInno550File(entries, metadata, candidates.single(), stream)
                         }
+                        val peResult = GameManifestCodec.verifyPe32File(tempFile)
+                        val gameDir = java.io.File(filesDir, "games/oblivion")
+                        if (!gameDir.exists() && !gameDir.mkdirs()) throw IllegalStateException("No se pudo crear la carpeta interna del juego.")
+                        val internalExe = java.io.File(gameDir, "Oblivion.exe")
+                        java.io.FileInputStream(tempFile).use { input ->
+                            java.io.FileOutputStream(internalExe).use { out ->
+                                val buffer = ByteArray(1024 * 1024)
+                                while (true) {
+                                    val n = input.read(buffer)
+                                    if (n < 0) break
+                                    if (n > 0) out.write(buffer, 0, n)
+                                }
+                                out.fd.sync()
+                            }
+                        }
+                        val manifest = GameManifestCodec.manifestForExtractedFile(
+                            "The Elder Scrolls IV: Oblivion", "INNO_SETUP",
+                            "games/oblivion/Oblivion.exe", internalExe, "8.13"
+                        )
+                        val manifestJson = GameManifestCodec.encode(manifest)
+                        val manifestFile = java.io.File(gameDir, "game-manifest.json")
+                        manifestFile.writeText(manifestJson, Charsets.UTF_8)
                         val destination = contentResolver.openOutputStream(uri, "w")
                             ?: throw IllegalStateException("Android no permitió escribir el EXE de destino.")
                         destination.use { out ->
-                            java.io.FileInputStream(temporary!!).use { input ->
+                            java.io.FileInputStream(internalExe).use { input ->
                                 val buffer = ByteArray(1024 * 1024)
                                 while (true) {
                                     val n = input.read(buffer)
@@ -566,11 +590,11 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                                 }
                             }
                         }
-                        extraction
+                        "$chunkResult\n$peResult\nSHA-256: ${manifest.executableSha256}\nManifiesto: ${manifestFile.absolutePath}\nTamaño: ${manifest.executableSize} bytes"
                     }
-                    result + "\n\nEl ejecutable se guardó en la ubicación elegida. Aún falta analizar sus DLL y preparar su arranque en el núcleo x86-32."
+                    extraction + "\n\nCopia guardada en el almacenamiento elegido y en el directorio interno del emulador. El siguiente bloque conectará este manifiesto con el cargador PE32; todavía no significa que Oblivion ya arranque."
                 } catch (e: Exception) {
-                    "No se pudo extraer Oblivion.exe: ${e.message ?: "error desconocido"}"
+                    "No se pudo extraer/validar Oblivion.exe: ${e.message ?: "error desconocido"}"
                 } finally {
                     try { temporary?.delete() } catch (_: Exception) {}
                 }

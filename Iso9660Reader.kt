@@ -567,7 +567,7 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         require(metadata.offset1 == 0L) { "Este instalador usa datos embebidos en setup.exe; el extractor externo aún no acepta ese modo." }
         require(file.fileType == 0) { "El registro seleccionado no es un archivo normal del juego." }
         require(file.locationEntry != 0xFFFFFFFFL) { "El archivo no tiene datos compilados dentro del instalador." }
-        require(file.locationEntry in metadata.locations.indices.map { it.toLong() }) { "LocationEntry fuera del índice." }
+        require(file.locationEntry >= 0L && file.locationEntry < metadata.locations.size.toLong()) { "LocationEntry fuera del índice." }
         val location = metadata.locations[file.locationEntry.toInt()]
         require(location.originalSize in 1L..maximumFileBytes) { "Tamaño del archivo fuera del límite seguro: ${location.originalSize}." }
         require(location.chunkSuboffset >= 0L && location.chunkSuboffset <= 1024L * 1024L * 1024L) { "Desplazamiento del archivo fuera del límite seguro." }
@@ -642,6 +642,13 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         slices: Map<Int, Entry>, first: Int, last: Int, startOffset: Long, length: Long
     ): InputStream {
         require(first in 0..last && startOffset >= 12L && length >= 0L)
+        val firstEntry = slices[first] ?: throw java.io.EOFException("No está disponible setup-${first + 1}.bin.")
+        require(startOffset < firstEntry.size) {
+            "El desplazamiento inicial del chunk queda fuera de setup-${first + 1}.bin."
+        }
+        require((first..last).all { index -> slices.containsKey(index) }) {
+            "Falta uno de los slices declarados para el chunk."
+        }
         return object : InputStream() {
             private var current = first
             private var position = startOffset

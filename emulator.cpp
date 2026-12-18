@@ -1968,9 +1968,10 @@ Java_com_dovahkiin_emulator_MainActivity_nativeTryRunGame(JNIEnv* env,jobject th
   out<<"DllMain ejecutados: "<<dll_attach_calls<<"\n";
   out<<"Instrucciones x86 ejecutadas en entrypoint: "<<executed<<"\n";
   out<<"EIP final: 0x"<<std::hex<<cpu.eip<<std::dec<<" · EAX=0x"<<std::hex<<cpu.r[EAX]<<std::dec<<"\n";
-  if(cpu.eip==return_trap+1u) out<<"RESULTADO: el entrypoint regresó al cargador huésped.\n";
-  else out<<"RESULTADO: el proceso terminó mediante ExitProcess/HLT (código "<<cpu.exit_code<<").\n";
-  out<<"LIMITACIONES ACTIVAS: no hay callbacks TLS, registro completo Win32, ventanas reales ni backend Direct3D 9 funcional. Este hito ejecuta el proceso x86 aislado; no confirma que el juego ya sea jugable.";
+  if(cpu.exit_requested) out<<"RESULTADO: el proceso terminó mediante ExitProcess (código "<<cpu.exit_code<<").\\n";
+  else if(cpu.eip==return_trap+1u) out<<"RESULTADO: el entrypoint regresó al cargador huésped.\\n";
+  else out<<"RESULTADO: el proceso se detuvo fuera del centinela.\\n";
+  out<<"LIMITACIONES ACTIVAS: todavía faltan APIs Win32 específicas, ventana gráfica y backend Direct3D 9 completo; este intento identifica el primer bloqueo real sin fingir compatibilidad."; no confirma que el juego ya sea jugable.";
   return env->NewStringUTF(out.str().c_str());
  } catch(const std::exception& e) {
   return env->NewStringUTF((std::string("INICIO WIN32 x86-32 NO COMPLETADO\n")+e.what()).c_str());

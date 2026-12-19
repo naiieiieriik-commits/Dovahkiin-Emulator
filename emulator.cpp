@@ -33,7 +33,15 @@ static std::atomic<uint8_t> g_virtual_keys[256]{};
 static std::atomic<int32_t> g_virtual_mouse_x{0};
 static std::atomic<int32_t> g_virtual_mouse_y{0};
 
-struct Cpu { JNIEnv* jni_env=nullptr; jobject activity=nullptr; uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false,df=false, halted=false,exit_requested=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; std::vector<d3d9abi::GuestComMethodBinding> com_method_bindings; uint32_t next_com_thunk=0x7FFD0000u; pe32::ModuleLoader* module_loader=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,virtual_time_ms=0,qpc_reads=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_set<std::string> virtual_directories; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,GuestSyncObject> sync_handles; std::unordered_map<uint32_t,GuestFindHandle> find_handles; std::unordered_map<uint32_t,std::string> registry_handles; std::unordered_set<uint32_t> token_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<uint32_t,uint32_t> d3d9_device_fvf; std::unordered_map<std::string,uint32_t> loaded_modules; std::unordered_map<uint32_t,uint32_t> module_refcounts; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game",dll_directory; uint32_t search_path_mode=1u,dep_policy_flags=0u,next_redirection_cookie=0xD0A70002u; std::vector<uint32_t> wow64_redirection_cookies; uint32_t module_base=0x400000u; uint32_t process_command_line_a=0,process_command_line_w=0,process_environment_a=0,process_environment_w=0; bool process_data_ready=false; uint32_t fs_base=0,gs_base=0,segment_override=0; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
+struct Cpu { JNIEnv* jni_env=nullptr; jobject activity=nullptr; uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false,df=false, halted=false,exit_requested=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; std::vector<d3d9abi::GuestComMethodBinding> com_method_bindings; uint32_t next_com_thunk=0x7FFD0000u; pe32::ModuleLoader* module_loader=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,virtual_time_ms=0,qpc_reads=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_set<std::string> virtual_directories; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,GuestSyncObject> sync_handles; std::unordered_map<uint32_t,GuestFindHandle> find_handles; std::unordered_map<uint32_t,std::string> registry_handles; std::unordered_set<uint32_t> token_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<uint32_t,uint32_t> d3d9_device_fvf; std::unordered_map<std::string,uint32_t> loaded_modules; std::unordered_map<uint32_t,uint32_t> module_refcounts; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game",dll_directory; uint32_t search_path_mode=1u,dep_policy_flags=0u,next_redirection_cookie=0xD0A70002u; std::vector<uint32_t> wow64_redirection_cookies; uint32_t module_base=0x400000u; uint32_t process_command_line_a=0,process_command_line_w=0,process_environment_a=0,process_environment_w=0; bool process_data_ready=false; double x87[8]{}; uint8_t x87_top=0; uint16_t x87_control=0x037Fu,x87_status=0; uint32_t fs_base=0,gs_base=0,segment_override=0; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
+static double x87_st(const Cpu& c,unsigned i){return c.x87[(c.x87_top+i)&7u];}
+static void x87_set(Cpu& c,unsigned i,double v){c.x87[(c.x87_top+i)&7u]=v;}
+static void x87_push(Cpu& c,double v){c.x87_top=uint8_t((c.x87_top-1u)&7u);c.x87[c.x87_top]=v;}
+static void x87_pop(Cpu& c){c.x87_top=uint8_t((c.x87_top+1u)&7u);}
+static double x87_read_float(Cpu& c,uint32_t a){uint32_t bits=read_cpu32(c,a);float v;std::memcpy(&v,&bits,4);return double(v);}
+static double x87_read_double(Cpu& c,uint32_t a){uint64_t bits=uint64_t(read_cpu32(c,a))|(uint64_t(read_cpu32(c,a+4u))<<32u);double v;std::memcpy(&v,&bits,8);return v;}
+static void x87_write_float(Cpu& c,uint32_t a,double value){float v=float(value);uint32_t bits;std::memcpy(&bits,&v,4);write_cpu32(c,a,bits);}
+static void x87_write_double(Cpu& c,uint32_t a,double value){uint64_t bits;std::memcpy(&bits,&value,8);write_cpu32(c,a,uint32_t(bits));write_cpu32(c,a+4u,uint32_t(bits>>32u));}
 static uint8_t f8(Cpu&c){if(c.guest){uint8_t v=c.guest->read8(c.eip);if(c.eip==UINT32_MAX)throw std::runtime_error("EIP desbordado");++c.eip;return v;}if(c.eip>=MEM_SIZE)throw std::runtime_error("EIP fuera de memoria");return c.mem[c.eip++];}
 static uint32_t rd(const std::vector<uint8_t>&m,uint32_t a){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Lectura fuera de memoria");return uint32_t(m[a])|(uint32_t(m[a+1])<<8)|(uint32_t(m[a+2])<<16)|(uint32_t(m[a+3])<<24);}
 static void wr(std::vector<uint8_t>&m,uint32_t a,uint32_t v){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Escritura fuera de memoria");for(int i=0;i<4;i++)m[a+i]=uint8_t(v>>(i*8));}
@@ -1945,6 +1953,41 @@ else if(op==0x70||op==0x71||op==0x72||op==0x73||op==0x74||op==0x75||op==0x7C||op
 else if(op==0xE9){int32_t d=static_cast<int32_t>(f32(c));c.eip=uint32_t(int64_t(c.eip)+d);}
 else if(op==0x90){}
 else if(op==0xF4)c.halted=true;
+else if(op==0x9B){}
+else if(op>=0xD8&&op<=0xDF){
+ uint8_t m=f8(c),mod=m>>6u,g=(m>>3u)&7u,rm=m&7u;
+ if(mod==3u){
+  if(op==0xD9&&g==0u)x87_push(c,x87_st(c,rm));
+  else if(op==0xD9&&g==1u){double a=x87_st(c,0);x87_set(c,0,x87_st(c,rm));x87_set(c,rm,a);}
+  else if(op==0xD8&&(g==0u||g==1u||g==4u||g==5u||g==6u||g==7u)){double a=x87_st(c,0),b=x87_st(c,rm);if(g==0u)a+=b;else if(g==1u)a*=b;else if(g==4u)a-=b;else if(g==5u)a=b-a;else if(g==6u)a/=b;else a=b/a;x87_set(c,0,a);}
+  else if(op==0xDE&&g==0u){double a=x87_st(c,0)+x87_st(c,rm);x87_set(c,rm,a);x87_pop(c);}
+  else if(op==0xDE&&g==1u){double a=x87_st(c,0)*x87_st(c,rm);x87_set(c,rm,a);x87_pop(c);}
+  else if(op==0xDE&&g==4u){double a=x87_st(c,rm)-x87_st(c,0);x87_set(c,rm,a);x87_pop(c);}
+  else if(op==0xDE&&g==5u){double a=x87_st(c,0)-x87_st(c,rm);x87_set(c,rm,a);x87_pop(c);}
+  else if(op==0xDE&&g==6u){double a=x87_st(c,rm)/x87_st(c,0);x87_set(c,rm,a);x87_pop(c);}
+  else if(op==0xDE&&g==7u){double a=x87_st(c,0)/x87_st(c,rm);x87_set(c,rm,a);x87_pop(c);}
+  else if(op==0xD9&&m==0xE8u)x87_push(c,1.0);
+  else if(op==0xD9&&m==0xEEu)x87_push(c,0.0);
+  else if(op==0xDB&&m==0xE2u)c.x87_status=0;
+  else if(op==0xDB&&m==0xE3u){c.x87_top=0;c.x87_status=0;c.x87_control=0x037Fu;for(double& v:c.x87)v=0.0;}
+  else if(op==0xDF&&m==0xE0u)c.r[EAX]=(c.x87_status&0xFFFFu);
+  else throw std::runtime_error("Opcode x87 registro no compatible");
+ }else{
+  const bool wide=(op==0xDC||op==0xDD);
+  Opnd mem=decode(c,m,true,wide?8u:4u);
+  if(mem.reg)throw std::runtime_error("Operando x87 inválido");
+  if(op==0xD9&&g==0u)x87_push(c,x87_read_float(c,mem.addr));
+  else if(op==0xD9&&g==2u)x87_write_float(c,mem.addr,x87_st(c,0));
+  else if(op==0xD9&&g==3u){x87_write_float(c,mem.addr,x87_st(c,0));x87_pop(c);}
+  else if(op==0xDD&&g==0u)x87_push(c,x87_read_double(c,mem.addr));
+  else if(op==0xDD&&g==2u)x87_write_double(c,mem.addr,x87_st(c,0));
+  else if(op==0xDD&&g==3u){x87_write_double(c,mem.addr,x87_st(c,0));x87_pop(c);}
+  else if((op==0xD8||op==0xDC)&&(g==0u||g==1u||g==4u||g==5u||g==6u||g==7u)){
+   double b=wide?x87_read_double(c,mem.addr):x87_read_float(c,mem.addr),a=x87_st(c,0);
+   if(g==0u)a+=b;else if(g==1u)a*=b;else if(g==4u)a-=b;else if(g==5u)a=b-a;else if(g==6u)a/=b;else a=b/a;x87_set(c,0,a);
+  }else throw std::runtime_error("Opcode x87 memoria no compatible");
+ }
+}
 else{std::ostringstream s;s<<"Opcode no compatible: 0x"<<std::hex<<int(op);throw std::runtime_error(s.str());}}
 return n;}
 

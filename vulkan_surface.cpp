@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 #include <mutex>
+#include "d3d9_vk_bridge.h"
 
 namespace {
 struct VulkanPresenter {
@@ -71,6 +72,7 @@ struct VulkanPresenter {
         commands.clear();
     }
     void cleanup() {
+        d3d9vk::set_presenter_ready(false);
         cleanupSwapchain();
         if (device) {
             // Initialization can fail halfway through loading device functions or
@@ -218,7 +220,9 @@ struct VulkanPresenter {
         if(resetCommand(commands[index],0)!=VK_SUCCESS) return "Vulkan: reset command falló";
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; bi.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         if(beginCommand(commands[index],&bi)!=VK_SUCCESS) return "Vulkan: begin command falló";
-        VkClearValue clear{}; clear.color={{0.025f,0.07f,0.13f,1.f}};
+        const uint32_t argb=d3d9vk::current_clear();
+        VkClearValue clear{};
+        clear.color={{float((argb>>16)&0xFFu)/255.f,float((argb>>8)&0xFFu)/255.f,float(argb&0xFFu)/255.f,float((argb>>24)&0xFFu)/255.f}};
         VkRenderPassBeginInfo ri{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO}; ri.renderPass=renderPass; ri.framebuffer=framebuffers[index]; ri.renderArea={{0,0},extent}; ri.clearValueCount=1; ri.pClearValues=&clear;
         cmdBeginRenderPass(commands[index],&ri,VK_SUBPASS_CONTENTS_INLINE); cmdEndRenderPass(commands[index]);
         if(endCommand(commands[index])!=VK_SUCCESS) return "Vulkan: end command falló";
@@ -247,6 +251,7 @@ Java_com_dovahkiin_emulator_VulkanSurfaceView_nativeInitVulkan(JNIEnv* env,jobje
         std::string message="Vulkan Android: ERROR · "+presenter.error;
         presenter.cleanup(); return env->NewStringUTF(message.c_str());
     }
+    d3d9vk::set_presenter_ready(true);
     VkPhysicalDeviceProperties props{}; auto getProps=presenter.inst<PFN_vkGetPhysicalDeviceProperties>("vkGetPhysicalDeviceProperties"); if(getProps) getProps(presenter.physical,&props);
     std::string message="VULKAN_PRESENT_READY · Presentación Vulkan REAL activa\nGPU: "+std::string(props.deviceName)+"\nSwapchain: "+std::to_string(presenter.extent.width)+" × "+std::to_string(presenter.extent.height)+"\nRender pass y presentación FIFO operativos.";
     return env->NewStringUTF(message.c_str());

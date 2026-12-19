@@ -171,7 +171,20 @@ constexpr uint32_t vtable_entry_address(uint32_t vtable_guest_address,
 }
 
 inline bool self_test() {
-    return sizeof(PresentParameters32) == 56u &&
+    uint32_t d3d9_entries[static_cast<uint32_t>(IDirect3D9Slot::Count)]{};
+    uint32_t device_entries[static_cast<uint32_t>(IDirect3DDevice9Slot::Count)]{};
+    const bool d3d9_table_ok =
+        initialize_guest_vtable(d3d9_entries, 17u, 0x20000000u) &&
+        d3d9_entries[0] == 0x20000000u &&
+        d3d9_entries[16] == guest_method_address(0x20000000u, 16u);
+    const bool device_table_ok =
+        initialize_guest_vtable(device_entries, 119u, 0x21000000u) &&
+        device_entries[0] == 0x21000000u &&
+        device_entries[118] == guest_method_address(0x21000000u, 118u);
+    const bool rejects_overflow =
+        !initialize_guest_vtable(d3d9_entries, 17u, 0xFFFFFFF0u);
+    return d3d9_table_ok && device_table_ok && rejects_overflow &&
+           sizeof(PresentParameters32) == 56u &&
            offsetof(PresentParameters32, device_window) == 28u &&
            offsetof(PresentParameters32, presentation_interval) == 52u &&
            sizeof(Viewport9_32) == 24u && sizeof(Rect32) == 16u &&

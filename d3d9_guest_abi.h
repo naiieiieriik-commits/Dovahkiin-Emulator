@@ -236,7 +236,9 @@ inline bool self_test() {
     }();
     const bool rejects_overflow =
         !initialize_guest_vtable(d3d9_entries, 17u, 0xFFFFFFF0u);
-    return d3d9_table_ok && device_table_ok && resolves_create_device &&\n           resolves_present && rejects_unknown_method && rejects_invalid_slot &&\n           rejects_overflow &&
+    return d3d9_table_ok && device_table_ok && resolves_create_device &&
+           resolves_present && rejects_unknown_method && rejects_invalid_slot &&
+           rejects_overflow &&
            sizeof(PresentParameters32) == 56u &&
            offsetof(PresentParameters32, device_window) == 28u &&
            offsetof(PresentParameters32, presentation_interval) == 52u &&

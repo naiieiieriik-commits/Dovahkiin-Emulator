@@ -1537,6 +1537,17 @@ static bool dispatch_com_method(Cpu& c) {
             c.r[ESP] += 8u;
             return true;
         }
+        if (slot == 16u) { // CreateDevice: fail safely until a real D3D9 device backend exists.
+            if (c.r[ESP] > c.stack_high - 28u)
+                throw std::runtime_error("COM CreateDevice: argumentos fuera de pila");
+            const uint32_t output = read_cpu32(c, c.r[ESP] + 24u);
+            if (!output)
+                throw std::runtime_error("COM CreateDevice: salida nula");
+            write_cpu32(c, output, 0u);
+            c.r[EAX] = 0x8876086Au; // D3DERR_NOTAVAILABLE; no fake device is exposed.
+            c.r[ESP] += 28u;
+            return true;
+        }
     }
     throw std::runtime_error(
         "COM D3D9: método gráfico todavía no implementado (slot " +
@@ -1626,6 +1637,19 @@ static bool guest_com_dispatch_self_test() {
         cpu.eip = thunk + 6u * 16u;
         if (!dispatch_com_method(cpu) || cpu.eip != 0x401010u ||
             cpu.r[EAX] != 0u || cpu.r[ESP] != stack + 0x40u) return false;
+
+        // CreateDevice must not leak a fake device while no graphics backend
+        // is connected; it clears the output pointer and returns NOTAVAILABLE.
+        memory.write32(stack + 0x40u, 0x401012u);
+        memory.write32(stack + 0x44u, object);
+        for (uint32_t i = 0; i < 5u; ++i) memory.write32(stack + 0x48u + i * 4u, 0u);
+        memory.write32(stack + 0x5Cu, stack + 0x70u);
+        memory.write32(stack + 0x70u, 0xFFFFFFFFu);
+        cpu.r[ESP] = stack + 0x40u;
+        cpu.eip = thunk + 16u * d3d9abi::kGuestComMethodStride;
+        if (!dispatch_com_method(cpu) || cpu.eip != 0x401012u ||
+            cpu.r[EAX] != 0x8876086Au || cpu.r[ESP] != stack + 0x60u ||
+            memory.read32(stack + 0x70u) != 0u) return false;
 
         // Release returns the remaining reference count and balances AddRef.
         memory.write32(stack + 0x50u, 0x401014u);

@@ -49,6 +49,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y glslang-tools
+          # Use a Google-hosted Maven Central mirror to avoid transient HTTP 429 throttling.
+          find "$PROJECT_DIR" -name "*.gradle.kts" -type f -exec sed -i 's/mavenCentral()/maven { url = uri("https:\/\/maven-central.storage-download.googleapis.com\/maven2") }/g' {} +
           APP_DIR="$(find "$PROJECT_DIR" -path '*/app/build.gradle.kts' -print -quit | xargs dirname)"
           test -n "$APP_DIR"
           mkdir -p "$APP_DIR/src/main/cpp"

@@ -1393,6 +1393,44 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
 }
 static bool condition(const Cpu&c,uint8_t cc){switch(cc&15){case 0:return c.of;case 1:return !c.of;case 2:return c.cf;case 3:return !c.cf;case 4:return c.zf;case 5:return !c.zf;case 6:return c.cf||c.zf;case 7:return !c.cf&&!c.zf;case 8:return c.sf;case 9:return !c.sf;case 10:return c.pf;case 11:return !c.pf;case 12:return c.sf!=c.of;case 13:return c.sf==c.of;case 14:return c.zf||(c.sf!=c.of);default:return !c.zf&&(c.sf==c.of);}}
 static uint16_t read16_cpu(Cpu&c,Opnd o){if(o.reg)return uint16_t(c.r[o.index]);uint8_t lo=c.guest?c.guest->read8(o.addr):c.mem.at(o.addr);uint32_t a=o.addr+1;uint8_t hi=c.guest?c.guest->read8(a):c.mem.at(a);return uint16_t(lo|(uint16_t(hi)<<8));}
+// Registers a COM object's guest vtable and its per-slot interpreter thunks.
+// The caller must map the object and vtable storage before registration.
+static void register_guest_com_interface(
+        Cpu& c, uint32_t object_address, uint32_t vtable_address,
+        uint32_t first_thunk_address, d3d9abi::GuestComInterface interface_id) {
+    if (!c.guest || !object_address || object_address > UINT32_MAX - 4u ||
+        !vtable_address || !first_thunk_address)
+        throw std::runtime_error("COM: direcciones de objeto/vtable inválidas");
+    const uint32_t count =
+        interface_id == d3d9abi::GuestComInterface::Direct3D9 ? 17u :
+        interface_id == d3d9abi::GuestComInterface::Direct3DDevice9 ? 119u : 0u;
+    if (!count) throw std::runtime_error("COM: interfaz huésped desconocida");
+    std::vector<uint32_t> entries(count);
+    if (!d3d9abi::initialize_guest_vtable(
+            entries.data(), count, first_thunk_address))
+        throw std::runtime_error("COM: direcciones de thunk desbordadas");
+
+    // Validate the complete writable ranges before changing the object.
+    (void)c.guest->read32(object_address);
+    (void)c.guest->read32(object_address + 4u);
+    (void)c.guest->read32(vtable_address + (count - 1u) * 4u);
+    for (uint32_t i = 0; i < count; ++i) {
+        const d3d9abi::GuestComMethodBinding binding{
+            entries[i], object_address, interface_id, uint16_t(i)};
+        for (const auto& existing : c.com_method_bindings) {
+            if (existing.entry_address == binding.entry_address)
+                throw std::runtime_error("COM: dirección de thunk duplicada");
+        }
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+        c.guest->write32(vtable_address + i * 4u, entries[i]);
+        c.com_method_bindings.push_back({
+            entries[i], object_address, interface_id, uint16_t(i)});
+    }
+    c.guest->write32(object_address, vtable_address);
+    c.guest->write32(object_address + 4u, 1u);
+}
+
 // Dispatches guest x86 COM thunks. Only IUnknown is implemented at this
 // stage; graphics methods fail explicitly instead of pretending to render.
 static bool dispatch_com_method(Cpu& c) {

@@ -30,7 +30,7 @@ static std::atomic<uint8_t> g_virtual_keys[256]{};
 static std::atomic<int32_t> g_virtual_mouse_x{0};
 static std::atomic<int32_t> g_virtual_mouse_y{0};
 
-struct Cpu { JNIEnv* jni_env=nullptr; jobject activity=nullptr; uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false,df=false, halted=false,exit_requested=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; pe32::ModuleLoader* module_loader=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,virtual_time_ms=0,qpc_reads=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_set<std::string> virtual_directories; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,GuestSyncObject> sync_handles; std::unordered_map<uint32_t,GuestFindHandle> find_handles; std::unordered_map<uint32_t,std::string> registry_handles; std::unordered_set<uint32_t> token_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<std::string,uint32_t> loaded_modules; std::unordered_map<uint32_t,uint32_t> module_refcounts; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game",dll_directory; uint32_t search_path_mode=1u,dep_policy_flags=0u,next_redirection_cookie=0xD0A70002u; std::vector<uint32_t> wow64_redirection_cookies; uint32_t module_base=0x400000u; uint32_t process_command_line_a=0,process_command_line_w=0,process_environment_a=0,process_environment_w=0; bool process_data_ready=false; uint32_t fs_base=0,gs_base=0,segment_override=0; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
+struct Cpu { JNIEnv* jni_env=nullptr; jobject activity=nullptr; uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false,df=false, halted=false,exit_requested=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; std::vector<d3d9abi::GuestComMethodBinding> com_method_bindings; pe32::ModuleLoader* module_loader=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,virtual_time_ms=0,qpc_reads=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_set<std::string> virtual_directories; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,GuestSyncObject> sync_handles; std::unordered_map<uint32_t,GuestFindHandle> find_handles; std::unordered_map<uint32_t,std::string> registry_handles; std::unordered_set<uint32_t> token_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<std::string,uint32_t> loaded_modules; std::unordered_map<uint32_t,uint32_t> module_refcounts; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game",dll_directory; uint32_t search_path_mode=1u,dep_policy_flags=0u,next_redirection_cookie=0xD0A70002u; std::vector<uint32_t> wow64_redirection_cookies; uint32_t module_base=0x400000u; uint32_t process_command_line_a=0,process_command_line_w=0,process_environment_a=0,process_environment_w=0; bool process_data_ready=false; uint32_t fs_base=0,gs_base=0,segment_override=0; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
 static uint8_t f8(Cpu&c){if(c.guest){uint8_t v=c.guest->read8(c.eip);if(c.eip==UINT32_MAX)throw std::runtime_error("EIP desbordado");++c.eip;return v;}if(c.eip>=MEM_SIZE)throw std::runtime_error("EIP fuera de memoria");return c.mem[c.eip++];}
 static uint32_t rd(const std::vector<uint8_t>&m,uint32_t a){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Lectura fuera de memoria");return uint32_t(m[a])|(uint32_t(m[a+1])<<8)|(uint32_t(m[a+2])<<16)|(uint32_t(m[a+3])<<24);}
 static void wr(std::vector<uint8_t>&m,uint32_t a,uint32_t v){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Escritura fuera de memoria");for(int i=0;i<4;i++)m[a+i]=uint8_t(v>>(i*8));}
@@ -1393,7 +1393,63 @@ case pe32::ApiId::GetSystemInfo:case pe32::ApiId::GetNativeSystemInfo:{uint32_t 
 }
 static bool condition(const Cpu&c,uint8_t cc){switch(cc&15){case 0:return c.of;case 1:return !c.of;case 2:return c.cf;case 3:return !c.cf;case 4:return c.zf;case 5:return !c.zf;case 6:return c.cf||c.zf;case 7:return !c.cf&&!c.zf;case 8:return c.sf;case 9:return !c.sf;case 10:return c.pf;case 11:return !c.pf;case 12:return c.sf!=c.of;case 13:return c.sf==c.of;case 14:return c.zf||(c.sf!=c.of);default:return !c.zf&&(c.sf==c.of);}}
 static uint16_t read16_cpu(Cpu&c,Opnd o){if(o.reg)return uint16_t(c.r[o.index]);uint8_t lo=c.guest?c.guest->read8(o.addr):c.mem.at(o.addr);uint32_t a=o.addr+1;uint8_t hi=c.guest?c.guest->read8(a):c.mem.at(a);return uint16_t(lo|(uint16_t(hi)<<8));}
-static uint32_t run(Cpu&c,uint32_t limit){uint32_t n=0;while(!c.halted){if(++n>limit)throw std::runtime_error("Límite de instrucciones alcanzado");if(dispatch_api(c))continue;uint8_t op=f8(c);bool repeat=false,repeat_equal=false;c.segment_override=0;while(op==0xF2||op==0xF3||op==0x64||op==0x65){if(op==0x64)c.segment_override=c.fs_base;else if(op==0x65)c.segment_override=c.gs_base;else{repeat=true;repeat_equal=(op==0xF3);}op=f8(c);}
+// Dispatches guest x86 COM thunks. Only IUnknown is implemented at this
+// stage; graphics methods fail explicitly instead of pretending to render.
+static bool dispatch_com_method(Cpu& c) {
+    if (!c.guest || c.com_method_bindings.empty()) return false;
+    d3d9abi::GuestComMethodBinding binding{};
+    if (!d3d9abi::resolve_guest_com_method(
+            c.com_method_bindings.data(),
+            uint32_t(c.com_method_bindings.size()), c.eip, &binding))
+        return false;
+
+    const uint32_t return_address = pop(c);
+    (void)return_address;
+    if (c.r[ESP] < c.stack_low || c.r[ESP] > c.stack_high - 4u)
+        throw std::runtime_error("COM: pila huésped fuera de límites");
+    const uint32_t this_pointer = read_cpu32(c, c.r[ESP]);
+    if (this_pointer != binding.object_address)
+        throw std::runtime_error("COM: puntero this no coincide con el objeto registrado");
+    const uint32_t vtable = c.guest->read32(this_pointer);
+    const uint32_t references = c.guest->read32(this_pointer + 4u);
+    if (!vtable)
+        throw std::runtime_error("COM: objeto sin vtable huésped");
+
+    const uint32_t slot = binding.slot;
+    if (slot == 0u) { // IUnknown::QueryInterface(this, riid, out)
+        if (c.r[ESP] > c.stack_high - 12u)
+            throw std::runtime_error("COM QueryInterface: argumentos fuera de pila");
+        const uint32_t output = read_cpu32(c, c.r[ESP] + 8u);
+        if (!output)
+            throw std::runtime_error("COM QueryInterface: salida nula");
+        write_cpu32(c, output, 0u);
+        c.r[EAX] = 0x80004002u; // E_NOINTERFACE; no interface is advertised yet.
+        c.r[ESP] += 12u;
+        return true;
+    }
+    if (slot == 1u) { // IUnknown::AddRef(this)
+        if (references == UINT32_MAX)
+            throw std::runtime_error("COM AddRef: contador desbordado");
+        c.guest->write32(this_pointer + 4u, references + 1u);
+        c.r[EAX] = references + 1u;
+        c.r[ESP] += 4u;
+        return true;
+    }
+    if (slot == 2u) { // IUnknown::Release(this)
+        if (references == 0u)
+            throw std::runtime_error("COM Release: doble liberación detectada");
+        const uint32_t remaining = references - 1u;
+        c.guest->write32(this_pointer + 4u, remaining);
+        c.r[EAX] = remaining;
+        c.r[ESP] += 4u;
+        return true;
+    }
+    throw std::runtime_error(
+        "COM D3D9: método gráfico todavía no implementado (slot " +
+        std::to_string(slot) + ")");
+}
+
+static uint32_t run(Cpu&c,uint32_t limit){uint32_t n=0;while(!c.halted){if(++n>limit)throw std::runtime_error("Límite de instrucciones alcanzado");if(dispatch_com_method(c))continue;if(dispatch_api(c))continue;uint8_t op=f8(c);bool repeat=false,repeat_equal=false;c.segment_override=0;while(op==0xF2||op==0xF3||op==0x64||op==0x65){if(op==0x64)c.segment_override=c.fs_base;else if(op==0x65)c.segment_override=c.gs_base;else{repeat=true;repeat_equal=(op==0xF3);}op=f8(c);}
 if(op==0xFC)c.df=false;
 else if(op==0xFD)c.df=true;
 else if(op==0xA4||op==0xA5||op==0xAA||op==0xAB||op==0xAC||op==0xAD||op==0xA6||op==0xA7||op==0xAE||op==0xAF){bool wide=(op&1)!=0;uint32_t width=wide?4u:1u;uint32_t iterations=repeat?c.r[ECX]:1u;if(iterations>limit-n)throw std::runtime_error("REP excede el presupuesto de instrucciones");for(uint32_t k=0;k<iterations;k++){uint32_t lhs=0,rhs=0;if(op==0xA4||op==0xA5){if(width==1){uint8_t v=c.guest?c.guest->read8(c.r[ESI]):(c.r[ESI]<c.mem.size()?c.mem[c.r[ESI]]:throw std::runtime_error("MOVS lectura fuera de memoria"));if(c.guest)c.guest->write8(c.r[EDI],v);else{if(c.r[EDI]>=c.mem.size())throw std::runtime_error("MOVS escritura fuera de memoria");c.mem[c.r[EDI]]=v;}}else write_cpu32(c,c.r[EDI],read_cpu32(c,c.r[ESI]));}else if(op==0xAA||op==0xAB){if(width==1){uint8_t v=getreg8(c,0);if(c.guest)c.guest->write8(c.r[EDI],v);else{if(c.r[EDI]>=c.mem.size())throw std::runtime_error("STOS escritura fuera de memoria");c.mem[c.r[EDI]]=v;}}else write_cpu32(c,c.r[EDI],c.r[EAX]);}else if(op==0xAC||op==0xAD){if(width==1){uint8_t v=c.guest?c.guest->read8(c.r[ESI]):(c.r[ESI]<c.mem.size()?c.mem[c.r[ESI]]:throw std::runtime_error("LODS lectura fuera de memoria"));setreg8(c,0,v);}else c.r[EAX]=read_cpu32(c,c.r[ESI]);}else if(op==0xA6||op==0xA7){if(width==1){lhs=c.guest?c.guest->read8(c.r[ESI]):(c.r[ESI]<c.mem.size()?c.mem[c.r[ESI]]:throw std::runtime_error("CMPS lectura fuera de memoria"));rhs=(op==0xA6)?(c.guest?c.guest->read8(c.r[EDI]):(c.r[EDI]<c.mem.size()?c.mem[c.r[EDI]]:throw std::runtime_error("CMPS lectura fuera de memoria"))):getreg8(c,0);}else{lhs=read_cpu32(c,c.r[ESI]);rhs=op==0xA7?read_cpu32(c,c.r[EDI]):c.r[EAX];}subflags(c,lhs,rhs,lhs-rhs);}if(op==0xAE||op==0xAF){if(width==1){lhs=getreg8(c,0);rhs=c.guest?c.guest->read8(c.r[EDI]):(c.r[EDI]<c.mem.size()?c.mem[c.r[EDI]]:throw std::runtime_error("SCAS lectura fuera de memoria"));}else{lhs=c.r[EAX];rhs=read_cpu32(c,c.r[EDI]);}subflags(c,lhs,rhs,lhs-rhs);}if(op==0xA4||op==0xA5||op==0xAC||op==0xAD||op==0xA6||op==0xA7)c.r[ESI]+=c.df?uint32_t(0-width):width;if(op==0xA4||op==0xA5||op==0xAA||op==0xAB||op==0xA6||op==0xA7||op==0xAE||op==0xAF)c.r[EDI]+=c.df?uint32_t(0-width):width;if(repeat){--c.r[ECX];if((op==0xA6||op==0xA7||op==0xAE||op==0xAF)&&((repeat_equal&&!c.zf)||(!repeat_equal&&c.zf)))break;}if(k+1<iterations&&repeat)++n;} }

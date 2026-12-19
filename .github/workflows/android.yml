@@ -1,5 +1,5 @@
 # Build v8.42 after Kotlin gamepad label fix
-name: Build Dovahkiin Emulator APK · v8.49 triangle pipeline
+name: Build Dovahkiin Emulator APK · v8.50 indexed triangle pipeline
 on:
   push:
     branches: [ main, investigacion-inno-setup ]
@@ -45,7 +45,7 @@ jobs:
           PROJECT_DIR="$(find /tmp/dovahkiin-source -name settings.gradle.kts -print -quit | xargs dirname)"
           test -n "$PROJECT_DIR" && test -f "$PROJECT_DIR/settings.gradle.kts"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-      - name: Apply v8.49 with D3D9 triangle pipeline, touch controls and virtual Inno index
+      - name: Apply v8.50 with D3D9 indexed triangle draws and virtual Inno index
         run: |
           sudo apt-get update
           sudo apt-get install -y glslang-tools
@@ -134,6 +134,6 @@ jobs:
           test -n "$APK_CERT" && test "$APK_CERT" = "$KEY_CERT"
       - uses: actions/upload-artifact@v4
         with:
-          name: dovahkiin-emulator-v8.49-d3d9-triangle-pipeline-debug
+          name: dovahkiin-emulator-v8.50-d3d9-indexed-triangle-debug
           path: /tmp/dovahkiin-source/**/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error

@@ -1455,8 +1455,14 @@ static bool dispatch_com_method(Cpu& c) {
     const uint32_t references = c.guest->read32(this_pointer + 4u);
     if (!vtable)
         throw std::runtime_error("COM: objeto sin vtable huésped");
+    if (uint64_t(vtable) + uint64_t(binding.slot) * 4u > UINT32_MAX)
+        throw std::runtime_error("COM: dirección de slot desbordada");
+    if (c.guest->read32(vtable + uint32_t(binding.slot) * 4u) != binding.entry_address)
+        throw std::runtime_error("COM: vtable no coincide con el thunk invocado");
 
     const uint32_t slot = binding.slot;
+    if (references == 0u)
+        throw std::runtime_error("COM: llamada sobre objeto liberado");
     if (slot == 0u) { // IUnknown::QueryInterface(this, riid, out)
         if (c.r[ESP] > c.stack_high - 12u)
             throw std::runtime_error("COM QueryInterface: argumentos fuera de pila");
@@ -1477,13 +1483,35 @@ static bool dispatch_com_method(Cpu& c) {
         return true;
     }
     if (slot == 2u) { // IUnknown::Release(this)
-        if (references == 0u)
-            throw std::runtime_error("COM Release: doble liberación detectada");
         const uint32_t remaining = references - 1u;
         c.guest->write32(this_pointer + 4u, remaining);
         c.r[EAX] = remaining;
         c.r[ESP] += 4u;
         return true;
+    }
+    // Minimal, honest adapter discovery for the future D3D9 factory:
+    // one virtual adapter exists, but no display modes or native monitor
+    // handle are advertised until a real presentation backend is connected.
+    if (binding.interface_id == d3d9abi::GuestComInterface::Direct3D9) {
+        if (slot == 4u) { // GetAdapterCount(this)
+            c.r[EAX] = 1u;
+            c.r[ESP] += 4u;
+            return true;
+        }
+        if (slot == 6u) { // GetAdapterModeCount(this, adapter, format)
+            if (c.r[ESP] > c.stack_high - 12u)
+                throw std::runtime_error("COM GetAdapterModeCount: argumentos fuera de pila");
+            c.r[EAX] = 0u;
+            c.r[ESP] += 12u;
+            return true;
+        }
+        if (slot == 15u) { // GetAdapterMonitor(this, adapter)
+            if (c.r[ESP] > c.stack_high - 8u)
+                throw std::runtime_error("COM GetAdapterMonitor: argumentos fuera de pila");
+            c.r[EAX] = 0u; // No Android HMONITOR is exposed as a Win32 handle.
+            c.r[ESP] += 8u;
+            return true;
+        }
     }
     throw std::runtime_error(
         "COM D3D9: método gráfico todavía no implementado (slot " +
@@ -1529,18 +1557,34 @@ static bool guest_com_dispatch_self_test() {
             cpu.r[EAX] != 0x80004002u || cpu.r[ESP] != stack + 0x20u ||
             memory.read32(stack + 0x40u) != 0u) return false;
 
-        // Release returns the remaining reference count and balances AddRef.
-        memory.write32(stack + 0x20u, 0x401008u);
+        // D3D9 adapter discovery reports one virtual adapter but no modes.
+        memory.write32(stack + 0x20u, 0x40100Cu);
         memory.write32(stack + 0x24u, object);
         cpu.r[ESP] = stack + 0x20u;
+        cpu.eip = thunk + 4u * 16u;
+        if (!dispatch_com_method(cpu) || cpu.eip != 0x40100Cu ||
+            cpu.r[EAX] != 1u || cpu.r[ESP] != stack + 0x28u) return false;
+        memory.write32(stack + 0x30u, 0x401010u);
+        memory.write32(stack + 0x34u, object);
+        memory.write32(stack + 0x38u, 0u); // adapter
+        memory.write32(stack + 0x3Cu, 0u); // D3DFMT_UNKNOWN
+        cpu.r[ESP] = stack + 0x30u;
+        cpu.eip = thunk + 6u * 16u;
+        if (!dispatch_com_method(cpu) || cpu.eip != 0x401010u ||
+            cpu.r[EAX] != 0u || cpu.r[ESP] != stack + 0x40u) return false;
+
+        // Release returns the remaining reference count and balances AddRef.
+        memory.write32(stack + 0x50u, 0x401014u);
+        memory.write32(stack + 0x54u, object);
+        cpu.r[ESP] = stack + 0x50u;
         cpu.eip = thunk + 32u;
         if (!dispatch_com_method(cpu) || cpu.eip != 0x401008u ||
             cpu.r[EAX] != 1u || memory.read32(object + 4u) != 1u) return false;
-        memory.write32(stack + 0x30u, 0x40100Cu);
-        memory.write32(stack + 0x34u, object);
-        cpu.r[ESP] = stack + 0x30u;
+        memory.write32(stack + 0x60u, 0x401018u);
+        memory.write32(stack + 0x64u, object);
+        cpu.r[ESP] = stack + 0x60u;
         cpu.eip = thunk + 32u;
-        return dispatch_com_method(cpu) && cpu.eip == 0x40100Cu &&
+        return dispatch_com_method(cpu) && cpu.eip == 0x401018u &&
                cpu.r[EAX] == 0u && memory.read32(object + 4u) == 0u;
     } catch (...) {
         return false;

@@ -36,10 +36,7 @@ class VulkanSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
             val result = try { nativeInitVulkan(surface) }
             catch (e: Exception) { "Vulkan Android: error al iniciar: ${e.message ?: "desconocido"}" }
             post {
-                if (generation.get() != request || !active) {
-                    lifecycleExecutor.execute { nativeDestroyVulkan() }
-                    return@post
-                }
+                if (generation.get() != request || !active) return@post
                 nativeReady = result.startsWith("VULKAN_PRESENT_READY")
                 statusListener?.invoke(result.removePrefix("VULKAN_PRESENT_READY").trim())
                 if (nativeReady) handler.post(frameTask)

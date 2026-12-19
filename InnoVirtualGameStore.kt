@@ -76,7 +76,9 @@ internal class InnoVirtualGameStore(
                 for (record in parsed.files) {
                     val languageCondition = record.languages.trim()
                     if (languageCondition.isNotEmpty()) {
-                        val allowedLanguages = languageCondition.split(';')
+                        // Inno serializes a Languages condition as a whitespace-separated list
+                        // of language identifiers (some installers also use semicolons).
+                        val allowedLanguages = languageCondition.split(Regex("[;\\s]+"))
                             .map { it.trim().lowercase(Locale.ROOT) }
                             .filter { it.isNotEmpty() }
                         require(allowedLanguages.isNotEmpty() && allowedLanguages.all { it in knownLanguageIds }) {

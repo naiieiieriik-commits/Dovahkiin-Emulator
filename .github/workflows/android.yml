@@ -44,7 +44,7 @@ jobs:
           PROJECT_DIR="$(find /tmp/dovahkiin-source -name settings.gradle.kts -print -quit | xargs dirname)"
           test -n "$PROJECT_DIR" && test -f "$PROJECT_DIR/settings.gradle.kts"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-      - name: Apply v8.41 versioning, virtual Inno index assignment and language parsing
+      - name: Apply v8.42 versioning, virtual Inno index assignment, language parsing and touch input bridge
         run: |
           APP_DIR="$(find "$PROJECT_DIR" -path '*/app/build.gradle.kts' -print -quit | xargs dirname)"
           test -n "$APP_DIR"
@@ -69,7 +69,7 @@ jobs:
           NATIVE_TARGET="$(grep -m1 -E '^[[:space:]]*add_library\(' "$CMAKE_FILE" | sed -E 's/^[[:space:]]*add_library\(([A-Za-z0-9_]+).*/\1/')"
           test -n "$NATIVE_TARGET"
           printf '\ntarget_sources(%s PRIVATE vulkan_surface.cpp)\nfind_library(dovahkiin_dl_lib dl)\nfind_library(dovahkiin_android_lib android)\ntarget_link_libraries(%s ${dovahkiin_dl_lib} ${dovahkiin_android_lib})\n' "$NATIVE_TARGET" "$NATIVE_TARGET" >> "$CMAKE_FILE"
-          sed -i 's/versionCode = 7/versionCode = 121/; s/versionName = "0.7"/versionName = "8.41"/' "$APP_DIR/build.gradle.kts"
+          sed -i 's/versionCode = 7/versionCode = 122/; s/versionName = "0.7"/versionName = "8.42"/' "$APP_DIR/build.gradle.kts"
           printf '\ndependencies { implementation("org.tukaani:xz:1.10"); implementation("org.apache.commons:commons-compress:1.27.1"); implementation("androidx.documentfile:documentfile:1.0.1") }\n' >> "$APP_DIR/build.gradle.kts"
       - name: Align Java and Kotlin JVM targets
         run: |
@@ -92,8 +92,19 @@ jobs:
             fi
           done
           exit 1
+      - name: Verify APK signature matches persistent debug key
+        run: |
+          APK_PATH="$(find "$PROJECT_DIR" -path '*/app/build/outputs/apk/debug/*.apk' -print -quit)"
+          test -n "$APK_PATH"
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$APKSIGNER" verify --verbose --print-certs "$APK_PATH"
+          APK_CERT="$("$APKSIGNER" verify --print-certs "$APK_PATH" | awk '/Signer #1 certificate SHA-256 digest:/ {print $NF; exit}' | tr -d ':')"
+          KEY_CERT="$(keytool -exportcert -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey | sha256sum | awk '{print $1}')"
+          echo "APK certificate: $APK_CERT"
+          echo "Keystore certificate: $KEY_CERT"
+          test -n "$APK_CERT" && test "$APK_CERT" = "$KEY_CERT"
       - uses: actions/upload-artifact@v4
         with:
-          name: dovahkiin-emulator-v8.41-inno-language-fix-debug
+          name: dovahkiin-emulator-v8.42-touch-input-bridge-debug
           path: /tmp/dovahkiin-source/**/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error

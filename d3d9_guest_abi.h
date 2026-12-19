@@ -14,6 +14,40 @@ static_assert(sizeof(GuestComObject) == 8, "Guest COM object must match x86 layo
 static_assert(offsetof(GuestComObject, vtable_address) == 0, "IUnknown vptr must be first");
 static_assert(offsetof(GuestComObject, reference_count) == 4, "guest refcount layout changed");
 
+// D3DPRESENT_PARAMETERS as passed by a 32-bit Windows guest.
+// HWND is a 32-bit guest handle, not a host pointer.
+struct PresentParameters32 {
+    uint32_t back_buffer_width;
+    uint32_t back_buffer_height;
+    uint32_t back_buffer_format;
+    uint32_t back_buffer_count;
+    uint32_t multi_sample_type;
+    uint32_t multi_sample_quality;
+    uint32_t swap_effect;
+    uint32_t device_window;
+    int32_t windowed;
+    int32_t enable_auto_depth_stencil;
+    uint32_t auto_depth_stencil_format;
+    uint32_t flags;
+    uint32_t full_screen_refresh_rate;
+    uint32_t presentation_interval;
+};
+static_assert(sizeof(PresentParameters32) == 56, "D3DPRESENT_PARAMETERS x86 size mismatch");
+static_assert(offsetof(PresentParameters32, device_window) == 28, "D3DPRESENT_PARAMETERS HWND offset mismatch");
+static_assert(offsetof(PresentParameters32, windowed) == 32, "D3DPRESENT_PARAMETERS Windowed offset mismatch");
+static_assert(offsetof(PresentParameters32, presentation_interval) == 52, "D3DPRESENT_PARAMETERS interval offset mismatch");
+
+struct Viewport9_32 {
+    uint32_t x, y, width, height;
+    float min_z, max_z;
+};
+static_assert(sizeof(Viewport9_32) == 24, "D3DVIEWPORT9 x86 size mismatch");
+
+struct Rect32 {
+    int32_t left, top, right, bottom;
+};
+static_assert(sizeof(Rect32) == 16, "RECT x86 size mismatch");
+
 enum class IUnknownSlot : uint32_t {
     QueryInterface = 0,
     AddRef = 1,
@@ -102,7 +136,11 @@ constexpr uint32_t vtable_entry_address(uint32_t vtable_guest_address,
 }
 
 inline bool self_test() {
-    return static_cast<uint32_t>(IUnknownSlot::Count) == 3u &&
+    return sizeof(PresentParameters32) == 56u &&
+           offsetof(PresentParameters32, device_window) == 28u &&
+           offsetof(PresentParameters32, presentation_interval) == 52u &&
+           sizeof(Viewport9_32) == 24u && sizeof(Rect32) == 16u &&
+ static_cast<uint32_t>(IUnknownSlot::Count) == 3u &&
            slot_index(IDirect3D9Slot::QueryInterface) == 0u &&
            slot_index(IDirect3D9Slot::AddRef) == 1u &&
            slot_index(IDirect3D9Slot::Release) == 2u &&

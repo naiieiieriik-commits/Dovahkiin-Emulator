@@ -557,6 +557,24 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         controlRow("ATACAR" to 0x01, "DEFENDER" to 0x02, "SALTAR" to 0x20)
         controlRow("USAR" to 0x45, "INVENTARIO" to 0x49, "MAPA" to 0x4D, "MENÚ" to 0x1B)
         controlRow("CORRER" to 0x10, "RECARGAR" to 0x52)
+        val cameraPad = TextView(this).apply {
+            text = "ARRASTRA AQUÍ PARA MOVER LA CÁMARA / CURSOR"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(12), dp(8), dp(12))
+            setBackgroundColor(0x223F6B8A)
+            setOnTouchListener { view, event ->
+                if (event.actionMasked == MotionEvent.ACTION_DOWN ||
+                    event.actionMasked == MotionEvent.ACTION_MOVE ||
+                    event.actionMasked == MotionEvent.ACTION_UP) {
+                    val x = (event.x / view.width.coerceAtLeast(1) * 1920f).toInt().coerceIn(0, 1919)
+                    val y = (event.y / view.height.coerceAtLeast(1) * 1080f).toInt().coerceIn(0, 1079)
+                    nativeSetVirtualPointer(x, y, 0)
+                }
+                true
+            }
+        }
+        layout.addView(cameraPad, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(76)))
         layout.addView(stats)
         layout.addView(testButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(peTitle)

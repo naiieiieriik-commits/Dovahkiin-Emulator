@@ -1399,7 +1399,9 @@ static void register_guest_com_interface(
         Cpu& c, uint32_t object_address, uint32_t vtable_address,
         uint32_t first_thunk_address, d3d9abi::GuestComInterface interface_id) {
     if (!c.guest || !object_address || object_address > UINT32_MAX - 4u ||
-        !vtable_address || !first_thunk_address)
+        !vtable_address ||
+        uint64_t(vtable_address) + 119u * 4u > uint64_t(UINT32_MAX) + 1u ||
+        !first_thunk_address)
         throw std::runtime_error("COM: direcciones de objeto/vtable inválidas");
     const uint32_t count =
         interface_id == d3d9abi::GuestComInterface::Direct3D9 ? 17u :

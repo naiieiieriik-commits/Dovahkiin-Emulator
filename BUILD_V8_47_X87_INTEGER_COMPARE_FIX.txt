@@ -1,0 +1,4 @@
+Dovahkiin Emulator v8.47
+Correct x87 FICOM/FICOMP memory opcodes: DA /2,/3 for signed m32 and DE /2,/3 for signed m16.
+Removed the incorrect DB/DF compare decoding that collided with FIST/FISTP.
+Expanded self-tests for FCOM/FCOMP m32 and m64 plus FICOM/FICOMP m32 and m16, including stack-pop checks.

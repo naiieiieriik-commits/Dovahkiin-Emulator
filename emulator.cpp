@@ -1666,7 +1666,7 @@ static bool guest_com_dispatch_self_test() {
         cpu.eip = 0x7FFE1000u;
         if (!dispatch_api(cpu) || cpu.eip != 0x401000u ||
             cpu.r[ESP] != stack + 8u || cpu.r[EAX] == 0u ||
-            cpu.com_method_bindings.size() != 17u) g_com_test_diagnostic = "factory Direct3DCreate9"; return false;
+            cpu.com_method_bindings.size() != 17u) { g_com_test_diagnostic = "factory Direct3DCreate9"; return false; }
         const uint32_t factory_object = cpu.r[EAX];
         // Unsupported SDK versions must fail without creating a second object.
         memory.write32(stack + 0x80u, 0x401002u);
@@ -1675,10 +1675,10 @@ static bool guest_com_dispatch_self_test() {
         cpu.eip = 0x7FFE1000u;
         if (!dispatch_api(cpu) || cpu.eip != 0x401002u ||
             cpu.r[ESP] != stack + 0x88u || cpu.r[EAX] != 0u ||
-            cpu.com_method_bindings.size() != 17u) g_com_test_diagnostic = "rechazo SDK no compatible"; return false;
+            cpu.com_method_bindings.size() != 17u) { g_com_test_diagnostic = "rechazo SDK no compatible"; return false; }
         const uint32_t factory_vtable = memory.read32(factory_object);
         if (!factory_vtable || memory.read32(factory_vtable) != cpu.next_com_thunk -
-                (17u * d3d9abi::kGuestComMethodStride + 0x100u)) g_com_test_diagnostic = "vtable de fábrica"; return false;
+                (17u * d3d9abi::kGuestComMethodStride + 0x100u)) { g_com_test_diagnostic = "vtable de fábrica"; return false; }
 
         // Query the virtual adapter count on the factory-created object.
         const uint32_t factory_thunk = cpu.com_method_bindings[4].entry_address;
@@ -1687,7 +1687,7 @@ static bool guest_com_dispatch_self_test() {
         cpu.r[ESP] = stack + 0x10u;
         cpu.eip = factory_thunk;
         if (!dispatch_com_method(cpu) || cpu.r[EAX] != 1u ||
-            cpu.r[ESP] != stack + 0x18u) g_com_test_diagnostic = "GetAdapterCount"; return false;
+            cpu.r[ESP] != stack + 0x18u) { g_com_test_diagnostic = "GetAdapterCount"; return false; }
 
         register_guest_com_interface(cpu, object, vtable, thunk,
                                      d3d9abi::GuestComInterface::Direct3D9);
@@ -1699,7 +1699,7 @@ static bool guest_com_dispatch_self_test() {
         cpu.eip = thunk + 16u;
         if (!dispatch_com_method(cpu) || cpu.eip != 0x401000u ||
             cpu.r[EAX] != 2u || cpu.r[ESP] != stack + 8u ||
-            memory.read32(object + 4u) != 2u) g_com_test_diagnostic = "AddRef"; return false;
+            memory.read32(object + 4u) != 2u) { g_com_test_diagnostic = "AddRef"; return false; }
 
         // QueryInterface is deliberately unsupported but must clear *out and
         // return E_NOINTERFACE with the correct stdcall stack cleanup.
@@ -1712,7 +1712,7 @@ static bool guest_com_dispatch_self_test() {
         cpu.eip = thunk;
         if (!dispatch_com_method(cpu) || cpu.eip != 0x401004u ||
             cpu.r[EAX] != 0x80004002u || cpu.r[ESP] != stack + 0x20u ||
-            memory.read32(stack + 0x40u) != 0u) g_com_test_diagnostic = "QueryInterface"; return false;
+            memory.read32(stack + 0x40u) != 0u) { g_com_test_diagnostic = "QueryInterface"; return false; }
 
         // D3D9 adapter discovery reports one virtual adapter but no modes.
         memory.write32(stack + 0x20u, 0x40100Cu);
@@ -1720,7 +1720,7 @@ static bool guest_com_dispatch_self_test() {
         cpu.r[ESP] = stack + 0x20u;
         cpu.eip = thunk + 4u * 16u;
         if (!dispatch_com_method(cpu) || cpu.eip != 0x40100Cu ||
-            cpu.r[EAX] != 1u || cpu.r[ESP] != stack + 0x28u) g_com_test_diagnostic = "GetAdapterModeCount"; return false;
+            cpu.r[EAX] != 1u || cpu.r[ESP] != stack + 0x28u) { g_com_test_diagnostic = "GetAdapterModeCount"; return false; }
         memory.write32(stack + 0x30u, 0x401010u);
         memory.write32(stack + 0x34u, object);
         memory.write32(stack + 0x38u, 0u); // adapter
@@ -1728,7 +1728,7 @@ static bool guest_com_dispatch_self_test() {
         cpu.r[ESP] = stack + 0x30u;
         cpu.eip = thunk + 6u * 16u;
         if (!dispatch_com_method(cpu) || cpu.eip != 0x401010u ||
-            cpu.r[EAX] != 0u || cpu.r[ESP] != stack + 0x40u) g_com_test_diagnostic = "GetAdapterDisplayMode"; return false;
+            cpu.r[EAX] != 0u || cpu.r[ESP] != stack + 0x40u) { g_com_test_diagnostic = "GetAdapterDisplayMode"; return false; }
 
         // CreateDevice must not leak a fake device while no graphics backend
         // is connected; it clears the output pointer and returns NOTAVAILABLE.
@@ -1741,7 +1741,7 @@ static bool guest_com_dispatch_self_test() {
         cpu.eip = thunk + 16u * d3d9abi::kGuestComMethodStride;
         if (!dispatch_com_method(cpu) || cpu.eip != 0x401012u ||
             cpu.r[EAX] != 0x8876086Au || cpu.r[ESP] != stack + 0x60u ||
-            memory.read32(stack + 0x70u) != 0u) g_com_test_diagnostic = "CreateDevice sin presenter"; return false;
+            memory.read32(stack + 0x70u) != 0u) { g_com_test_diagnostic = "CreateDevice sin presenter"; return false; }
 
         // With a live Vulkan presenter, CreateDevice exposes a real guest
         // COM device object and Clear forwards its ARGB value to the presenter.
@@ -1806,7 +1806,7 @@ static bool guest_com_dispatch_self_test() {
         const bool clear_ok = dispatch_com_method(cpu) &&
             cpu.r[EAX] == 0u && d3d9vk::current_clear() == 0xFF336699u;
         d3d9vk::set_presenter_ready(false);
-        if (!rejects_depth_clear || !rejects_rect_clear || !clear_ok) g_com_test_diagnostic = "Clear: rechazo rectángulo"; return false;
+        if (!rejects_depth_clear || !rejects_rect_clear || !clear_ok) { g_com_test_diagnostic = "Clear: rechazo rectángulo"; return false; }
 
         // Release returns the remaining reference count and balances AddRef.
         memory.write32(stack + 0x50u, 0x401014u);
@@ -1814,13 +1814,18 @@ static bool guest_com_dispatch_self_test() {
         cpu.r[ESP] = stack + 0x50u;
         cpu.eip = thunk + 32u;
         if (!dispatch_com_method(cpu) || cpu.eip != 0x401014u ||
-            cpu.r[EAX] != 1u || memory.read32(object + 4u) != 1u) g_com_test_diagnostic = "Clear: color completo"; return false;
+            cpu.r[EAX] != 1u || memory.read32(object + 4u) != 1u) { g_com_test_diagnostic = "Release AddRef balance"; return false; }
         memory.write32(stack + 0x60u, 0x401018u);
         memory.write32(stack + 0x64u, object);
         cpu.r[ESP] = stack + 0x60u;
         cpu.eip = thunk + 32u;
-        return dispatch_com_method(cpu) && cpu.eip == 0x401018u &&
-               cpu.r[EAX] == 0u && memory.read32(object + 4u) == 0u;
+        if (!dispatch_com_method(cpu) || cpu.eip != 0x401018u ||
+            cpu.r[EAX] != 0u || memory.read32(object + 4u) != 0u) {
+            g_com_test_diagnostic = "Release final";
+            return false;
+        }
+        g_com_test_diagnostic = "OK";
+        return true;
     } catch (...) {
         g_com_test_diagnostic = "Release primera referencia"; return false;
     }

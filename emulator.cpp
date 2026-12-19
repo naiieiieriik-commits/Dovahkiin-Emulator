@@ -1984,6 +1984,30 @@ else if(op>=0xD8&&op<=0xDF){
   else if(op==0xDD&&g==0u)x87_push(c,x87_read_double(c,mem.addr));
   else if(op==0xDD&&g==2u)x87_write_double(c,mem.addr,x87_st(c,0));
   else if(op==0xDD&&g==3u){x87_write_double(c,mem.addr,x87_st(c,0));x87_pop(c);}
+  // Integer conversions used by Win32 games: FILD m32/m16 and
+  // FISTP m32/m16. The current control-word rounding mode is honored.
+  else if(op==0xDB&&g==0u){
+   const int32_t value=static_cast<int32_t>(read_cpu32(c,mem.addr));
+   x87_push(c,double(value));
+  }else if(op==0xDF&&g==0u){
+   const uint16_t bits=read16_cpu(c,mem);
+   const int16_t value=static_cast<int16_t>(bits);
+   x87_push(c,double(value));
+  }else if(op==0xDB&&g==3u){
+   const double rounded=std::nearbyint(x87_st(c,0));
+   if(!std::isfinite(rounded)||rounded<double(INT32_MIN)||rounded>double(INT32_MAX))
+    throw std::runtime_error("FISTP m32 fuera de rango");
+   write_cpu32(c,mem.addr,static_cast<uint32_t>(static_cast<int32_t>(rounded)));
+   x87_pop(c);
+  }else if(op==0xDF&&g==3u){
+   const double rounded=std::nearbyint(x87_st(c,0));
+   if(!std::isfinite(rounded)||rounded<double(INT16_MIN)||rounded>double(INT16_MAX))
+    throw std::runtime_error("FISTP m16 fuera de rango");
+   const uint16_t bits=static_cast<uint16_t>(static_cast<int16_t>(rounded));
+   if(c.guest){c.guest->write8(mem.addr,uint8_t(bits));c.guest->write8(mem.addr+1u,uint8_t(bits>>8u));}
+   else{if(uint64_t(mem.addr)+2u>c.mem.size())throw std::runtime_error("FISTP m16 fuera de memoria");c.mem[mem.addr]=uint8_t(bits);c.mem[mem.addr+1u]=uint8_t(bits>>8u);}
+   x87_pop(c);
+  }
   else if((op==0xD8||op==0xDC)&&(g==0u||g==1u||g==4u||g==5u||g==6u||g==7u)){
    double b=wide?x87_read_double(c,mem.addr):x87_read_float(c,mem.addr),a=x87_st(c,0);
    if(g==0u)a+=b;else if(g==1u)a*=b;else if(g==4u)a-=b;else if(g==5u)a=b-a;else if(g==6u)a/=b;else a=b/a;x87_set(c,0,a);

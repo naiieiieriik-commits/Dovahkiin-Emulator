@@ -15,6 +15,7 @@
 #include "win32_process_environment.h"
 #include "d3d9_vk_formats.h"
 #include "d3d9_guest_abi.h"
+#include "d3d9_vk_bridge.h"
 // El contrato ABI huésped se compila también en la biblioteca nativa Android.
 #include "pe64_loader.h"
 #include "aarch64_backend.h"
@@ -1537,16 +1538,74 @@ static bool dispatch_com_method(Cpu& c) {
             c.r[ESP] += 8u;
             return true;
         }
-        if (slot == 16u) { // CreateDevice: fail safely until a real D3D9 device backend exists.
+        if (slot == 16u) { // CreateDevice: expose only the implemented Vulkan-backed clear path.
             if (c.r[ESP] > c.stack_high - 28u)
                 throw std::runtime_error("COM CreateDevice: argumentos fuera de pila");
+            const uint32_t adapter = read_cpu32(c, c.r[ESP] + 4u);
+            const uint32_t parameters = read_cpu32(c, c.r[ESP] + 20u);
             const uint32_t output = read_cpu32(c, c.r[ESP] + 24u);
             if (!output)
                 throw std::runtime_error("COM CreateDevice: salida nula");
             write_cpu32(c, output, 0u);
-            c.r[EAX] = 0x8876086Au; // D3DERR_NOTAVAILABLE; no fake device is exposed.
+            if (adapter != 0u || !parameters || !d3d9vk::is_presenter_ready()) {
+                c.r[EAX] = 0x8876086Au; // D3DERR_NOTAVAILABLE until a live Vulkan surface exists.
+                c.r[ESP] += 28u;
+                return true;
+            }
+            // Validate the guest D3DPRESENT_PARAMETERS block before publishing
+            // an interface. The first implementation supports a windowed
+            // surface and a basic Clear/BeginScene/EndScene/Present subset.
+            const uint32_t width = read_cpu32(c, parameters);
+            const uint32_t height = read_cpu32(c, parameters + 4u);
+            const uint32_t windowed = read_cpu32(c, parameters + 32u);
+            if (width > 4096u || height > 4096u || (!windowed && (!width || !height))) {
+                c.r[EAX] = 0x8876086Au;
+                c.r[ESP] += 28u;
+                return true;
+            }
+            if (uint64_t(c.next_com_thunk) +
+                    119u * d3d9abi::kGuestComMethodStride + 0x100u > 0x7FFE0000u)
+                throw std::runtime_error("COM CreateDevice: espacio de thunks agotado");
+            const uint32_t device = allocate_guest_block(8u);
+            const uint32_t vtable = allocate_guest_block(119u * 4u);
+            const uint32_t thunk = c.next_com_thunk;
+            c.next_com_thunk += 119u * d3d9abi::kGuestComMethodStride + 0x100u;
+            register_guest_com_interface(c, device, vtable, thunk,
+                                         d3d9abi::GuestComInterface::Direct3DDevice9);
+            write_cpu32(c, output, device);
+            c.r[EAX] = 0u; // D3D_OK
             c.r[ESP] += 28u;
             return true;
+        }
+    }
+    if (binding.interface_id == d3d9abi::GuestComInterface::Direct3DDevice9) {
+        // First vertical slice of the D3D9 device ABI. Vulkan presentation
+        // consumes the Clear color; scene delimiters and Present are validated
+        // ABI calls while the presenter owns the Android swapchain.
+        if (slot == 3u) { // TestCooperativeLevel
+            c.r[EAX] = 0u; c.r[ESP] += 4u; return true;
+        }
+        if (slot == 17u) { // Present(this, source, destination, window, dirty)
+            if (c.r[ESP] > c.stack_high - 20u)
+                throw std::runtime_error("D3D9 Present: argumentos fuera de pila");
+            c.r[EAX] = d3d9vk::is_presenter_ready() ? 0u : 0x88760868u;
+            c.r[ESP] += 20u; return true;
+        }
+        if (slot == 41u || slot == 42u) { // BeginScene / EndScene
+            c.r[EAX] = d3d9vk::is_presenter_ready() ? 0u : 0x88760868u;
+            c.r[ESP] += 4u; return true;
+        }
+        if (slot == 43u) { // Clear(this, count, rects, flags, color, z, stencil)
+            if (c.r[ESP] > c.stack_high - 32u)
+                throw std::runtime_error("D3D9 Clear: argumentos fuera de pila");
+            if (!d3d9vk::is_presenter_ready()) {
+                c.r[EAX] = 0x88760868u;
+            } else {
+                const uint32_t color = read_cpu32(c, c.r[ESP] + 16u);
+                d3d9vk::clear(color);
+                c.r[EAX] = 0u;
+            }
+            c.r[ESP] += 28u; return true;
         }
     }
     throw std::runtime_error(

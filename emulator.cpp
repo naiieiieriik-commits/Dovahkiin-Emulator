@@ -2578,10 +2578,7 @@ Java_com_dovahkiin_emulator_MainActivity_nativeSetVirtualKey(JNIEnv*, jobject, j
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_dovahkiin_emulator_MainActivity_nativeSetVirtualPointer(JNIEnv*, jobject, jint x, jint y, jint buttons) {
+Java_com_dovahkiin_emulator_MainActivity_nativeSetVirtualPointer(JNIEnv*, jobject, jint x, jint y) {
     g_virtual_mouse_x.store(static_cast<int32_t>(x), std::memory_order_relaxed);
     g_virtual_mouse_y.store(static_cast<int32_t>(y), std::memory_order_relaxed);
-    g_virtual_keys[0x01].store((buttons & 1) ? 1u : 0u, std::memory_order_relaxed);
-    g_virtual_keys[0x02].store((buttons & 2) ? 1u : 0u, std::memory_order_relaxed);
-    g_virtual_keys[0x04].store((buttons & 4) ? 1u : 0u, std::memory_order_relaxed);
 }

@@ -15,6 +15,7 @@
 #include "win32_process_environment.h"
 #include "d3d9_vk_formats.h"
 #include "d3d9_guest_abi.h"
+// El contrato ABI huésped se compila también en la biblioteca nativa Android.
 #include "pe64_loader.h"
 #include "aarch64_backend.h"
 #include "aarch64_jit.h"

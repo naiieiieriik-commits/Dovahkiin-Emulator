@@ -94,13 +94,28 @@ internal class InnoVirtualGameStore(
                         if (!samePayload) {
                             val previousConditions = "Components='${previous.record.components}', Tasks='${previous.record.tasks}', Languages='${previous.record.languages}', Check='${previous.record.check}'"
                             val currentConditions = "Components='${record.components}', Tasks='${record.tasks}', Languages='${record.languages}', Check='${record.check}'"
+                            val componentRefs = (previous.record.components + " " + record.components)
+                                .split(Regex("\\s+")).filter { it.isNotBlank() }.toSet()
+                            val taskRefs = (previous.record.tasks + " " + record.tasks)
+                                .split(Regex("\\s+")).filter { it.isNotBlank() }.toSet()
+                            val relevantComponents = parsed.components.filter { it.name in componentRefs }
+                                .take(16).joinToString("; ") {
+                                    "${it.name}{types=${it.types},languages=${it.languages},check=${it.check},level=${it.level},used=${it.used},options=0x${it.options.toString(16)}}"
+                                }
+                            val relevantTasks = parsed.tasks.filter { it.name in taskRefs }
+                                .take(16).joinToString("; ") {
+                                    "${it.name}{components=${it.components},languages=${it.languages},check=${it.check},level=${it.level},used=${it.used},options=0x${it.options.toString(16)}}"
+                                }
+                            val contextSummary = "Tipos=${parsed.types.take(12).joinToString { it.name + "(check=" + it.check + ",type=" + it.type + ")" }}; " +
+                                "Componentes relevantes=$relevantComponents; Tareas relevantes=$relevantTasks; " +
+                                "Idiomas=${parsed.languages.take(12).joinToString { it.name + "=" + it.languageName }}"
                             throw IllegalArgumentException(
                                 "Conflicto de destino Inno: '$path' aparece con contenidos distintos. " +
                                 "Anterior: source='${previous.record.source}', location=${previous.record.locationEntry}, " +
                                 "size=${previous.size}, SHA1=${previousLocation.sha1}, $previousConditions. " +
                                 "Nuevo: source='${record.source}', location=${record.locationEntry}, " +
                                 "size=${location.originalSize}, SHA1=${location.sha1}, $currentConditions. " +
-                                "No se elegirá un registro sin evaluar las condiciones del instalador."
+                                "$contextSummary. No se elegirá un registro sin evaluar las condiciones del instalador."
                             )
                         }
                         overwrittenPaths++

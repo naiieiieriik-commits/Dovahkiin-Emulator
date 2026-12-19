@@ -1526,7 +1526,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
         if (event.isFromSource(InputDevice.SOURCE_GAMEPAD) || event.isFromSource(InputDevice.SOURCE_JOYSTICK)) {
             gamepadKeyToVirtualKey(keyCode)?.let { nativeSetVirtualKey(it, false) }
-            controllerInfo.text = "Mando · botón liberado: \${KeyEvent.keyCodeToString(keyCode).removePrefix("KEYCODE_")}"
+            controllerInfo.text = "Mando · botón liberado: ${KeyEvent.keyCodeToString(keyCode).removePrefix("KEYCODE_")}"
             return true
         }
         return super.onKeyUp(keyCode, event)

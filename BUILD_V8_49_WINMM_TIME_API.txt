@@ -1,0 +1,1 @@
+Build trigger v8.49: WinMM timeGetTime/timeBeginPeriod/timeEndPeriod/timeGetDevCaps/timeGetSystemTime, GetSystemTime/GetLocalTime and native regression tests.

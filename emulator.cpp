@@ -1759,7 +1759,7 @@ static bool guest_com_dispatch_self_test() {
         memory.write32(stack + 0xF0u, 0u);
         d3d9vk::set_presenter_ready(true);
         cpu.r[ESP] = stack + 0x20u;
-        cpu.eip = factory_thunk + 16u * d3d9abi::kGuestComMethodStride;
+        cpu.eip = cpu.com_method_bindings[16].entry_address;
         if (!dispatch_com_method(cpu) || cpu.r[EAX] != 0u ||
             cpu.r[ESP] != stack + 0x40u) {
             d3d9vk::set_presenter_ready(false);

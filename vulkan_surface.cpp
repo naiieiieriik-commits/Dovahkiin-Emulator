@@ -212,7 +212,7 @@ struct VulkanPresenter {
         uint32_t index=0; r=acquire(device,swapchain,UINT64_MAX,acquired,VK_NULL_HANDLE,&index);
         if(r==VK_ERROR_OUT_OF_DATE_KHR||r==VK_SUBOPTIMAL_KHR) return "Vulkan: superficie necesita recreación";
         if(r!=VK_SUCCESS) return "Vulkan: acquire falló "+std::to_string(r);
-        resetFences(device,1,&fence); resetCommand(commands[index],0);
+        if(resetCommand(commands[index],0)!=VK_SUCCESS) return "Vulkan: reset command falló";
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; bi.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         if(beginCommand(commands[index],&bi)!=VK_SUCCESS) return "Vulkan: begin command falló";
         VkClearValue clear{}; clear.color={{0.025f,0.07f,0.13f,1.f}};
@@ -221,6 +221,9 @@ struct VulkanPresenter {
         if(endCommand(commands[index])!=VK_SUCCESS) return "Vulkan: end command falló";
         VkPipelineStageFlags stage=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
         VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO}; submit.waitSemaphoreCount=1; submit.pWaitSemaphores=&acquired; submit.pWaitDstStageMask=&stage; submit.commandBufferCount=1; submit.pCommandBuffers=&commands[index]; submit.signalSemaphoreCount=1; submit.pSignalSemaphores=&rendered;
+        // Resetear el fence únicamente cuando el command buffer está listo para enviarse.
+        // Si falla la grabación, el fence permanece señalado y la siguiente recuperación no se bloquea.
+        r=resetFences(device,1,&fence); if(r!=VK_SUCCESS) return "Vulkan: reset fence falló "+std::to_string(r);
         r=queueSubmit(queue,1,&submit,fence); if(r!=VK_SUCCESS) return "Vulkan: submit falló "+std::to_string(r);
         VkPresentInfoKHR p{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR}; p.waitSemaphoreCount=1; p.pWaitSemaphores=&rendered; p.swapchainCount=1; p.pSwapchains=&swapchain; p.pImageIndices=&index;
         r=present(queue,&p); if(r==VK_ERROR_OUT_OF_DATE_KHR||r==VK_SUBOPTIMAL_KHR) return "Vulkan: superficie requiere recreación";

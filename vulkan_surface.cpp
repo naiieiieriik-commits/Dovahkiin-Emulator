@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include <cstring>
+#include "d3d9_triangle_shaders.h"
 #include <mutex>
 #include "d3d9_vk_bridge.h"
 
@@ -25,6 +27,11 @@ struct VulkanPresenter {
     VkFormat format=VK_FORMAT_UNDEFINED;
     VkExtent2D extent{};
     VkRenderPass renderPass=VK_NULL_HANDLE;
+    VkPipelineLayout triangleLayout=VK_NULL_HANDLE;
+    VkPipeline trianglePipeline=VK_NULL_HANDLE;
+    VkBuffer vertexBuffer=VK_NULL_HANDLE;
+    VkDeviceMemory vertexMemory=VK_NULL_HANDLE;
+    void* mappedVertices=nullptr;
     VkCommandPool commandPool=VK_NULL_HANDLE;
     std::vector<VkImageView> views;
     std::vector<VkFramebuffer> framebuffers;
@@ -54,6 +61,16 @@ struct VulkanPresenter {
     PFN_vkDestroyCommandPool destroyCommandPool=nullptr;
     PFN_vkDestroySemaphore destroySemaphore=nullptr;
     PFN_vkDestroyFence destroyFence=nullptr;
+    PFN_vkDestroyPipeline destroyPipeline=nullptr;
+    PFN_vkDestroyPipelineLayout destroyPipelineLayout=nullptr;
+    PFN_vkDestroyBuffer destroyBuffer=nullptr;
+    PFN_vkFreeMemory freeMemory=nullptr;
+    PFN_vkUnmapMemory unmapMemory=nullptr;
+    PFN_vkCmdBindPipeline cmdBindPipeline=nullptr;
+    PFN_vkCmdBindVertexBuffers cmdBindVertexBuffers=nullptr;
+    PFN_vkCmdDraw cmdDraw=nullptr;
+    PFN_vkCmdSetViewport cmdSetViewport=nullptr;
+    PFN_vkCmdSetScissor cmdSetScissor=nullptr;
     std::string error;
 
     template<class T> T inst(const char* n) { return reinterpret_cast<T>(gip ? gip(instance,n) : nullptr); }
@@ -65,6 +82,10 @@ struct VulkanPresenter {
         framebuffers.clear();
         for (auto v:views) if (v && destroyImageView) destroyImageView(device,v,nullptr);
         views.clear();
+        if (trianglePipeline && destroyPipeline) destroyPipeline(device,trianglePipeline,nullptr);
+        trianglePipeline=VK_NULL_HANDLE;
+        if (triangleLayout && destroyPipelineLayout) destroyPipelineLayout(device,triangleLayout,nullptr);
+        triangleLayout=VK_NULL_HANDLE;
         if (renderPass && destroyRenderPass) destroyRenderPass(device,renderPass,nullptr);
         renderPass=VK_NULL_HANDLE;
         if (swapchain && destroySwapchain) destroySwapchain(device,swapchain,nullptr);
@@ -75,6 +96,12 @@ struct VulkanPresenter {
         d3d9vk::set_presenter_ready(false);
         cleanupSwapchain();
         if (device) {
+            if (mappedVertices && unmapMemory && vertexMemory) unmapMemory(device,vertexMemory);
+            mappedVertices=nullptr;
+            if (vertexBuffer && destroyBuffer) destroyBuffer(device,vertexBuffer,nullptr);
+            vertexBuffer=VK_NULL_HANDLE;
+            if (vertexMemory && freeMemory) freeMemory(device,vertexMemory,nullptr);
+            vertexMemory=VK_NULL_HANDLE;
             // Initialization can fail halfway through loading device functions or
             // creating synchronization objects. Guard both handles and function
             // pointers so cleanup is safe on every partial-initialization path.
@@ -116,6 +143,16 @@ struct VulkanPresenter {
         LOAD_FN(destroyCommandPool, PFN_vkDestroyCommandPool, "vkDestroyCommandPool");
         LOAD_FN(destroySemaphore, PFN_vkDestroySemaphore, "vkDestroySemaphore");
         LOAD_FN(destroyFence, PFN_vkDestroyFence, "vkDestroyFence");
+        LOAD_FN(destroyPipeline, PFN_vkDestroyPipeline, "vkDestroyPipeline");
+        LOAD_FN(destroyPipelineLayout, PFN_vkDestroyPipelineLayout, "vkDestroyPipelineLayout");
+        LOAD_FN(destroyBuffer, PFN_vkDestroyBuffer, "vkDestroyBuffer");
+        LOAD_FN(freeMemory, PFN_vkFreeMemory, "vkFreeMemory");
+        LOAD_FN(unmapMemory, PFN_vkUnmapMemory, "vkUnmapMemory");
+        LOAD_FN(cmdBindPipeline, PFN_vkCmdBindPipeline, "vkCmdBindPipeline");
+        LOAD_FN(cmdBindVertexBuffers, PFN_vkCmdBindVertexBuffers, "vkCmdBindVertexBuffers");
+        LOAD_FN(cmdDraw, PFN_vkCmdDraw, "vkCmdDraw");
+        LOAD_FN(cmdSetViewport, PFN_vkCmdSetViewport, "vkCmdSetViewport");
+        LOAD_FN(cmdSetScissor, PFN_vkCmdSetScissor, "vkCmdSetScissor");
 #undef LOAD_FN
         return true;
     }
@@ -201,6 +238,7 @@ struct VulkanPresenter {
         VkSubpassDescription sub{}; sub.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS; sub.colorAttachmentCount=1; sub.pColorAttachments=&ref;
         VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO}; rp.attachmentCount=1; rp.pAttachments=&att; rp.subpassCount=1; rp.pSubpasses=&sub;
         r=createRender(device,&rp,nullptr,&renderPass); if(r!=VK_SUCCESS) { error="No se pudo crear render pass"; return false; }
+        if(!createTriangleResources()) return false;
         for(auto view:views) { VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO}; fi.renderPass=renderPass; fi.attachmentCount=1; fi.pAttachments=&view; fi.width=extent.width; fi.height=extent.height; fi.layers=1; VkFramebuffer fb; r=createFb(device,&fi,nullptr,&fb); if(r!=VK_SUCCESS) { error="No se pudo crear framebuffer"; return false; } framebuffers.push_back(fb); }
         VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO}; pi.queueFamilyIndex=family; pi.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
         r=createPool(device,&pi,nullptr,&commandPool); if(r!=VK_SUCCESS) { error="No se pudo crear command pool"; return false; }
@@ -209,6 +247,94 @@ struct VulkanPresenter {
         VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO}; if(createSem(device,&si,nullptr,&acquired)!=VK_SUCCESS||createSem(device,&si,nullptr,&rendered)!=VK_SUCCESS) { error="No se pudieron crear semáforos"; return false; }
         VkFenceCreateInfo fenceInfo{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO}; fenceInfo.flags=VK_FENCE_CREATE_SIGNALED_BIT;
         if(createFence(device,&fenceInfo,nullptr,&fence)!=VK_SUCCESS) { error="No se pudo crear fence"; return false; }
+        return true;
+    }
+    bool createTriangleResources() {
+        auto createShader=dev<PFN_vkCreateShaderModule>("vkCreateShaderModule");
+        auto destroyShader=dev<PFN_vkDestroyShaderModule>("vkDestroyShaderModule");
+        auto createLayout=dev<PFN_vkCreatePipelineLayout>("vkCreatePipelineLayout");
+        auto createPipelines=dev<PFN_vkCreateGraphicsPipelines>("vkCreateGraphicsPipelines");
+        auto createBuffer=dev<PFN_vkCreateBuffer>("vkCreateBuffer");
+        auto getBufferReq=dev<PFN_vkGetBufferMemoryRequirements>("vkGetBufferMemoryRequirements");
+        auto allocateMemory=dev<PFN_vkAllocateMemory>("vkAllocateMemory");
+        auto bindBuffer=dev<PFN_vkBindBufferMemory>("vkBindBufferMemory");
+        auto mapMemory=dev<PFN_vkMapMemory>("vkMapMemory");
+        auto getMemoryProps=inst<PFN_vkGetPhysicalDeviceMemoryProperties>("vkGetPhysicalDeviceMemoryProperties");
+        if(!createShader||!destroyShader||!createLayout||!createPipelines||!createBuffer||
+           !getBufferReq||!allocateMemory||!bindBuffer||!mapMemory||!getMemoryProps) {
+            error="Faltan funciones Vulkan para pipeline/vertex buffer"; return false;
+        }
+        VkShaderModule vert=VK_NULL_HANDLE, frag=VK_NULL_HANDLE;
+        VkShaderModuleCreateInfo sm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        sm.codeSize=sizeof(d3d9vk::shaders::kTriangleVertexSpv);
+        sm.pCode=d3d9vk::shaders::kTriangleVertexSpv;
+        VkResult r=createShader(device,&sm,nullptr,&vert);
+        if(r!=VK_SUCCESS) { error="No se pudo crear shader vertex: "+std::to_string(r); return false; }
+        sm.codeSize=sizeof(d3d9vk::shaders::kTriangleFragmentSpv);
+        sm.pCode=d3d9vk::shaders::kTriangleFragmentSpv;
+        r=createShader(device,&sm,nullptr,&frag);
+        if(r!=VK_SUCCESS) { destroyShader(device,vert,nullptr); error="No se pudo crear shader fragment: "+std::to_string(r); return false; }
+        VkPipelineLayoutCreateInfo li{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        r=createLayout(device,&li,nullptr,&triangleLayout);
+        if(r!=VK_SUCCESS) { destroyShader(device,vert,nullptr); destroyShader(device,frag,nullptr); error="No se pudo crear pipeline layout"; return false; }
+        VkPipelineShaderStageCreateInfo stages[2]{};
+        stages[0].sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        stages[0].stage=VK_SHADER_STAGE_VERTEX_BIT; stages[0].module=vert; stages[0].pName="main";
+        stages[1].sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        stages[1].stage=VK_SHADER_STAGE_FRAGMENT_BIT; stages[1].module=frag; stages[1].pName="main";
+        VkVertexInputBindingDescription binding{0u,sizeof(d3d9vk::Vertex),VK_VERTEX_INPUT_RATE_VERTEX};
+        VkVertexInputAttributeDescription attrs[2]={{0u,0u,VK_FORMAT_R32G32B32_SFLOAT,0u},
+                                                    {1u,0u,VK_FORMAT_R8G8B8A8_UNORM,12u}};
+        VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+        vi.vertexBindingDescriptionCount=1; vi.pVertexBindingDescriptions=&binding;
+        vi.vertexAttributeDescriptionCount=2; vi.pVertexAttributeDescriptions=attrs;
+        VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+        ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+        vp.viewportCount=1; vp.scissorCount=1;
+        VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+        rs.polygonMode=VK_POLYGON_MODE_FILL; rs.cullMode=VK_CULL_MODE_NONE;
+        rs.frontFace=VK_FRONT_FACE_COUNTER_CLOCKWISE; rs.lineWidth=1.0f;
+        VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+        ms.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
+        VkPipelineColorBlendAttachmentState blend{};
+        blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT|VK_COLOR_COMPONENT_A_BIT;
+        VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+        cb.attachmentCount=1; cb.pAttachments=&blend;
+        VkDynamicState dynamics[2]={VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR};
+        VkPipelineDynamicStateCreateInfo dyn{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+        dyn.dynamicStateCount=2; dyn.pDynamicStates=dynamics;
+        VkGraphicsPipelineCreateInfo pi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+        pi.stageCount=2; pi.pStages=stages; pi.pVertexInputState=&vi; pi.pInputAssemblyState=&ia;
+        pi.pViewportState=&vp; pi.pRasterizationState=&rs; pi.pMultisampleState=&ms;
+        pi.pColorBlendState=&cb; pi.pDynamicState=&dyn; pi.layout=triangleLayout; pi.renderPass=renderPass; pi.subpass=0;
+        pi.basePipelineIndex=-1;
+        r=createPipelines(device,VK_NULL_HANDLE,1,&pi,nullptr,&trianglePipeline);
+        destroyShader(device,vert,nullptr); destroyShader(device,frag,nullptr);
+        if(r!=VK_SUCCESS) { error="No se pudo crear pipeline de triángulos: "+std::to_string(r); return false; }
+        VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bi.size=VkDeviceSize(d3d9vk::kMaxVertices*sizeof(d3d9vk::Vertex));
+        bi.usage=VK_BUFFER_USAGE_VERTEX_BUFFER_BIT; bi.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
+        r=createBuffer(device,&bi,nullptr,&vertexBuffer);
+        if(r!=VK_SUCCESS) { error="No se pudo crear vertex buffer: "+std::to_string(r); return false; }
+        VkMemoryRequirements req{}; getBufferReq(device,vertexBuffer,&req);
+        VkPhysicalDeviceMemoryProperties mp{}; getMemoryProps(physical,&mp);
+        uint32_t memoryType=UINT32_MAX;
+        for(uint32_t i=0;i<mp.memoryTypeCount;i++) {
+            const VkMemoryPropertyFlags flags=mp.memoryTypes[i].propertyFlags;
+            if((req.memoryTypeBits&(1u<<i)) &&
+               (flags&(VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))==
+               (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) { memoryType=i; break; }
+        }
+        if(memoryType==UINT32_MAX) { error="GPU sin memoria HOST_VISIBLE|HOST_COHERENT para vértices"; return false; }
+        VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        mai.allocationSize=req.size; mai.memoryTypeIndex=memoryType;
+        r=allocateMemory(device,&mai,nullptr,&vertexMemory);
+        if(r!=VK_SUCCESS) { error="No se pudo reservar memoria de vértices"; return false; }
+        r=bindBuffer(device,vertexBuffer,vertexMemory,0);
+        if(r!=VK_SUCCESS) { error="No se pudo enlazar memoria del vertex buffer"; return false; }
+        r=mapMemory(device,vertexMemory,0,bi.size,0,&mappedVertices);
+        if(r!=VK_SUCCESS||!mappedVertices) { error="No se pudo mapear vertex buffer"; return false; }
         return true;
     }
     std::string draw() {
@@ -221,10 +347,25 @@ struct VulkanPresenter {
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; bi.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         if(beginCommand(commands[index],&bi)!=VK_SUCCESS) return "Vulkan: begin command falló";
         const uint32_t argb=d3d9vk::current_clear();
+        const std::vector<d3d9vk::Vertex> vertices=d3d9vk::take_vertices();
+        if(vertices.size()>d3d9vk::kMaxVertices) return "Vulkan: demasiados vértices";
+        if(!vertices.empty() && mappedVertices)
+            std::memcpy(mappedVertices,vertices.data(),vertices.size()*sizeof(d3d9vk::Vertex));
         VkClearValue clear{};
         clear.color={{float((argb>>16)&0xFFu)/255.f,float((argb>>8)&0xFFu)/255.f,float(argb&0xFFu)/255.f,float((argb>>24)&0xFFu)/255.f}};
         VkRenderPassBeginInfo ri{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO}; ri.renderPass=renderPass; ri.framebuffer=framebuffers[index]; ri.renderArea={{0,0},extent}; ri.clearValueCount=1; ri.pClearValues=&clear;
-        cmdBeginRenderPass(commands[index],&ri,VK_SUBPASS_CONTENTS_INLINE); cmdEndRenderPass(commands[index]);
+        cmdBeginRenderPass(commands[index],&ri,VK_SUBPASS_CONTENTS_INLINE);
+        if(!vertices.empty() && trianglePipeline && vertexBuffer) {
+            VkViewport viewport{0.0f,0.0f,float(extent.width),float(extent.height),0.0f,1.0f};
+            VkRect2D scissor{{0,0},extent};
+            const VkDeviceSize offset=0;
+            cmdSetViewport(commands[index],0,1,&viewport);
+            cmdSetScissor(commands[index],0,1,&scissor);
+            cmdBindPipeline(commands[index],VK_PIPELINE_BIND_POINT_GRAPHICS,trianglePipeline);
+            cmdBindVertexBuffers(commands[index],0,1,&vertexBuffer,&offset);
+            cmdDraw(commands[index],uint32_t(vertices.size()),1,0,0);
+        }
+        cmdEndRenderPass(commands[index]);
         if(endCommand(commands[index])!=VK_SUCCESS) return "Vulkan: end command falló";
         VkPipelineStageFlags stage=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
         VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO}; submit.waitSemaphoreCount=1; submit.pWaitSemaphores=&acquired; submit.pWaitDstStageMask=&stage; submit.commandBufferCount=1; submit.pCommandBuffers=&commands[index]; submit.signalSemaphoreCount=1; submit.pSignalSemaphores=&rendered;
@@ -235,7 +376,7 @@ struct VulkanPresenter {
         VkPresentInfoKHR p{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR}; p.waitSemaphoreCount=1; p.pWaitSemaphores=&rendered; p.swapchainCount=1; p.pSwapchains=&swapchain; p.pImageIndices=&index;
         r=present(queue,&p); if(r==VK_ERROR_OUT_OF_DATE_KHR||r==VK_SUBOPTIMAL_KHR) return "Vulkan: superficie requiere recreación";
         if(r!=VK_SUCCESS) return "Vulkan: present falló "+std::to_string(r);
-        return "OK";
+        return vertices.empty() ? "OK · Vulkan clear" : "OK · Vulkan triángulos: "+std::to_string(vertices.size()/3u);
     }
 };
 VulkanPresenter presenter;
@@ -253,7 +394,7 @@ Java_com_dovahkiin_emulator_VulkanSurfaceView_nativeInitVulkan(JNIEnv* env,jobje
     }
     d3d9vk::set_presenter_ready(true);
     VkPhysicalDeviceProperties props{}; auto getProps=presenter.inst<PFN_vkGetPhysicalDeviceProperties>("vkGetPhysicalDeviceProperties"); if(getProps) getProps(presenter.physical,&props);
-    std::string message="VULKAN_PRESENT_READY · Presentación Vulkan REAL activa\nGPU: "+std::string(props.deviceName)+"\nSwapchain: "+std::to_string(presenter.extent.width)+" × "+std::to_string(presenter.extent.height)+"\nRender pass y presentación FIFO operativos.";
+    std::string message="VULKAN_PRESENT_READY · Presentación Vulkan REAL activa\nGPU: "+std::string(props.deviceName)+"\nSwapchain: "+std::to_string(presenter.extent.width)+" × "+std::to_string(presenter.extent.height)+"\nRender pass, pipeline XYZ|DIFFUSE y presentación FIFO operativos.";
     return env->NewStringUTF(message.c_str());
 }
 extern "C" JNIEXPORT jstring JNICALL

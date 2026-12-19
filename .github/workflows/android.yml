@@ -1,5 +1,5 @@
 # Build v8.42 after Kotlin gamepad label fix
-name: Build Dovahkiin Emulator APK
+name: Build Dovahkiin Emulator APK · v8.43 triangle pipeline
 on:
   push:
     branches: [ main, investigacion-inno-setup ]
@@ -45,10 +45,16 @@ jobs:
           PROJECT_DIR="$(find /tmp/dovahkiin-source -name settings.gradle.kts -print -quit | xargs dirname)"
           test -n "$PROJECT_DIR" && test -f "$PROJECT_DIR/settings.gradle.kts"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-      - name: Apply v8.42 with touch controls, gamepad bridge, virtual Inno index and signature validation
+      - name: Apply v8.43 with D3D9 triangle pipeline, touch controls and virtual Inno index
         run: |
+          sudo apt-get update
+          sudo apt-get install -y glslang-tools
           APP_DIR="$(find "$PROJECT_DIR" -path '*/app/build.gradle.kts' -print -quit | xargs dirname)"
           test -n "$APP_DIR"
+          mkdir -p "$APP_DIR/src/main/cpp"
+          glslangValidator -V "$GITHUB_WORKSPACE/shaders/d3d9_triangle.vert" -o /tmp/d3d9_triangle.vert.spv
+          glslangValidator -V "$GITHUB_WORKSPACE/shaders/d3d9_triangle.frag" -o /tmp/d3d9_triangle.frag.spv
+          python3 "$GITHUB_WORKSPACE/tools/embed_spirv.py" "$APP_DIR/src/main/cpp/d3d9_triangle_shaders.h" /tmp/d3d9_triangle.vert.spv /tmp/d3d9_triangle.frag.spv
           mkdir -p "$APP_DIR/src/main/java/com/dovahkiin/emulator" "$APP_DIR/src/main/cpp"
           cp MainActivity.kt "$APP_DIR/src/main/java/com/dovahkiin/emulator/MainActivity.kt"
           cp Iso9660Reader.kt "$APP_DIR/src/main/java/com/dovahkiin/emulator/Iso9660Reader.kt"
@@ -72,7 +78,7 @@ jobs:
           NATIVE_TARGET="$(grep -m1 -E '^[[:space:]]*add_library\(' "$CMAKE_FILE" | sed -E 's/^[[:space:]]*add_library\(([A-Za-z0-9_]+).*/\1/')"
           test -n "$NATIVE_TARGET"
           printf '\ntarget_sources(%s PRIVATE vulkan_surface.cpp)\nfind_library(dovahkiin_dl_lib dl)\nfind_library(dovahkiin_android_lib android)\ntarget_link_libraries(%s ${dovahkiin_dl_lib} ${dovahkiin_android_lib})\n' "$NATIVE_TARGET" "$NATIVE_TARGET" >> "$CMAKE_FILE"
-          sed -i 's/versionCode = 7/versionCode = 122/; s/versionName = "0.7"/versionName = "8.42"/' "$APP_DIR/build.gradle.kts"
+          sed -i 's/versionCode = 7/versionCode = 123/; s/versionName = "0.7"/versionName = "8.43"/' "$APP_DIR/build.gradle.kts"
           printf '\ndependencies { implementation("org.tukaani:xz:1.10"); implementation("org.apache.commons:commons-compress:1.27.1"); implementation("androidx.documentfile:documentfile:1.0.1") }\n' >> "$APP_DIR/build.gradle.kts"
           cat >> "$APP_DIR/build.gradle.kts" <<'EOF'
 
@@ -126,6 +132,6 @@ jobs:
           test -n "$APK_CERT" && test "$APK_CERT" = "$KEY_CERT"
       - uses: actions/upload-artifact@v4
         with:
-          name: dovahkiin-emulator-v8.42-touch-input-bridge-debug
+          name: dovahkiin-emulator-v8.43-d3d9-triangle-pipeline-debug
           path: /tmp/dovahkiin-source/**/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error

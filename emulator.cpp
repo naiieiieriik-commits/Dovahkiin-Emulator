@@ -1578,7 +1578,7 @@ static bool guest_com_dispatch_self_test() {
         memory.write32(stack + 0x54u, object);
         cpu.r[ESP] = stack + 0x50u;
         cpu.eip = thunk + 32u;
-        if (!dispatch_com_method(cpu) || cpu.eip != 0x401008u ||
+        if (!dispatch_com_method(cpu) || cpu.eip != 0x401014u ||
             cpu.r[EAX] != 1u || memory.read32(object + 4u) != 1u) return false;
         memory.write32(stack + 0x60u, 0x401018u);
         memory.write32(stack + 0x64u, object);

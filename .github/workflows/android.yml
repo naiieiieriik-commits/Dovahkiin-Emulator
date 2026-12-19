@@ -67,6 +67,7 @@ jobs:
           cp win32_process_environment.h "$APP_DIR/src/main/cpp/win32_process_environment.h"
           cp d3d9_vk_formats.h "$APP_DIR/src/main/cpp/d3d9_vk_formats.h"
           cp d3d9_guest_abi.h "$APP_DIR/src/main/cpp/d3d9_guest_abi.h"
+          cp d3d9_vk_bridge.h "$APP_DIR/src/main/cpp/d3d9_vk_bridge.h"
           CMAKE_FILE="$APP_DIR/src/main/cpp/CMakeLists.txt"
           NATIVE_TARGET="$(grep -m1 -E '^[[:space:]]*add_library\(' "$CMAKE_FILE" | sed -E 's/^[[:space:]]*add_library\(([A-Za-z0-9_]+).*/\1/')"
           test -n "$NATIVE_TARGET"

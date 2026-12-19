@@ -1,0 +1,1 @@
+Build trigger for v8.48: extended x87 math/transcendentals, FILD m64, FIST/FISTP/FISTTP, FLDCW/FNSTCW and native self-tests.

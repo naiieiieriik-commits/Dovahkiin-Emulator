@@ -527,6 +527,8 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         layout.addView(graphicsStats)
         layout.addView(gpuInfo)
         layout.addView(graphicsBackendInfo)
+        layout.addView(vulkanStatus)
+        layout.addView(vulkanView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(180)))
         layout.addView(TextView(this).apply { text = "Presentación Vulkan nativa (prueba de pantalla)"; textSize = 18f; setPadding(0, 14, 0, 6) })
         layout.addView(vulkanView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(180)))
         layout.addView(vulkanStatus)

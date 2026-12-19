@@ -73,11 +73,14 @@ struct VulkanPresenter {
     void cleanup() {
         cleanupSwapchain();
         if (device) {
-            if (acquired) destroySemaphore(device,acquired,nullptr);
-            if (rendered) destroySemaphore(device,rendered,nullptr);
-            if (fence) destroyFence(device,fence,nullptr);
-            if (commandPool) destroyCommandPool(device,commandPool,nullptr);
+            // Initialization can fail halfway through loading device functions or
+            // creating synchronization objects. Guard both handles and function
+            // pointers so cleanup is safe on every partial-initialization path.
             if (deviceWaitIdle) deviceWaitIdle(device);
+            if (acquired && destroySemaphore) destroySemaphore(device,acquired,nullptr);
+            if (rendered && destroySemaphore) destroySemaphore(device,rendered,nullptr);
+            if (fence && destroyFence) destroyFence(device,fence,nullptr);
+            if (commandPool && destroyCommandPool) destroyCommandPool(device,commandPool,nullptr);
             if (destroyDevice) destroyDevice(device,nullptr);
         }
         acquired=rendered=VK_NULL_HANDLE; fence=VK_NULL_HANDLE; commandPool=VK_NULL_HANDLE; device=VK_NULL_HANDLE;

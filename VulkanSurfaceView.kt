@@ -7,15 +7,19 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.os.Handler
 import android.os.Looper
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Real Vulkan presentation test. The native renderer owns the Vulkan instance,
- * Android surface, swapchain and presentation queue for this Surface lifecycle.
+ * Superficie de presentación Vulkan. Las operaciones de creación y destrucción
+ * se serializan para que un callback tardío no reactive una superficie antigua.
  */
 class VulkanSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
     private val handler = Handler(Looper.getMainLooper())
-    private var active = false
-    private var nativeReady = false
+    private val lifecycleExecutor = Executors.newSingleThreadExecutor()
+    private val generation = AtomicLong(0L)
+    @Volatile private var active = false
+    @Volatile private var nativeReady = false
     var statusListener: ((String) -> Unit)? = null
 
     init {
@@ -25,15 +29,22 @@ class VulkanSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
 
     override fun surfaceCreated(holder: SurfaceHolder) {
         active = true
-        Thread {
-            val result = try { nativeInitVulkan(holder.surface) }
+        nativeReady = false
+        val request = generation.incrementAndGet()
+        val surface = holder.surface
+        lifecycleExecutor.execute {
+            val result = try { nativeInitVulkan(surface) }
             catch (e: Exception) { "Vulkan Android: error al iniciar: ${e.message ?: "desconocido"}" }
             post {
+                if (generation.get() != request || !active) {
+                    lifecycleExecutor.execute { nativeDestroyVulkan() }
+                    return@post
+                }
                 nativeReady = result.startsWith("VULKAN_PRESENT_READY")
                 statusListener?.invoke(result.removePrefix("VULKAN_PRESENT_READY").trim())
                 if (nativeReady) handler.post(frameTask)
             }
-        }.start()
+        }
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
@@ -46,8 +57,9 @@ class VulkanSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         active = false
         nativeReady = false
+        generation.incrementAndGet()
         handler.removeCallbacks(frameTask)
-        Thread { nativeDestroyVulkan() }.start()
+        lifecycleExecutor.execute { nativeDestroyVulkan() }
     }
 
     private val frameTask = object : Runnable {
@@ -55,7 +67,7 @@ class VulkanSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
             if (!active || !nativeReady) return
             val result = try { nativeRenderVulkanFrame() } catch (e: Exception) { "Vulkan frame: ${e.message ?: "error"}" }
             if (!result.isNullOrBlank() && result != "OK") statusListener?.invoke(result)
-            handler.postDelayed(this, 16L)
+            if (active && nativeReady) handler.postDelayed(this, 16L)
         }
     }
 

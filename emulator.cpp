@@ -3,6 +3,7 @@
 #include <vulkan/vulkan.h>
 #include <cstdint>
 #include <cmath>
+#include <ctime>
 #include <cstring>
 #include <atomic>
 #include <algorithm>
@@ -192,6 +193,7 @@ static uint32_t builtin_module_handle(const std::string& raw_name) {
     if(name=="comctl32.dll") return 0x73000000u;
     if(name=="user32.dll") return 0x72000000u;
     if(name=="d3d9.dll") return 0x71000000u;
+    if(name=="winmm.dll") return 0x78000000u;
     return 0u;
 }
 static std::string builtin_module_name(const std::string& raw_name) {
@@ -303,6 +305,13 @@ static bool make_dynamic_api(const std::string& name,uint32_t address,pe32::ApiB
  else if(name=="GetLastError")out.id=pe32::ApiId::GetLastError;
  else if(name=="SetLastError"){out.id=pe32::ApiId::SetLastError;out.argument_bytes=4;}
  else if(name=="GetSystemTimeAsFileTime"){out.id=pe32::ApiId::GetSystemTimeAsFileTime;out.argument_bytes=4;}
+ else if(name=="GetSystemTime"){out.id=pe32::ApiId::GetSystemTime;out.argument_bytes=4;}
+ else if(name=="GetLocalTime"){out.id=pe32::ApiId::GetLocalTime;out.argument_bytes=4;}
+ else if(name=="timeGetTime")out.id=pe32::ApiId::TimeGetTime;
+ else if(name=="timeBeginPeriod"){out.id=pe32::ApiId::TimeBeginPeriod;out.argument_bytes=4;}
+ else if(name=="timeEndPeriod"){out.id=pe32::ApiId::TimeEndPeriod;out.argument_bytes=4;}
+ else if(name=="timeGetDevCaps"){out.id=pe32::ApiId::TimeGetDevCaps;out.argument_bytes=8;}
+ else if(name=="timeGetSystemTime"){out.id=pe32::ApiId::TimeGetSystemTime;out.argument_bytes=8;}
  else if(name=="IsDebuggerPresent")out.id=pe32::ApiId::IsDebuggerPresent;
  else if(name=="GetSystemInfo"){out.id=pe32::ApiId::GetSystemInfo;out.argument_bytes=4;}
  else if(name=="GetNativeSystemInfo"){out.id=pe32::ApiId::GetNativeSystemInfo;out.argument_bytes=4;}
@@ -799,6 +808,34 @@ case pe32::ApiId::GetTickCount64:{uint64_t value=c.virtual_time_ms;c.r[EAX]=uint
 case pe32::ApiId::QueryPerformanceCounter:
 case pe32::ApiId::QueryPerformanceFrequency:{uint32_t output=arg0;if(!c.guest||!output||output>UINT32_MAX-4u){c.r[EAX]=0;c.last_error=87;break;}try{uint64_t value=api.id==pe32::ApiId::QueryPerformanceFrequency?10000000ull:(uint64_t(c.virtual_time_ms)*10000ull+(++c.qpc_reads));c.guest->write32(output,uint32_t(value));c.guest->write32(output+4,uint32_t(value>>32));c.r[EAX]=1;c.last_error=0;}catch(...){c.r[EAX]=0;c.last_error=998;}break;}
 case pe32::ApiId::GetSystemTimeAsFileTime:{uint32_t output=arg0;if(!c.guest||!output||output>UINT32_MAX-4u){c.last_error=87;break;}try{uint64_t value=116444736000000000ull+uint64_t(c.virtual_time_ms)*10000ull;c.guest->write32(output,uint32_t(value));c.guest->write32(output+4,uint32_t(value>>32));c.last_error=0;}catch(...){c.last_error=998;}break;}
+case pe32::ApiId::GetSystemTime:case pe32::ApiId::GetLocalTime:{
+ uint32_t output=arg0;
+ if(!c.guest||!output||output>UINT32_MAX-15u){c.last_error=87;break;}
+ const std::time_t seconds=static_cast<std::time_t>(c.virtual_time_ms/1000u);
+ std::tm calendar{};
+ std::tm* converted=(api.id==pe32::ApiId::GetLocalTime)?localtime_r(&seconds,&calendar):gmtime_r(&seconds,&calendar);
+ if(!converted){c.last_error=87;break;}
+ auto put_word=[&](uint32_t offset,uint16_t value){c.guest->write8(output+offset,uint8_t(value));c.guest->write8(output+offset+1u,uint8_t(value>>8u));};
+ put_word(0,uint16_t(calendar.tm_year+1900));put_word(2,uint16_t(calendar.tm_mon+1));
+ put_word(4,uint16_t(calendar.tm_wday));put_word(6,uint16_t(calendar.tm_mday));
+ put_word(8,uint16_t(calendar.tm_hour));put_word(10,uint16_t(calendar.tm_min));
+ put_word(12,uint16_t(calendar.tm_sec));put_word(14,uint16_t(c.virtual_time_ms%1000u));
+ c.last_error=0;break;
+}
+case pe32::ApiId::TimeGetTime:c.r[EAX]=(c.tick_counter+=16u);break;
+case pe32::ApiId::TimeBeginPeriod:case pe32::ApiId::TimeEndPeriod:c.r[EAX]=0;break;
+case pe32::ApiId::TimeGetDevCaps:{
+ uint32_t output=arg(0),size=arg(1);
+ if(!c.guest||!output||output>UINT32_MAX-7u||size<8u){c.r[EAX]=11u;break;}
+ try{c.guest->write32(output,1u);c.guest->write32(output+4u,1000u);c.r[EAX]=0u;}
+ catch(...){c.r[EAX]=11u;}break;
+}
+case pe32::ApiId::TimeGetSystemTime:{
+ uint32_t output=arg(0),size=arg(1);
+ if(!c.guest||!output||output>UINT32_MAX-11u||size<12u){c.r[EAX]=11u;break;}
+ try{c.guest->write32(output,1u);c.guest->write32(output+4u,c.tick_counter);c.guest->write32(output+8u,0u);c.r[EAX]=0u;}
+ catch(...){c.r[EAX]=11u;}break;
+}
 case pe32::ApiId::IsDebuggerPresent:c.r[EAX]=0;break;
 case pe32::ApiId::GetCurrentProcess:c.r[EAX]=0xFFFFFFFFu;break;
 case pe32::ApiId::GetCurrentThread:c.r[EAX]=0xFFFFFFFEu;break;
@@ -2270,7 +2307,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_dovahkiin_emulator_MainActivity_na
    "DeleteFileA","GetFileAttributesA","FindFirstFileA","FindNextFileA","FindClose","SetEndOfFile","FlushFileBuffers","GetProcessHeap","HeapAlloc","HeapFree",
    "HeapSize","GetCurrentDirectoryA","SetCurrentDirectoryA","GetEnvironmentVariableA","SetEnvironmentVariableA",
    "GetCommandLineA","GetCommandLineW","GetEnvironmentStringsA","GetEnvironmentStringsW","FreeEnvironmentStringsA","FreeEnvironmentStringsW","GetModuleFileNameA","GetModuleHandleA","GetFileType","GetFileSizeEx","GetFullPathNameA",
-   "Sleep","QueryPerformanceCounter","QueryPerformanceFrequency","GetTickCount64","GetSystemTimeAsFileTime",
+   "Sleep","QueryPerformanceCounter","QueryPerformanceFrequency","GetTickCount64","GetSystemTimeAsFileTime","GetSystemTime","GetLocalTime","timeGetTime","timeBeginPeriod","timeEndPeriod","timeGetDevCaps","timeGetSystemTime",
    "IsDebuggerPresent","GetCurrentProcess","GetCurrentThread","GetSystemInfo","GetVersion","CreateHardLinkW",
    "LoadLibraryA","LoadLibraryW","GetModuleHandleW","GetProcAddress","FreeLibrary",
    "InitCommonControls","GetDesktopWindow","GetActiveWindow","GetForegroundWindow","IsWindow","GetWindowThreadProcessId","GetKeyState","GetAsyncKeyState","GetCursorPos","SetCursorPos","GetDoubleClickTime","RegOpenKeyExW","RegQueryValueExW","RegCloseKey","OpenProcessToken","LookupPrivilegeValueW","AdjustTokenPrivileges"
@@ -2909,6 +2946,46 @@ std::vector<uint8_t> win_code;auto wp=[&](uint32_t v){win_code.push_back(0x68);f
 Cpu win_cpu;win_cpu.guest=&win_space;win_cpu.api_bindings=&win_apis;win_cpu.stack_low=0x70000000;win_cpu.stack_high=0x70010000;win_cpu.r[ESP]=0x70010000;win_cpu.eip=0x60014000;run(win_cpu,128);
 uint64_t qpf=uint64_t(win_space.read32(0x71000000))|(uint64_t(win_space.read32(0x71000004))<<32);uint64_t qpc=uint64_t(win_space.read32(0x71000008))|(uint64_t(win_space.read32(0x7100000C))<<32);uint64_t ft=uint64_t(win_space.read32(0x71000040))|(uint64_t(win_space.read32(0x71000044))<<32);
 bool winApiOk=win_cpu.halted&&qpf==10000000ull&&qpc>=1250000ull&&qpc<1250010ull&&win_space.read32(0x71000014)==4096&&win_space.read32(0x71000024)==1&&win_cpu.r[EDI]==0&&win_cpu.r[ECX]==0x4A65000Au&&win_cpu.r[EAX]==125&&ft==116444736001250000ull;
+ // WinMM + SYSTEMTIME regression: multimedia clock, period calls, caps and virtual calendar.
+ std::vector<pe32::ApiBinding> winmm_apis={
+  {pe32::ApiId::GetSystemTime,0x7FFE0680u,4,"GetSystemTime"},
+  {pe32::ApiId::GetLocalTime,0x7FFE0690u,4,"GetLocalTime"},
+  {pe32::ApiId::TimeGetTime,0x7FFE06A0u,0,"timeGetTime"},
+  {pe32::ApiId::TimeBeginPeriod,0x7FFE06B0u,4,"timeBeginPeriod"},
+  {pe32::ApiId::TimeEndPeriod,0x7FFE06C0u,4,"timeEndPeriod"},
+  {pe32::ApiId::TimeGetDevCaps,0x7FFE06D0u,8,"timeGetDevCaps"},
+  {pe32::ApiId::TimeGetSystemTime,0x7FFE06E0u,8,"timeGetSystemTime"}
+ };
+ pe32::GuestAddressSpace winmm_space;
+ winmm_space.map(0x60015000u,std::vector<uint8_t>(0x1000u,0u));
+ winmm_space.map(0x70000000u,std::vector<uint8_t>(0x10000u,0u));
+ winmm_space.map(0x71000000u,std::vector<uint8_t>(0x1000u,0u));
+ std::vector<uint8_t> winmm_code;
+ auto wmp=[&](uint32_t v){winmm_code.push_back(0x68);for(int k=0;k<4;k++)winmm_code.push_back(uint8_t(v>>(8*k)));};
+ auto wmc=[&](uint32_t target){uint32_t next=0x60015000u+uint32_t(winmm_code.size())+5u;winmm_code.push_back(0xE8);uint32_t d=target-next;for(int k=0;k<4;k++)winmm_code.push_back(uint8_t(d>>(8*k)));};
+ wmp(0x71000000u);wmc(0x7FFE0680u);
+ wmp(0x71000020u);wmc(0x7FFE0690u);
+ wmc(0x7FFE06A0u);winmm_code.push_back(0x89);winmm_code.push_back(0xC3);
+ wmp(1u);wmc(0x7FFE06B0u);winmm_code.push_back(0x89);winmm_code.push_back(0xC6);
+ wmp(1u);wmc(0x7FFE06C0u);winmm_code.push_back(0x89);winmm_code.push_back(0xC7);
+ wmp(8u);wmp(0x71000040u);wmc(0x7FFE06D0u);
+ wmp(12u);wmp(0x71000050u);wmc(0x7FFE06E0u);
+ winmm_code.push_back(0xF4);winmm_space.map(0x60015000u,winmm_code);
+ Cpu winmm_cpu;winmm_cpu.guest=&winmm_space;winmm_cpu.api_bindings=&winmm_apis;
+ winmm_cpu.stack_low=0x70000000u;winmm_cpu.stack_high=0x70010000u;
+ winmm_cpu.r[ESP]=0x70010000u;winmm_cpu.eip=0x60015000u;run(winmm_cpu,160u);
+ const uint16_t system_year=uint16_t(winmm_space.read8(0x71000000u)|(uint16_t(winmm_space.read8(0x71000001u))<<8u));
+ const uint16_t system_month=uint16_t(winmm_space.read8(0x71000002u)|(uint16_t(winmm_space.read8(0x71000003u))<<8u));
+ const uint16_t system_day=uint16_t(winmm_space.read8(0x71000006u)|(uint16_t(winmm_space.read8(0x71000007u))<<8u));
+ const uint16_t local_year=uint16_t(winmm_space.read8(0x71000020u)|(uint16_t(winmm_space.read8(0x71000021u))<<8u));
+ const uint16_t local_month=uint16_t(winmm_space.read8(0x71000022u)|(uint16_t(winmm_space.read8(0x71000023u))<<8u));
+ const uint16_t local_day=uint16_t(winmm_space.read8(0x71000026u)|(uint16_t(winmm_space.read8(0x71000027u))<<8u));
+ bool winmmApiOk=winmm_cpu.halted&&winmm_cpu.r[EBX]==16u&&winmm_cpu.r[ESI]==0u&&winmm_cpu.r[EDI]==0u&&
+  system_year==1970u&&system_month==1u&&system_day==1u&&
+  local_year>=1969u&&local_year<=1970u&&local_month>=1u&&local_month<=12u&&local_day>=1u&&local_day<=31u&&
+  winmm_space.read32(0x71000040u)==1u&&winmm_space.read32(0x71000044u)==1000u&&
+  winmm_space.read32(0x71000050u)==1u&&winmm_space.read32(0x71000054u)==16u;
+
  // USER32 regression: desktop pseudo-window, handle validation, PID output, cursor and key-state queries.
  // Reset process-global Android input state so this self-test is deterministic even
  // when touch/gamepad events arrived before the diagnostic suite was requested.
@@ -3239,7 +3316,7 @@ try {
    {0x02,0x00},memLess,0u); // FICOMP m16
 } catch(...) { x87CompareOk=false; }
 x87SelfOk=x87SelfOk&&x87CompareOk;
-bool logicok=c.r[EBX]==0x179&&!c.zf&&c.halted&&c.r[EAX]==0x12345678&&mv==0x12345678&&sib.r[EBX]==0x12345678&&sv==0x12345678&&branch.r[EAX]==0&&branch.zf&&branch.halted&&flags.r[EAX]==0&&flags.cf&&flags.zf&&flags.halted;bool ok=x87SelfOk&&tlsSelfOk&&d3d9FormatOk&&d3d9DrawBridgeOk&&d3d9AbiOk&&d3d9ComDispatchOk&&exportTableOk&&processEnvironmentOk&&pebModuleListOk&&fsSegmentOk&&moduleLoaderRollbackOk&&moduleLoaderImportsOk&&moduleLoaderDeepOk&&utf16UnicodeOk&&wideEnvironmentOk&&diskSpaceApiOk&&pushaok&&bytearithok&&bytecarryok&&adcsbbok&&leaok&&divok&&idivok&&divzerook&&mulok&&imulok&&ext2ok&&c.r[EBX]==0x179&&!c.zf&&c.halted&&c.r[EAX]==0x12345678&&mv==0x12345678&&sib.r[EBX]==0x12345678&&sv==0x12345678&&branch.r[EAX]==0&&branch.zf&&branch.halted&&flags.r[EAX]==0&&flags.cf&&flags.zf&&flags.halted&&peok&&mapok&&badpe&&entryok&&peexecok&&vaok&&relocok&&importok&&apiok&&apiStateOk&&exitApiOk&&virtualMemOk&&fileApiOk&&fileExtraApiOk&&findApiOk&&heapApiOk&&processApiOk&&moduleApiOk&&fileMetaApiOk&&pathApiOk&&windowsPathOk&&guestmemok&&guestguardok&&guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok&&byteok&&stackok&&stackguard&&stackpopguard&&extraok&&shiftok&&stringok&&extraopsok&&cpuidok&&imulImmediateOk&&f7UnaryOk&&winApiOk&&user32ApiOk&&user32DynamicOk&&dynamicApiOk&&dynamicCatalogOk&&crtApiOk&&arm64TranslateOk&&(!arm64JitRequired||arm64JitOk);std::ostringstream o;o<<"Intérprete x87 (aritmética extendida/FILD/FIST/FISTP/FISTTP/control): "<<(x87SelfOk?"OK":"FALLO")<<"\\n";o<<"Comparaciones x87 (FCOM/FCOMP/FCOMPP/FICOM): "<<(x87CompareOk?"OK":"FALLO")<<"\\n";o<<(ok?"PRUEBAS x86-32 v8.1: CORRECTAS\n":"PRUEBAS x86-32 v8.1: FALLO\n")<<"Memoria base+índice*escala (SIB): "<<(sib.r[EBX]==0x12345678?"OK":"FALLO")<<"\nInmediato sign-extend 8-bit (83): "<<(branch.r[EAX]==0?"OK":"FALLO")<<"\nJZ relativo 32-bit (0F 84): "<<(branch.halted?"OK":"FALLO")<<"\nAND / OR / XOR / CMP: "<<(logicok?"OK":"FALLO")<<"\n"<<std::dec<<"Lector PE32: "<<(peok?"cabeceras y sección .text OK":"FALLO")<<"\nResolución del punto de entrada PE32: "<<(entryok?"RVA 0x1000 y bytes OK":"FALLO")<<"\nReubicación PE32 HIGHLOW: "<<(relocok?"OK":"FALLO")<<"\nTabla de importaciones PE32: "<<(importok?"KERNEL32!GetTickCount OK":"FALLO")<<"\nEnlace IAT y llamada Kernel32: "<<(apiok?"GetTickCount OK":"FALLO")<<"\nMSVCRT cdecl (memcpy/memset/memcmp/strlen/malloc/free): "<<(crtApiOk?"OK":"FALLO")<<"\nGetEnvironmentVariableW / SetEnvironmentVariableW (UTF-16 Unicode): "<<(wideEnvironmentOk?"OK":"FALLO")<<"\nGetDiskFreeSpaceExW (8 combinaciones opcionales): "<<(diskSpaceApiOk?"OK":"FALLO")<<"\nGetLastError / SetLastError: "<<(apiStateOk?"OK":"FALLO")<<"\nExitProcess: "<<(exitApiOk?"OK":"FALLO")<<"\nVirtualAlloc / VirtualFree: "<<(virtualMemOk?"OK":"FALLO")<<"\nCreateFileA / ReadFile / WriteFile / CloseHandle / SetFilePointer / GetFileSize / DeleteFileA (VFS aislado): "<<(fileApiOk?"OK":"FALLO")<<"\nGetFileAttributesA / SetEndOfFile / FlushFileBuffers: "<<(fileExtraApiOk?"OK":"FALLO")<<"\nFindFirstFileA / FindNextFileA / FindClose (*, ?, rutas absolutas): "<<(findApiOk?"OK":"FALLO")<<"\nHeap APIs GetProcessHeap / HeapAlloc / HeapSize / HeapFree: "<<(heapApiOk?"OK":"FALLO")<<"\nDirectorios y entorno Kernel32: "<<(processApiOk?"OK":"FALLO")<<"\nLínea de comandos y módulos Kernel32: "<<(moduleApiOk?"OK":"FALLO")<<"\nMetadatos y rutas de archivos Kernel32: "<<(fileMetaApiOk?"OK":"FALLO")<<"\nNormalización de rutas y bloqueo traversal: "<<(pathApiOk?"OK":"FALLO")<<"\nRechazo de memoria no mapeada / desbordamiento: "<<(guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok?"OK":"FALLO")<<"\nRechazo de archivo inválido: "<<(badpe?"OK":"FALLO")<<"\nInstrucciones: "<<(n+sn+bn)<<"\nMOVZX / MOVSX / SETcc / CMOVcc: "<<(ext2ok?"OK":"FALLO")<<"\nEjecución PE32 en memoria virtual huésped: "<<(peexecok?"OK":"FALLO")<<"\nPUSHAD / POPAD: "<<(pushaok?"OK":"FALLO")<<"\nAritmética byte / registros altos: "<<(bytearithok?"OK":"FALLO")<<"\nADC / SBB byte: "<<(bytecarryok?"OK":"FALLO")<<"\nADC / SBB con acarreo y préstamo: "<<(adcsbbok?"OK":"FALLO")<<"\nCadenas x86 MOVS / STOS / REP / DF: "<<(stringok?"OK":"FALLO")<<"\nXADD / CMPXCHG / BSF / BSWAP: "<<(extraopsok?"OK":"FALLO")<<"\nCPUID huésped: "<<(cpuidok?"OK":"FALLO")<<"\nIMUL inmediato 6B / 69: "<<(imulImmediateOk?"OK":"FALLO")<<"\nTEST / NOT / NEG grupo F7: "<<(f7UnaryOk?"OK":"FALLO")<<"\nAPIs Windows reloj / sistema / procesos: "<<(winApiOk?"OK":"FALLO")<<"\nUSER32 consultas de ventana/entrada virtual: "<<(user32ApiOk&&user32DynamicOk?"OK":"FALLO")<<"\nLoadLibraryA / GetProcAddress / llamada dinámica: "<<(dynamicApiOk?"OK":"FALLO")<<"\nCatálogo ampliado de APIs dinámicas Windows: "<<(dynamicCatalogOk?"OK":"FALLO")<<"\nTraductor x86-32 a AArch64 (MOV/ALU/CMP/TEST/JZ/JNZ/INC/DEC): "<<(arm64TranslateOk?"OK":"FALLO")<<"\nTraductor detalle self_test: "<<(armSelfOk?"OK":"FALLO")<<"\nTraductor detalle extended_test: "<<(armExtendedOk?"OK":"FALLO")<<"\nTraductor detalle register_ops_test: "<<(armRegisterOk?"OK":"FALLO")<<"\nTraductor detalle immediate_test: "<<(armImmediateOk?"OK":"FALLO")<<"\nTraductor detalle branch_test: "<<(armBranchOk?"OK":"FALLO")<<"\nTraductor rechazo opcode no soportado: "<<(armRejectOk?"OK":"FALLO")<<"\nTraductor bloque de muestra: "<<(armSampleOk?"OK":"FALLO")<<"\nEjecución JIT nativa AArch64 (aritmética y saltos condicionales): "<<(arm64JitRequired?(arm64JitOk?"OK":"FALLO"):"NO EJECUTADO (ABI no ARM64)")<<"\nDiagnóstico adicional LEA: "<<(leaok?"OK":"FALLO")<<"\nDIV: "<<(divok?"OK":"FALLO")<<"\nIDIV: "<<(idivok?"OK":"FALLO")<<"\nDIV por cero: "<<(divzerook?"OK":"FALLO")<<"\nMUL: "<<(mulok?"OK":"FALLO")<<"\nIMUL: "<<(imulok?"OK":"FALLO")<<"\nOperaciones extendidas: "<<(ext2ok?"OK":"FALLO")<<"\nDesplazamientos: "<<(shiftok?"OK":"FALLO")<<"\nCadenas: "<<(stringok?"OK":"FALLO")<<"\nOperaciones extra: "<<(extraopsok?"OK":"FALLO")<<"\nCPUID: "<<(cpuidok?"OK":"FALLO")<<"\nPrueba rutas Windows: "<<(windowsPathOk?"OK":"FALLO")<<"\nProtección memoria huésped: "<<(guestmemok&&guestguardok&&guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok?"OK":"FALLO")<<"\nTLS PE32 (directorio, plantilla, índice y callbacks): "<<(tlsSelfOk?"OK":"FALLO")<< "\nTraducción inicial de formatos D3D9 a Vulkan: "<<(d3d9FormatOk?"OK":"FALLO")<<"\nPuente DrawPrimitiveUP · triángulos XYZ|DIFFUSE: "<<(d3d9DrawBridgeOk?"OK":"FALLO")<<"\nContrato ABI COM x86 IDirect3D9 (17 slots y layout huésped): "<<(d3d9AbiOk?"OK":"FALLO")<<"\nDespachador COM x86 IUnknown: "<<(d3d9ComDispatchOk?"OK":"FALLO")<<" ("<<g_com_test_diagnostic<<")\nTabla de exportaciones PE32 y forwarders: "<<(exportTableOk?"OK":"FALLO")<<"\nEntorno PEB/TEB y parámetros de proceso: "<<(processEnvironmentOk?"OK":"FALLO")<<"\nRecorrido PEB InMemoryOrder (EXE + ntdll + kernel32 + d3dx9_27): "<<(pebModuleListOk?"OK":"FALLO")<<"\\nSegmento FS:[0x30]/FS:[0x18] con TEB huésped: "<<(fsSegmentOk?"OK":"FALLO")<<"\nCargador DLL PE32 · rollback: "<<(moduleLoaderRollbackOk?"OK":"FALLO")<<" · imports por nombre/ordinal: "<<(moduleLoaderImportsOk?"OK":"FALLO")<<" · forwarders/ciclos/reubicación/rollback anidado: "<<(moduleLoaderDeepOk?"OK":"FALLO")<<"\nAviso: JIT limitado a bloques de prueba; no ejecuta Windows ni Oblivion.";return env->NewStringUTF(o.str().c_str());}catch(const std::exception&e){return env->NewStringUTF((std::string("Fallo de prueba: ")+e.what()).c_str());}}
+bool logicok=c.r[EBX]==0x179&&!c.zf&&c.halted&&c.r[EAX]==0x12345678&&mv==0x12345678&&sib.r[EBX]==0x12345678&&sv==0x12345678&&branch.r[EAX]==0&&branch.zf&&branch.halted&&flags.r[EAX]==0&&flags.cf&&flags.zf&&flags.halted;bool ok=x87SelfOk&&tlsSelfOk&&d3d9FormatOk&&d3d9DrawBridgeOk&&d3d9AbiOk&&d3d9ComDispatchOk&&exportTableOk&&processEnvironmentOk&&pebModuleListOk&&fsSegmentOk&&moduleLoaderRollbackOk&&moduleLoaderImportsOk&&moduleLoaderDeepOk&&utf16UnicodeOk&&wideEnvironmentOk&&diskSpaceApiOk&&pushaok&&bytearithok&&bytecarryok&&adcsbbok&&leaok&&divok&&idivok&&divzerook&&mulok&&imulok&&ext2ok&&c.r[EBX]==0x179&&!c.zf&&c.halted&&c.r[EAX]==0x12345678&&mv==0x12345678&&sib.r[EBX]==0x12345678&&sv==0x12345678&&branch.r[EAX]==0&&branch.zf&&branch.halted&&flags.r[EAX]==0&&flags.cf&&flags.zf&&flags.halted&&peok&&mapok&&badpe&&entryok&&peexecok&&vaok&&relocok&&importok&&apiok&&apiStateOk&&exitApiOk&&virtualMemOk&&fileApiOk&&fileExtraApiOk&&findApiOk&&heapApiOk&&processApiOk&&moduleApiOk&&fileMetaApiOk&&pathApiOk&&windowsPathOk&&guestmemok&&guestguardok&&guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok&&byteok&&stackok&&stackguard&&stackpopguard&&extraok&&shiftok&&stringok&&extraopsok&&cpuidok&&imulImmediateOk&&f7UnaryOk&&winApiOk&&user32ApiOk&&user32DynamicOk&&dynamicApiOk&&dynamicCatalogOk&&crtApiOk&&winmmApiOk&&arm64TranslateOk&&(!arm64JitRequired||arm64JitOk);std::ostringstream o;o<<"Intérprete x87 (aritmética extendida/FILD/FIST/FISTP/FISTTP/control): "<<(x87SelfOk?"OK":"FALLO")<<"\\n";o<<"Comparaciones x87 (FCOM/FCOMP/FCOMPP/FICOM): "<<(x87CompareOk?"OK":"FALLO")<<"\\n";o<<"WinMM / reloj del sistema (timeGetTime, caps, SYSTEMTIME): "<<(winmmApiOk?"OK":"FALLO")<<"\\n";o<<(ok?"PRUEBAS x86-32 v8.1: CORRECTAS\n":"PRUEBAS x86-32 v8.1: FALLO\n")<<"Memoria base+índice*escala (SIB): "<<(sib.r[EBX]==0x12345678?"OK":"FALLO")<<"\nInmediato sign-extend 8-bit (83): "<<(branch.r[EAX]==0?"OK":"FALLO")<<"\nJZ relativo 32-bit (0F 84): "<<(branch.halted?"OK":"FALLO")<<"\nAND / OR / XOR / CMP: "<<(logicok?"OK":"FALLO")<<"\n"<<std::dec<<"Lector PE32: "<<(peok?"cabeceras y sección .text OK":"FALLO")<<"\nResolución del punto de entrada PE32: "<<(entryok?"RVA 0x1000 y bytes OK":"FALLO")<<"\nReubicación PE32 HIGHLOW: "<<(relocok?"OK":"FALLO")<<"\nTabla de importaciones PE32: "<<(importok?"KERNEL32!GetTickCount OK":"FALLO")<<"\nEnlace IAT y llamada Kernel32: "<<(apiok?"GetTickCount OK":"FALLO")<<"\nMSVCRT cdecl (memcpy/memset/memcmp/strlen/malloc/free): "<<(crtApiOk?"OK":"FALLO")<<"\nGetEnvironmentVariableW / SetEnvironmentVariableW (UTF-16 Unicode): "<<(wideEnvironmentOk?"OK":"FALLO")<<"\nGetDiskFreeSpaceExW (8 combinaciones opcionales): "<<(diskSpaceApiOk?"OK":"FALLO")<<"\nGetLastError / SetLastError: "<<(apiStateOk?"OK":"FALLO")<<"\nExitProcess: "<<(exitApiOk?"OK":"FALLO")<<"\nVirtualAlloc / VirtualFree: "<<(virtualMemOk?"OK":"FALLO")<<"\nCreateFileA / ReadFile / WriteFile / CloseHandle / SetFilePointer / GetFileSize / DeleteFileA (VFS aislado): "<<(fileApiOk?"OK":"FALLO")<<"\nGetFileAttributesA / SetEndOfFile / FlushFileBuffers: "<<(fileExtraApiOk?"OK":"FALLO")<<"\nFindFirstFileA / FindNextFileA / FindClose (*, ?, rutas absolutas): "<<(findApiOk?"OK":"FALLO")<<"\nHeap APIs GetProcessHeap / HeapAlloc / HeapSize / HeapFree: "<<(heapApiOk?"OK":"FALLO")<<"\nDirectorios y entorno Kernel32: "<<(processApiOk?"OK":"FALLO")<<"\nLínea de comandos y módulos Kernel32: "<<(moduleApiOk?"OK":"FALLO")<<"\nMetadatos y rutas de archivos Kernel32: "<<(fileMetaApiOk?"OK":"FALLO")<<"\nNormalización de rutas y bloqueo traversal: "<<(pathApiOk?"OK":"FALLO")<<"\nRechazo de memoria no mapeada / desbordamiento: "<<(guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok?"OK":"FALLO")<<"\nRechazo de archivo inválido: "<<(badpe?"OK":"FALLO")<<"\nInstrucciones: "<<(n+sn+bn)<<"\nMOVZX / MOVSX / SETcc / CMOVcc: "<<(ext2ok?"OK":"FALLO")<<"\nEjecución PE32 en memoria virtual huésped: "<<(peexecok?"OK":"FALLO")<<"\nPUSHAD / POPAD: "<<(pushaok?"OK":"FALLO")<<"\nAritmética byte / registros altos: "<<(bytearithok?"OK":"FALLO")<<"\nADC / SBB byte: "<<(bytecarryok?"OK":"FALLO")<<"\nADC / SBB con acarreo y préstamo: "<<(adcsbbok?"OK":"FALLO")<<"\nCadenas x86 MOVS / STOS / REP / DF: "<<(stringok?"OK":"FALLO")<<"\nXADD / CMPXCHG / BSF / BSWAP: "<<(extraopsok?"OK":"FALLO")<<"\nCPUID huésped: "<<(cpuidok?"OK":"FALLO")<<"\nIMUL inmediato 6B / 69: "<<(imulImmediateOk?"OK":"FALLO")<<"\nTEST / NOT / NEG grupo F7: "<<(f7UnaryOk?"OK":"FALLO")<<"\nAPIs Windows reloj / sistema / procesos: "<<(winApiOk?"OK":"FALLO")<<"\nUSER32 consultas de ventana/entrada virtual: "<<(user32ApiOk&&user32DynamicOk?"OK":"FALLO")<<"\nLoadLibraryA / GetProcAddress / llamada dinámica: "<<(dynamicApiOk?"OK":"FALLO")<<"\nCatálogo ampliado de APIs dinámicas Windows: "<<(dynamicCatalogOk?"OK":"FALLO")<<"\nTraductor x86-32 a AArch64 (MOV/ALU/CMP/TEST/JZ/JNZ/INC/DEC): "<<(arm64TranslateOk?"OK":"FALLO")<<"\nTraductor detalle self_test: "<<(armSelfOk?"OK":"FALLO")<<"\nTraductor detalle extended_test: "<<(armExtendedOk?"OK":"FALLO")<<"\nTraductor detalle register_ops_test: "<<(armRegisterOk?"OK":"FALLO")<<"\nTraductor detalle immediate_test: "<<(armImmediateOk?"OK":"FALLO")<<"\nTraductor detalle branch_test: "<<(armBranchOk?"OK":"FALLO")<<"\nTraductor rechazo opcode no soportado: "<<(armRejectOk?"OK":"FALLO")<<"\nTraductor bloque de muestra: "<<(armSampleOk?"OK":"FALLO")<<"\nEjecución JIT nativa AArch64 (aritmética y saltos condicionales): "<<(arm64JitRequired?(arm64JitOk?"OK":"FALLO"):"NO EJECUTADO (ABI no ARM64)")<<"\nDiagnóstico adicional LEA: "<<(leaok?"OK":"FALLO")<<"\nDIV: "<<(divok?"OK":"FALLO")<<"\nIDIV: "<<(idivok?"OK":"FALLO")<<"\nDIV por cero: "<<(divzerook?"OK":"FALLO")<<"\nMUL: "<<(mulok?"OK":"FALLO")<<"\nIMUL: "<<(imulok?"OK":"FALLO")<<"\nOperaciones extendidas: "<<(ext2ok?"OK":"FALLO")<<"\nDesplazamientos: "<<(shiftok?"OK":"FALLO")<<"\nCadenas: "<<(stringok?"OK":"FALLO")<<"\nOperaciones extra: "<<(extraopsok?"OK":"FALLO")<<"\nCPUID: "<<(cpuidok?"OK":"FALLO")<<"\nPrueba rutas Windows: "<<(windowsPathOk?"OK":"FALLO")<<"\nProtección memoria huésped: "<<(guestmemok&&guestguardok&&guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok?"OK":"FALLO")<<"\nTLS PE32 (directorio, plantilla, índice y callbacks): "<<(tlsSelfOk?"OK":"FALLO")<< "\nTraducción inicial de formatos D3D9 a Vulkan: "<<(d3d9FormatOk?"OK":"FALLO")<<"\nPuente DrawPrimitiveUP · triángulos XYZ|DIFFUSE: "<<(d3d9DrawBridgeOk?"OK":"FALLO")<<"\nContrato ABI COM x86 IDirect3D9 (17 slots y layout huésped): "<<(d3d9AbiOk?"OK":"FALLO")<<"\nDespachador COM x86 IUnknown: "<<(d3d9ComDispatchOk?"OK":"FALLO")<<" ("<<g_com_test_diagnostic<<")\nTabla de exportaciones PE32 y forwarders: "<<(exportTableOk?"OK":"FALLO")<<"\nEntorno PEB/TEB y parámetros de proceso: "<<(processEnvironmentOk?"OK":"FALLO")<<"\nRecorrido PEB InMemoryOrder (EXE + ntdll + kernel32 + d3dx9_27): "<<(pebModuleListOk?"OK":"FALLO")<<"\\nSegmento FS:[0x30]/FS:[0x18] con TEB huésped: "<<(fsSegmentOk?"OK":"FALLO")<<"\nCargador DLL PE32 · rollback: "<<(moduleLoaderRollbackOk?"OK":"FALLO")<<" · imports por nombre/ordinal: "<<(moduleLoaderImportsOk?"OK":"FALLO")<<" · forwarders/ciclos/reubicación/rollback anidado: "<<(moduleLoaderDeepOk?"OK":"FALLO")<<"\nAviso: JIT limitado a bloques de prueba; no ejecuta Windows ni Oblivion.";return env->NewStringUTF(o.str().c_str());}catch(const std::exception&e){return env->NewStringUTF((std::string("Fallo de prueba: ")+e.what()).c_str());}}
 
 
 static std::string query_vulkan_backend() {

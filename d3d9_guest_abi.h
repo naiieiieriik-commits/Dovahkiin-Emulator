@@ -161,6 +161,38 @@ inline bool initialize_guest_vtable(uint32_t* entries, uint32_t count,
     return true;
 }
 
+// A thunk address is executable guest code space. This descriptor lets the
+// interpreter resolve that address without ever calling a native host pointer.
+enum class GuestComInterface : uint16_t {
+    Direct3D9 = 1,
+    Direct3DDevice9 = 2
+};
+struct GuestComMethodBinding {
+    uint32_t entry_address;
+    uint32_t object_address;
+    GuestComInterface interface_id;
+    uint16_t slot;
+};
+static_assert(sizeof(GuestComMethodBinding) == 12,
+              "Guest COM method binding layout changed");
+
+inline bool resolve_guest_com_method(const GuestComMethodBinding* bindings,
+                                     uint32_t count, uint32_t entry_address,
+                                     GuestComMethodBinding* resolved) {
+    if (!bindings || !resolved || !entry_address) return false;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (bindings[i].entry_address != entry_address) continue;
+        if (!bindings[i].object_address) return false;
+        const uint32_t limit =
+            bindings[i].interface_id == GuestComInterface::Direct3D9 ? 17u :
+            bindings[i].interface_id == GuestComInterface::Direct3DDevice9 ? 119u : 0u;
+        if (!limit || bindings[i].slot >= limit) return false;
+        *resolved = bindings[i];
+        return true;
+    }
+    return false;
+}
+
 constexpr uint32_t slot_index(IDirect3D9Slot slot) {
     return static_cast<uint32_t>(slot);
 }
@@ -181,9 +213,30 @@ inline bool self_test() {
         initialize_guest_vtable(device_entries, 119u, 0x21000000u) &&
         device_entries[0] == 0x21000000u &&
         device_entries[118] == guest_method_address(0x21000000u, 118u);
+    GuestComMethodBinding bindings[2] = {
+        {0x22000000u, 0x30000000u, GuestComInterface::Direct3D9, 16u},
+        {0x22000010u, 0x30001000u, GuestComInterface::Direct3DDevice9, 17u}
+    };
+    GuestComMethodBinding resolved{};
+    const bool resolves_create_device =
+        resolve_guest_com_method(bindings, 2u, 0x22000000u, &resolved) &&
+        resolved.object_address == 0x30000000u && resolved.slot == 16u &&
+        resolved.interface_id == GuestComInterface::Direct3D9;
+    const bool resolves_present =
+        resolve_guest_com_method(bindings, 2u, 0x22000010u, &resolved) &&
+        resolved.object_address == 0x30001000u && resolved.slot == 17u &&
+        resolved.interface_id == GuestComInterface::Direct3DDevice9;
+    const bool rejects_unknown_method =
+        !resolve_guest_com_method(bindings, 2u, 0x22000020u, &resolved);
+    const bool rejects_invalid_slot = []() {
+        GuestComMethodBinding invalid{0x22000030u, 0x30002000u,
+                                       GuestComInterface::Direct3D9, 17u};
+        GuestComMethodBinding output{};
+        return !resolve_guest_com_method(&invalid, 1u, 0x22000030u, &output);
+    }();
     const bool rejects_overflow =
         !initialize_guest_vtable(d3d9_entries, 17u, 0xFFFFFFF0u);
-    return d3d9_table_ok && device_table_ok && rejects_overflow &&
+    return d3d9_table_ok && device_table_ok && resolves_create_device &&\n           resolves_present && rejects_unknown_method && rejects_invalid_slot &&\n           rejects_overflow &&
            sizeof(PresentParameters32) == 56u &&
            offsetof(PresentParameters32, device_window) == 28u &&
            offsetof(PresentParameters32, presentation_interval) == 52u &&

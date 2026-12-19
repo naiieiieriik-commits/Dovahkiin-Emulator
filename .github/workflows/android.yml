@@ -72,6 +72,24 @@ jobs:
           printf '\ntarget_sources(%s PRIVATE vulkan_surface.cpp)\nfind_library(dovahkiin_dl_lib dl)\nfind_library(dovahkiin_android_lib android)\ntarget_link_libraries(%s ${dovahkiin_dl_lib} ${dovahkiin_android_lib})\n' "$NATIVE_TARGET" "$NATIVE_TARGET" >> "$CMAKE_FILE"
           sed -i 's/versionCode = 7/versionCode = 122/; s/versionName = "0.7"/versionName = "8.42"/' "$APP_DIR/build.gradle.kts"
           printf '\ndependencies { implementation("org.tukaani:xz:1.10"); implementation("org.apache.commons:commons-compress:1.27.1"); implementation("androidx.documentfile:documentfile:1.0.1") }\n' >> "$APP_DIR/build.gradle.kts"
+          cat >> "$APP_DIR/build.gradle.kts" <<'EOF'
+
+          android {
+              signingConfigs {
+                  getByName("debug") {
+                      storeFile = file(System.getProperty("user.home") + "/.android/debug.keystore")
+                      storePassword = "android"
+                      keyAlias = "androiddebugkey"
+                      keyPassword = "android"
+                  }
+              }
+              buildTypes {
+                  getByName("debug") {
+                      signingConfig = signingConfigs.getByName("debug")
+                  }
+              }
+          }
+          EOF
       - name: Align Java and Kotlin JVM targets
         run: |
           cat > /tmp/dovahkiin-jvm-target.gradle <<'EOF'

@@ -2666,6 +2666,11 @@ Cpu win_cpu;win_cpu.guest=&win_space;win_cpu.api_bindings=&win_apis;win_cpu.stac
 uint64_t qpf=uint64_t(win_space.read32(0x71000000))|(uint64_t(win_space.read32(0x71000004))<<32);uint64_t qpc=uint64_t(win_space.read32(0x71000008))|(uint64_t(win_space.read32(0x7100000C))<<32);uint64_t ft=uint64_t(win_space.read32(0x71000040))|(uint64_t(win_space.read32(0x71000044))<<32);
 bool winApiOk=win_cpu.halted&&qpf==10000000ull&&qpc>=1250000ull&&qpc<1250010ull&&win_space.read32(0x71000014)==4096&&win_space.read32(0x71000024)==1&&win_cpu.r[EDI]==0&&win_cpu.r[ECX]==0x4A65000Au&&win_cpu.r[EAX]==125&&ft==116444736001250000ull;
  // USER32 regression: desktop pseudo-window, handle validation, PID output, cursor and key-state queries.
+ // Reset process-global Android input state so this self-test is deterministic even
+ // when touch/gamepad events arrived before the diagnostic suite was requested.
+ for (auto& key : g_virtual_keys) key.store(0u, std::memory_order_relaxed);
+ g_virtual_mouse_x.store(0, std::memory_order_relaxed);
+ g_virtual_mouse_y.store(0, std::memory_order_relaxed);
  std::vector<pe32::ApiBinding> user32_apis={
   {pe32::ApiId::GetDesktopWindow,0x7FFE0900u,0,"GetDesktopWindow"},
   {pe32::ApiId::IsWindow,0x7FFE0910u,4,"IsWindow"},

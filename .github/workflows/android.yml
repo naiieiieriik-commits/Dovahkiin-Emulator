@@ -1,3 +1,4 @@
+# Build v8.42 after Kotlin gamepad label fix
 name: Build Dovahkiin Emulator APK
 on:
   push:

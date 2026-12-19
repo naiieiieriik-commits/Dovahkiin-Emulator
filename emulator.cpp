@@ -1584,6 +1584,14 @@ static bool guest_com_dispatch_self_test() {
             cpu.r[ESP] != stack + 8u || cpu.r[EAX] == 0u ||
             cpu.com_method_bindings.size() != 17u) return false;
         const uint32_t factory_object = cpu.r[EAX];
+        // Unsupported SDK versions must fail without creating a second object.
+        memory.write32(stack + 0x80u, 0x401002u);
+        memory.write32(stack + 0x84u, 31u);
+        cpu.r[ESP] = stack + 0x80u;
+        cpu.eip = 0x7FFE1000u;
+        if (!dispatch_api(cpu) || cpu.eip != 0x401002u ||
+            cpu.r[ESP] != stack + 0x88u || cpu.r[EAX] != 0u ||
+            cpu.com_method_bindings.size() != 17u) return false;
         const uint32_t factory_vtable = memory.read32(factory_object);
         if (!factory_vtable || memory.read32(factory_vtable) != cpu.next_com_thunk -
                 (17u * d3d9abi::kGuestComMethodStride + 0x100u)) return false;

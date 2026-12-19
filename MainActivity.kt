@@ -50,7 +50,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
     private external fun nativeTestGameFileBridge(relativePath: String): String
     private external fun nativeTestDllLoader(relativePath: String): String
     private external fun nativeSetVirtualKey(virtualKey: Int, pressed: Boolean)
-    private external fun nativeSetVirtualPointer(x: Int, y: Int, buttons: Int)
+    private external fun nativeSetVirtualPointer(x: Int, y: Int)
     private var peReportView: TextView? = null
     private lateinit var peRunButton: Button
     private var selectedPeBytes: ByteArray? = null
@@ -569,7 +569,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
                     event.actionMasked == MotionEvent.ACTION_UP) {
                     val x = (event.x / view.width.coerceAtLeast(1) * 1920f).toInt().coerceIn(0, 1919)
                     val y = (event.y / view.height.coerceAtLeast(1) * 1080f).toInt().coerceIn(0, 1079)
-                    nativeSetVirtualPointer(x, y, 0)
+                    nativeSetVirtualPointer(x, y)
                 }
                 true
             }
@@ -1490,7 +1490,7 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             nativeSetVirtualKey(0x44, x > 0.25f)
             val pointerX = ((rx + 1f) * 0.5f * 1920f).toInt().coerceIn(0, 1919)
             val pointerY = ((ry + 1f) * 0.5f * 1080f).toInt().coerceIn(0, 1079)
-            nativeSetVirtualPointer(pointerX, pointerY, 0)
+            nativeSetVirtualPointer(pointerX, pointerY)
             controllerInfo.text = "Mando conectado · movimiento y cámara enviados al puente Win32"
             return true
         }

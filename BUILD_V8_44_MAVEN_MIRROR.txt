@@ -1,0 +1,1 @@
+v8.44 build retry: use Google-hosted Maven Central mirror after HTTP 429 throttling.

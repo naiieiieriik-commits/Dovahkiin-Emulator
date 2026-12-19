@@ -65,6 +65,42 @@ static double x87_round_to_integer(double value,uint16_t control){
   }
  }
 }
+static int64_t x87_integer_result(double value,uint16_t control,unsigned bits,bool truncate){
+ const double rounded=truncate?std::trunc(value):x87_round_to_integer(value,control);
+ if(!std::isfinite(rounded))throw std::runtime_error("Conversión x87 de entero no finita");
+ if(bits==64u){
+  if(rounded < -9223372036854775808.0 || rounded >= 9223372036854775808.0)
+   throw std::runtime_error("Conversión x87 m64 fuera de rango");
+ }else{
+  const double minimum=bits==32u?double(INT32_MIN):double(INT16_MIN);
+  const double maximum=bits==32u?double(INT32_MAX):double(INT16_MAX);
+  if(rounded<minimum||rounded>maximum)throw std::runtime_error("Conversión x87 fuera de rango");
+ }
+ return static_cast<int64_t>(rounded);
+}
+static int64_t x87_read_signed_integer(Cpu& c,uint32_t address,unsigned bits){
+ if(bits==16u){
+  const uint16_t value=uint16_t(c.guest?(uint16_t(c.guest->read8(address))|(uint16_t(c.guest->read8(address+1u))<<8u)):
+    (uint16_t(c.mem.at(address))|(uint16_t(c.mem.at(address+1u))<<8u)));
+  return static_cast<int16_t>(value);
+ }
+ if(bits==32u)return static_cast<int32_t>(read_cpu32(c,address));
+ if(bits==64u){
+  const uint64_t value=uint64_t(read_cpu32(c,address))|(uint64_t(read_cpu32(c,address+4u))<<32u);
+  return static_cast<int64_t>(value);
+ }
+ throw std::runtime_error("Ancho entero x87 no compatible");
+}
+static void x87_write_integer_bits(Cpu& c,uint32_t address,uint64_t value,unsigned bits){
+ const unsigned count=bits/8u;
+ if(bits!=16u&&bits!=32u&&bits!=64u)throw std::runtime_error("Ancho entero x87 no compatible");
+ if(c.guest){
+  for(unsigned i=0;i<count;++i)c.guest->write8(address+i,uint8_t(value>>(i*8u)));
+ }else{
+  if(uint64_t(address)+count>c.mem.size())throw std::runtime_error("Escritura entera x87 fuera de memoria");
+  for(unsigned i=0;i<count;++i)c.mem[address+i]=uint8_t(value>>(i*8u));
+ }
+}
 static uint8_t f8(Cpu&c){if(c.guest){uint8_t v=c.guest->read8(c.eip);if(c.eip==UINT32_MAX)throw std::runtime_error("EIP desbordado");++c.eip;return v;}if(c.eip>=MEM_SIZE)throw std::runtime_error("EIP fuera de memoria");return c.mem[c.eip++];}
 static uint32_t rd(const std::vector<uint8_t>&m,uint32_t a){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Lectura fuera de memoria");return uint32_t(m[a])|(uint32_t(m[a+1])<<8)|(uint32_t(m[a+2])<<16)|(uint32_t(m[a+3])<<24);}
 static void wr(std::vector<uint8_t>&m,uint32_t a,uint32_t v){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Escritura fuera de memoria");for(int i=0;i<4;i++)m[a+i]=uint8_t(v>>(i*8));}
@@ -1992,15 +2028,52 @@ else if(op>=0xD8&&op<=0xDF){
   else if(op==0xDE&&g==5u){double a=x87_st(c,0)-x87_st(c,rm);x87_set(c,rm,a);x87_pop(c);}
   else if(op==0xDE&&g==6u){double a=x87_st(c,rm)/x87_st(c,0);x87_set(c,rm,a);x87_pop(c);}
   else if(op==0xDE&&g==7u){double a=x87_st(c,0)/x87_st(c,rm);x87_set(c,rm,a);x87_pop(c);}
-  else if(op==0xD9&&m==0xE8u)x87_push(c,1.0);
-  else if(op==0xD9&&m==0xEEu)x87_push(c,0.0);
-  else if(op==0xDB&&m==0xE2u)c.x87_status=0;
+  else if(op==0xD9&&m==0xE0u)x87_set(c,0,-x87_st(c,0)); // FCHS
+  else if(op==0xD9&&m==0xE1u)x87_set(c,0,std::fabs(x87_st(c,0))); // FABS
+  else if(op==0xD9&&m==0xE4u)x87_set_compare(c,x87_st(c,0),0.0); // FTST
+  else if(op==0xD9&&m==0xE5u){ // FXAM
+   constexpr uint16_t cc=uint16_t((1u<<8u)|(1u<<9u)|(1u<<10u)|(1u<<14u));
+   c.x87_status=uint16_t(c.x87_status&~cc);
+   const double v=x87_st(c,0);
+   if(std::signbit(v))c.x87_status=uint16_t(c.x87_status|(1u<<9u));
+   if(std::isnan(v))c.x87_status=uint16_t(c.x87_status|(1u<<8u));
+   else if(std::isinf(v))c.x87_status=uint16_t(c.x87_status|((1u<<8u)|(1u<<10u)));
+   else if(v==0.0)c.x87_status=uint16_t(c.x87_status|(1u<<14u));
+   else c.x87_status=uint16_t(c.x87_status|(1u<<10u));
+  }
+  else if(op==0xD9&&m>=0xE8u&&m<=0xEEu){
+   static const double constants[]={1.0,3.32192809488736234787,1.44269504088896340736,
+     3.14159265358979323846,0.30102999566398119521,0.69314718055994530942,0.0};
+   x87_push(c,constants[m-0xE8u]);
+  }
+  else if(op==0xD9&&m==0xF0u)x87_set(c,0,std::exp2(x87_st(c,0))-1.0); // F2XM1
+  else if(op==0xD9&&m==0xF1u){x87_set(c,1,x87_st(c,1)*std::log2(x87_st(c,0)));x87_pop(c);} // FYL2X
+  else if(op==0xD9&&m==0xF2u){const double t=std::tan(x87_st(c,0));x87_push(c,1.0);x87_set(c,1,t);} // FPTAN
+  else if(op==0xD9&&m==0xF3u){x87_set(c,1,std::atan2(x87_st(c,1),x87_st(c,0)));x87_pop(c);} // FPATAN
+  else if(op==0xD9&&m==0xF4u){int exponent=0;const double fraction=std::frexp(x87_st(c,0),&exponent);const double significand=fraction*2.0;const double power=double(exponent-1);x87_push(c,power);x87_set(c,1,significand);} // FXTRACT
+  else if(op==0xD9&&m==0xF5u){x87_set(c,0,std::remainder(x87_st(c,0),x87_st(c,1)));c.x87_status=uint16_t(c.x87_status&~(1u<<10u));} // FPREM1
+  else if(op==0xD9&&m==0xF6u)c.x87_top=uint8_t((c.x87_top-1u)&7u); // FDECSTP
+  else if(op==0xD9&&m==0xF7u)c.x87_top=uint8_t((c.x87_top+1u)&7u); // FINCSTP
+  else if(op==0xD9&&m==0xF8u){x87_set(c,0,std::fmod(x87_st(c,0),x87_st(c,1)));c.x87_status=uint16_t(c.x87_status&~(1u<<10u));} // FPREM
+  else if(op==0xD9&&m==0xF9u){x87_set(c,1,x87_st(c,1)*std::log2(x87_st(c,0)+1.0));x87_pop(c);} // FYL2XP1
+  else if(op==0xD9&&m==0xFAu)x87_set(c,0,std::sqrt(x87_st(c,0))); // FSQRT
+  else if(op==0xD9&&m==0xFBu){const double v=x87_st(c,0),sn=std::sin(v),cs=std::cos(v);x87_set(c,0,sn);x87_push(c,cs);} // FSINCOS
+  else if(op==0xD9&&m==0xFCu)x87_set(c,0,x87_round_to_integer(x87_st(c,0),c.x87_control)); // FRNDINT
+  else if(op==0xD9&&m==0xFDu){const double scale=std::trunc(x87_st(c,1));const int power=scale>1023.0?1024:(scale< -1023.0?-1024:int(scale));x87_set(c,0,std::scalbn(x87_st(c,0),power));} // FSCALE
+  else if(op==0xD9&&m==0xFEu)x87_set(c,0,std::sin(x87_st(c,0))); // FSIN
+  else if(op==0xD9&&m==0xFFu)x87_set(c,0,std::cos(x87_st(c,0))); // FCOS
+  else if(op==0xDB&&m==0xE0u){} // FENI, obsolete no-op
+  else if(op==0xDB&&m==0xE1u){} // FDISI, obsolete no-op
+  else if(op==0xDB&&m==0xE2u)c.x87_status=uint16_t(c.x87_status&~0x80FFu); // FNCLEX
   else if(op==0xDB&&m==0xE3u){c.x87_top=0;c.x87_status=0;c.x87_control=0x037Fu;for(double& v:c.x87)v=0.0;}
+  else if(op==0xDB&&m==0xE4u){} // FSETPM, obsolete no-op
   else if(op==0xDF&&m==0xE0u)c.r[EAX]=(c.x87_status&0xFFFFu);
   else throw std::runtime_error("Opcode x87 registro no compatible");
  }else{
   const bool wide=(op==0xDC||op==0xDD);
-  const uint32_t memWidth=(op==0xDE)?2u:(wide?8u:4u);
+  const uint32_t memWidth=(op==0xDE || (op==0xDF&&g!=5u&&g!=7u) ||
+      (op==0xD9&&(g==5u||g==7u)))?2u:
+      ((op==0xDF&&(g==5u||g==7u))?8u:(wide?8u:4u));
   Opnd mem=decode(c,m,true,memWidth);
   if(mem.reg)throw std::runtime_error("Operando x87 inválido");
   if(op==0xD9&&g==0u)x87_push(c,x87_read_float(c,mem.addr));
@@ -2009,29 +2082,26 @@ else if(op>=0xD8&&op<=0xDF){
   else if(op==0xDD&&g==0u)x87_push(c,x87_read_double(c,mem.addr));
   else if(op==0xDD&&g==2u)x87_write_double(c,mem.addr,x87_st(c,0));
   else if(op==0xDD&&g==3u){x87_write_double(c,mem.addr,x87_st(c,0));x87_pop(c);}
-  // Integer conversions used by Win32 games: FILD m32/m16 and
-  // FISTP m32/m16. The current control-word rounding mode is honored.
-  else if(op==0xDB&&g==0u){
-   const int32_t value=static_cast<int32_t>(read_cpu32(c,mem.addr));
-   x87_push(c,double(value));
-  }else if(op==0xDF&&g==0u){
-   const uint16_t bits=read16_cpu(c,mem);
-   const int16_t value=static_cast<int16_t>(bits);
-   x87_push(c,double(value));
-  }else if(op==0xDB&&g==3u){
-   const double rounded=x87_round_to_integer(x87_st(c,0),c.x87_control);
-   if(!std::isfinite(rounded)||rounded<double(INT32_MIN)||rounded>double(INT32_MAX))
-    throw std::runtime_error("FISTP m32 fuera de rango");
-   write_cpu32(c,mem.addr,static_cast<uint32_t>(static_cast<int32_t>(rounded)));
-   x87_pop(c);
-  }else if(op==0xDF&&g==3u){
-   const double rounded=x87_round_to_integer(x87_st(c,0),c.x87_control);
-   if(!std::isfinite(rounded)||rounded<double(INT16_MIN)||rounded>double(INT16_MAX))
-    throw std::runtime_error("FISTP m16 fuera de rango");
-   const uint16_t bits=static_cast<uint16_t>(static_cast<int16_t>(rounded));
-   if(c.guest){c.guest->write8(mem.addr,uint8_t(bits));c.guest->write8(mem.addr+1u,uint8_t(bits>>8u));}
-   else{if(uint64_t(mem.addr)+2u>c.mem.size())throw std::runtime_error("FISTP m16 fuera de memoria");c.mem[mem.addr]=uint8_t(bits);c.mem[mem.addr+1u]=uint8_t(bits>>8u);}
-   x87_pop(c);
+  // Integer/control-word transfers used by Win32 games and runtimes.
+  else if(op==0xD9&&g==5u)c.x87_control=read16_cpu(c,mem); // FLDCW m16
+  else if(op==0xD9&&g==7u)x87_write_integer_bits(c,mem.addr,c.x87_control,16u); // FNSTCW m16
+  else if(op==0xDB&&g==0u)x87_push(c,double(x87_read_signed_integer(c,mem.addr,32u))); // FILD m32
+  else if(op==0xDF&&g==0u)x87_push(c,double(x87_read_signed_integer(c,mem.addr,16u))); // FILD m16
+  else if(op==0xDF&&g==5u)x87_push(c,double(x87_read_signed_integer(c,mem.addr,64u))); // FILD m64
+  else if(op==0xDB&&(g==1u||g==2u||g==3u)){
+   const int64_t value=x87_integer_result(x87_st(c,0),c.x87_control,32u,g==1u);
+   x87_write_integer_bits(c,mem.addr,uint64_t(value),32u);
+   if(g!=2u)x87_pop(c); // FISTTP/FISTP pop; FIST keeps ST0
+  }else if(op==0xDF&&(g==1u||g==2u||g==3u)){
+   const int64_t value=x87_integer_result(x87_st(c,0),c.x87_control,16u,g==1u);
+   x87_write_integer_bits(c,mem.addr,uint64_t(value),16u);
+   if(g!=2u)x87_pop(c);
+  }else if(op==0xDD&&g==1u){
+   const int64_t value=x87_integer_result(x87_st(c,0),c.x87_control,64u,true);
+   x87_write_integer_bits(c,mem.addr,uint64_t(value),64u);x87_pop(c); // FISTTP m64
+  }else if(op==0xDF&&g==7u){
+   const int64_t value=x87_integer_result(x87_st(c,0),c.x87_control,64u,false);
+   x87_write_integer_bits(c,mem.addr,uint64_t(value),64u);x87_pop(c); // FISTP m64
   }
   else if((op==0xD8||op==0xDC)&&(g==2u||g==3u)){
    const double b=wide?x87_read_double(c,mem.addr):x87_read_float(c,mem.addr);
@@ -3060,6 +3130,49 @@ try {
  (void)run(integerCpu,32u);
  x87SelfOk=x87SelfOk&&integerCpu.halted&&integerCpu.x87_top==0u&&
      integerSpace.read32(0x00210004u)==0xFFFFFFD6u;
+ // Extended register math: FCHS/FABS/FSQRT, FSIN/FCOS, F2XM1, FYL2X and FPTAN.
+ pe32::GuestAddressSpace mathSpace;
+ mathSpace.map(0x00120000u,std::vector<uint8_t>{
+  0xD9,0xE8,0xD9,0xE0,0xD9,0xE1,0xD9,0xFA,
+  0xD9,0x1D,0x00,0x00,0x22,0x00,
+  0xD9,0xEE,0xD9,0xFE,0xD9,0x1D,0x04,0x00,0x22,0x00,
+  0xD9,0xEE,0xD9,0xFF,0xD9,0x1D,0x08,0x00,0x22,0x00,
+  0xD9,0xE8,0xD9,0xF0,0xD9,0x1D,0x0C,0x00,0x22,0x00,
+  0xD9,0xE8,0xD9,0xE8,0xD9,0xF1,0xD9,0x1D,0x10,0x00,0x22,0x00,
+  0xD9,0xEE,0xD9,0xF2,0xD9,0x1D,0x14,0x00,0x22,0x00,
+  0xD9,0x1D,0x18,0x00,0x22,0x00,0xF4
+ });
+ mathSpace.map(0x00220000u,std::vector<uint8_t>(32u,0u));
+ Cpu mathCpu;mathCpu.guest=&mathSpace;mathCpu.eip=0x00120000u;(void)run(mathCpu,128u);
+ x87SelfOk=x87SelfOk&&mathCpu.halted&&mathCpu.x87_top==0u&&
+  mathSpace.read32(0x00220000u)==0x3F800000u&&
+  mathSpace.read32(0x00220004u)==0u&&mathSpace.read32(0x00220008u)==0x3F800000u&&
+  mathSpace.read32(0x0022000Cu)==0x3F800000u&&mathSpace.read32(0x00220010u)==0u&&
+  mathSpace.read32(0x00220014u)==0x3F800000u&&mathSpace.read32(0x00220018u)==0u;
+ // FILD/FISTP m64 round-trip and FISTTP m32 truncating conversion.
+ pe32::GuestAddressSpace integer64Space;
+ integer64Space.map(0x00125000u,std::vector<uint8_t>{
+  0xDF,0x2D,0x00,0x00,0x25,0x00,0xDF,0x3D,0x08,0x00,0x25,0x00,
+  0xD9,0xE8,0xDB,0x0D,0x10,0x00,0x25,0x00,0xF4
+ });
+ integer64Space.map(0x00250000u,std::vector<uint8_t>(32u,0u));
+ integer64Space.write32(0x00250000u,0xFFFFFFD6u);
+ integer64Space.write32(0x00250004u,0xFFFFFFFFu);
+ Cpu integer64Cpu;integer64Cpu.guest=&integer64Space;integer64Cpu.eip=0x00125000u;(void)run(integer64Cpu,64u);
+ x87SelfOk=x87SelfOk&&integer64Cpu.halted&&integer64Cpu.x87_top==0u&&
+  integer64Space.read32(0x00250008u)==0xFFFFFFD6u&&
+  integer64Space.read32(0x0025000Cu)==0xFFFFFFFFu&&
+  integer64Space.read32(0x00250010u)==1u;
+ // FLDCW/FNSTCW preserve the guest control word.
+ pe32::GuestAddressSpace controlSpace;
+ controlSpace.map(0x00126000u,std::vector<uint8_t>{
+  0xD9,0x2D,0x00,0x00,0x26,0x00,0xD9,0x3D,0x02,0x00,0x26,0x00,0xF4
+ });
+ controlSpace.map(0x00260000u,std::vector<uint8_t>(8u,0u));
+ controlSpace.write8(0x00260000u,0x7Fu);controlSpace.write8(0x00260001u,0x07u);
+ Cpu controlCpu;controlCpu.guest=&controlSpace;controlCpu.eip=0x00126000u;(void)run(controlCpu,32u);
+ x87SelfOk=x87SelfOk&&controlCpu.halted&&controlCpu.x87_control==0x077Fu&&
+  controlSpace.read8(0x00260002u)==0x7Fu&&controlSpace.read8(0x00260003u)==0x07u;
 } catch(...) { x87SelfOk=false; }
 bool x87CompareOk=true;
 try {
@@ -3126,7 +3239,7 @@ try {
    {0x02,0x00},memLess,0u); // FICOMP m16
 } catch(...) { x87CompareOk=false; }
 x87SelfOk=x87SelfOk&&x87CompareOk;
-bool logicok=c.r[EBX]==0x179&&!c.zf&&c.halted&&c.r[EAX]==0x12345678&&mv==0x12345678&&sib.r[EBX]==0x12345678&&sv==0x12345678&&branch.r[EAX]==0&&branch.zf&&branch.halted&&flags.r[EAX]==0&&flags.cf&&flags.zf&&flags.halted;bool ok=x87SelfOk&&tlsSelfOk&&d3d9FormatOk&&d3d9DrawBridgeOk&&d3d9AbiOk&&d3d9ComDispatchOk&&exportTableOk&&processEnvironmentOk&&pebModuleListOk&&fsSegmentOk&&moduleLoaderRollbackOk&&moduleLoaderImportsOk&&moduleLoaderDeepOk&&utf16UnicodeOk&&wideEnvironmentOk&&diskSpaceApiOk&&pushaok&&bytearithok&&bytecarryok&&adcsbbok&&leaok&&divok&&idivok&&divzerook&&mulok&&imulok&&ext2ok&&c.r[EBX]==0x179&&!c.zf&&c.halted&&c.r[EAX]==0x12345678&&mv==0x12345678&&sib.r[EBX]==0x12345678&&sv==0x12345678&&branch.r[EAX]==0&&branch.zf&&branch.halted&&flags.r[EAX]==0&&flags.cf&&flags.zf&&flags.halted&&peok&&mapok&&badpe&&entryok&&peexecok&&vaok&&relocok&&importok&&apiok&&apiStateOk&&exitApiOk&&virtualMemOk&&fileApiOk&&fileExtraApiOk&&findApiOk&&heapApiOk&&processApiOk&&moduleApiOk&&fileMetaApiOk&&pathApiOk&&windowsPathOk&&guestmemok&&guestguardok&&guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok&&byteok&&stackok&&stackguard&&stackpopguard&&extraok&&shiftok&&stringok&&extraopsok&&cpuidok&&imulImmediateOk&&f7UnaryOk&&winApiOk&&user32ApiOk&&user32DynamicOk&&dynamicApiOk&&dynamicCatalogOk&&crtApiOk&&arm64TranslateOk&&(!arm64JitRequired||arm64JitOk);std::ostringstream o;o<<"Intérprete x87 (aritmética/FILD/FISTP/redondeo/comparaciones): "<<(x87SelfOk?"OK":"FALLO")<<"\\n";o<<"Comparaciones x87 (FCOM/FCOMP/FCOMPP/FICOM): "<<(x87CompareOk?"OK":"FALLO")<<"\\n";o<<(ok?"PRUEBAS x86-32 v8.1: CORRECTAS\n":"PRUEBAS x86-32 v8.1: FALLO\n")<<"Memoria base+índice*escala (SIB): "<<(sib.r[EBX]==0x12345678?"OK":"FALLO")<<"\nInmediato sign-extend 8-bit (83): "<<(branch.r[EAX]==0?"OK":"FALLO")<<"\nJZ relativo 32-bit (0F 84): "<<(branch.halted?"OK":"FALLO")<<"\nAND / OR / XOR / CMP: "<<(logicok?"OK":"FALLO")<<"\n"<<std::dec<<"Lector PE32: "<<(peok?"cabeceras y sección .text OK":"FALLO")<<"\nResolución del punto de entrada PE32: "<<(entryok?"RVA 0x1000 y bytes OK":"FALLO")<<"\nReubicación PE32 HIGHLOW: "<<(relocok?"OK":"FALLO")<<"\nTabla de importaciones PE32: "<<(importok?"KERNEL32!GetTickCount OK":"FALLO")<<"\nEnlace IAT y llamada Kernel32: "<<(apiok?"GetTickCount OK":"FALLO")<<"\nMSVCRT cdecl (memcpy/memset/memcmp/strlen/malloc/free): "<<(crtApiOk?"OK":"FALLO")<<"\nGetEnvironmentVariableW / SetEnvironmentVariableW (UTF-16 Unicode): "<<(wideEnvironmentOk?"OK":"FALLO")<<"\nGetDiskFreeSpaceExW (8 combinaciones opcionales): "<<(diskSpaceApiOk?"OK":"FALLO")<<"\nGetLastError / SetLastError: "<<(apiStateOk?"OK":"FALLO")<<"\nExitProcess: "<<(exitApiOk?"OK":"FALLO")<<"\nVirtualAlloc / VirtualFree: "<<(virtualMemOk?"OK":"FALLO")<<"\nCreateFileA / ReadFile / WriteFile / CloseHandle / SetFilePointer / GetFileSize / DeleteFileA (VFS aislado): "<<(fileApiOk?"OK":"FALLO")<<"\nGetFileAttributesA / SetEndOfFile / FlushFileBuffers: "<<(fileExtraApiOk?"OK":"FALLO")<<"\nFindFirstFileA / FindNextFileA / FindClose (*, ?, rutas absolutas): "<<(findApiOk?"OK":"FALLO")<<"\nHeap APIs GetProcessHeap / HeapAlloc / HeapSize / HeapFree: "<<(heapApiOk?"OK":"FALLO")<<"\nDirectorios y entorno Kernel32: "<<(processApiOk?"OK":"FALLO")<<"\nLínea de comandos y módulos Kernel32: "<<(moduleApiOk?"OK":"FALLO")<<"\nMetadatos y rutas de archivos Kernel32: "<<(fileMetaApiOk?"OK":"FALLO")<<"\nNormalización de rutas y bloqueo traversal: "<<(pathApiOk?"OK":"FALLO")<<"\nRechazo de memoria no mapeada / desbordamiento: "<<(guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok?"OK":"FALLO")<<"\nRechazo de archivo inválido: "<<(badpe?"OK":"FALLO")<<"\nInstrucciones: "<<(n+sn+bn)<<"\nMOVZX / MOVSX / SETcc / CMOVcc: "<<(ext2ok?"OK":"FALLO")<<"\nEjecución PE32 en memoria virtual huésped: "<<(peexecok?"OK":"FALLO")<<"\nPUSHAD / POPAD: "<<(pushaok?"OK":"FALLO")<<"\nAritmética byte / registros altos: "<<(bytearithok?"OK":"FALLO")<<"\nADC / SBB byte: "<<(bytecarryok?"OK":"FALLO")<<"\nADC / SBB con acarreo y préstamo: "<<(adcsbbok?"OK":"FALLO")<<"\nCadenas x86 MOVS / STOS / REP / DF: "<<(stringok?"OK":"FALLO")<<"\nXADD / CMPXCHG / BSF / BSWAP: "<<(extraopsok?"OK":"FALLO")<<"\nCPUID huésped: "<<(cpuidok?"OK":"FALLO")<<"\nIMUL inmediato 6B / 69: "<<(imulImmediateOk?"OK":"FALLO")<<"\nTEST / NOT / NEG grupo F7: "<<(f7UnaryOk?"OK":"FALLO")<<"\nAPIs Windows reloj / sistema / procesos: "<<(winApiOk?"OK":"FALLO")<<"\nUSER32 consultas de ventana/entrada virtual: "<<(user32ApiOk&&user32DynamicOk?"OK":"FALLO")<<"\nLoadLibraryA / GetProcAddress / llamada dinámica: "<<(dynamicApiOk?"OK":"FALLO")<<"\nCatálogo ampliado de APIs dinámicas Windows: "<<(dynamicCatalogOk?"OK":"FALLO")<<"\nTraductor x86-32 a AArch64 (MOV/ALU/CMP/TEST/JZ/JNZ/INC/DEC): "<<(arm64TranslateOk?"OK":"FALLO")<<"\nTraductor detalle self_test: "<<(armSelfOk?"OK":"FALLO")<<"\nTraductor detalle extended_test: "<<(armExtendedOk?"OK":"FALLO")<<"\nTraductor detalle register_ops_test: "<<(armRegisterOk?"OK":"FALLO")<<"\nTraductor detalle immediate_test: "<<(armImmediateOk?"OK":"FALLO")<<"\nTraductor detalle branch_test: "<<(armBranchOk?"OK":"FALLO")<<"\nTraductor rechazo opcode no soportado: "<<(armRejectOk?"OK":"FALLO")<<"\nTraductor bloque de muestra: "<<(armSampleOk?"OK":"FALLO")<<"\nEjecución JIT nativa AArch64 (aritmética y saltos condicionales): "<<(arm64JitRequired?(arm64JitOk?"OK":"FALLO"):"NO EJECUTADO (ABI no ARM64)")<<"\nDiagnóstico adicional LEA: "<<(leaok?"OK":"FALLO")<<"\nDIV: "<<(divok?"OK":"FALLO")<<"\nIDIV: "<<(idivok?"OK":"FALLO")<<"\nDIV por cero: "<<(divzerook?"OK":"FALLO")<<"\nMUL: "<<(mulok?"OK":"FALLO")<<"\nIMUL: "<<(imulok?"OK":"FALLO")<<"\nOperaciones extendidas: "<<(ext2ok?"OK":"FALLO")<<"\nDesplazamientos: "<<(shiftok?"OK":"FALLO")<<"\nCadenas: "<<(stringok?"OK":"FALLO")<<"\nOperaciones extra: "<<(extraopsok?"OK":"FALLO")<<"\nCPUID: "<<(cpuidok?"OK":"FALLO")<<"\nPrueba rutas Windows: "<<(windowsPathOk?"OK":"FALLO")<<"\nProtección memoria huésped: "<<(guestmemok&&guestguardok&&guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok?"OK":"FALLO")<<"\nTLS PE32 (directorio, plantilla, índice y callbacks): "<<(tlsSelfOk?"OK":"FALLO")<< "\nTraducción inicial de formatos D3D9 a Vulkan: "<<(d3d9FormatOk?"OK":"FALLO")<<"\nPuente DrawPrimitiveUP · triángulos XYZ|DIFFUSE: "<<(d3d9DrawBridgeOk?"OK":"FALLO")<<"\nContrato ABI COM x86 IDirect3D9 (17 slots y layout huésped): "<<(d3d9AbiOk?"OK":"FALLO")<<"\nDespachador COM x86 IUnknown: "<<(d3d9ComDispatchOk?"OK":"FALLO")<<" ("<<g_com_test_diagnostic<<")\nTabla de exportaciones PE32 y forwarders: "<<(exportTableOk?"OK":"FALLO")<<"\nEntorno PEB/TEB y parámetros de proceso: "<<(processEnvironmentOk?"OK":"FALLO")<<"\nRecorrido PEB InMemoryOrder (EXE + ntdll + kernel32 + d3dx9_27): "<<(pebModuleListOk?"OK":"FALLO")<<"\\nSegmento FS:[0x30]/FS:[0x18] con TEB huésped: "<<(fsSegmentOk?"OK":"FALLO")<<"\nCargador DLL PE32 · rollback: "<<(moduleLoaderRollbackOk?"OK":"FALLO")<<" · imports por nombre/ordinal: "<<(moduleLoaderImportsOk?"OK":"FALLO")<<" · forwarders/ciclos/reubicación/rollback anidado: "<<(moduleLoaderDeepOk?"OK":"FALLO")<<"\nAviso: JIT limitado a bloques de prueba; no ejecuta Windows ni Oblivion.";return env->NewStringUTF(o.str().c_str());}catch(const std::exception&e){return env->NewStringUTF((std::string("Fallo de prueba: ")+e.what()).c_str());}}
+bool logicok=c.r[EBX]==0x179&&!c.zf&&c.halted&&c.r[EAX]==0x12345678&&mv==0x12345678&&sib.r[EBX]==0x12345678&&sv==0x12345678&&branch.r[EAX]==0&&branch.zf&&branch.halted&&flags.r[EAX]==0&&flags.cf&&flags.zf&&flags.halted;bool ok=x87SelfOk&&tlsSelfOk&&d3d9FormatOk&&d3d9DrawBridgeOk&&d3d9AbiOk&&d3d9ComDispatchOk&&exportTableOk&&processEnvironmentOk&&pebModuleListOk&&fsSegmentOk&&moduleLoaderRollbackOk&&moduleLoaderImportsOk&&moduleLoaderDeepOk&&utf16UnicodeOk&&wideEnvironmentOk&&diskSpaceApiOk&&pushaok&&bytearithok&&bytecarryok&&adcsbbok&&leaok&&divok&&idivok&&divzerook&&mulok&&imulok&&ext2ok&&c.r[EBX]==0x179&&!c.zf&&c.halted&&c.r[EAX]==0x12345678&&mv==0x12345678&&sib.r[EBX]==0x12345678&&sv==0x12345678&&branch.r[EAX]==0&&branch.zf&&branch.halted&&flags.r[EAX]==0&&flags.cf&&flags.zf&&flags.halted&&peok&&mapok&&badpe&&entryok&&peexecok&&vaok&&relocok&&importok&&apiok&&apiStateOk&&exitApiOk&&virtualMemOk&&fileApiOk&&fileExtraApiOk&&findApiOk&&heapApiOk&&processApiOk&&moduleApiOk&&fileMetaApiOk&&pathApiOk&&windowsPathOk&&guestmemok&&guestguardok&&guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok&&byteok&&stackok&&stackguard&&stackpopguard&&extraok&&shiftok&&stringok&&extraopsok&&cpuidok&&imulImmediateOk&&f7UnaryOk&&winApiOk&&user32ApiOk&&user32DynamicOk&&dynamicApiOk&&dynamicCatalogOk&&crtApiOk&&arm64TranslateOk&&(!arm64JitRequired||arm64JitOk);std::ostringstream o;o<<"Intérprete x87 (aritmética extendida/FILD/FIST/FISTP/FISTTP/control): "<<(x87SelfOk?"OK":"FALLO")<<"\\n";o<<"Comparaciones x87 (FCOM/FCOMP/FCOMPP/FICOM): "<<(x87CompareOk?"OK":"FALLO")<<"\\n";o<<(ok?"PRUEBAS x86-32 v8.1: CORRECTAS\n":"PRUEBAS x86-32 v8.1: FALLO\n")<<"Memoria base+índice*escala (SIB): "<<(sib.r[EBX]==0x12345678?"OK":"FALLO")<<"\nInmediato sign-extend 8-bit (83): "<<(branch.r[EAX]==0?"OK":"FALLO")<<"\nJZ relativo 32-bit (0F 84): "<<(branch.halted?"OK":"FALLO")<<"\nAND / OR / XOR / CMP: "<<(logicok?"OK":"FALLO")<<"\n"<<std::dec<<"Lector PE32: "<<(peok?"cabeceras y sección .text OK":"FALLO")<<"\nResolución del punto de entrada PE32: "<<(entryok?"RVA 0x1000 y bytes OK":"FALLO")<<"\nReubicación PE32 HIGHLOW: "<<(relocok?"OK":"FALLO")<<"\nTabla de importaciones PE32: "<<(importok?"KERNEL32!GetTickCount OK":"FALLO")<<"\nEnlace IAT y llamada Kernel32: "<<(apiok?"GetTickCount OK":"FALLO")<<"\nMSVCRT cdecl (memcpy/memset/memcmp/strlen/malloc/free): "<<(crtApiOk?"OK":"FALLO")<<"\nGetEnvironmentVariableW / SetEnvironmentVariableW (UTF-16 Unicode): "<<(wideEnvironmentOk?"OK":"FALLO")<<"\nGetDiskFreeSpaceExW (8 combinaciones opcionales): "<<(diskSpaceApiOk?"OK":"FALLO")<<"\nGetLastError / SetLastError: "<<(apiStateOk?"OK":"FALLO")<<"\nExitProcess: "<<(exitApiOk?"OK":"FALLO")<<"\nVirtualAlloc / VirtualFree: "<<(virtualMemOk?"OK":"FALLO")<<"\nCreateFileA / ReadFile / WriteFile / CloseHandle / SetFilePointer / GetFileSize / DeleteFileA (VFS aislado): "<<(fileApiOk?"OK":"FALLO")<<"\nGetFileAttributesA / SetEndOfFile / FlushFileBuffers: "<<(fileExtraApiOk?"OK":"FALLO")<<"\nFindFirstFileA / FindNextFileA / FindClose (*, ?, rutas absolutas): "<<(findApiOk?"OK":"FALLO")<<"\nHeap APIs GetProcessHeap / HeapAlloc / HeapSize / HeapFree: "<<(heapApiOk?"OK":"FALLO")<<"\nDirectorios y entorno Kernel32: "<<(processApiOk?"OK":"FALLO")<<"\nLínea de comandos y módulos Kernel32: "<<(moduleApiOk?"OK":"FALLO")<<"\nMetadatos y rutas de archivos Kernel32: "<<(fileMetaApiOk?"OK":"FALLO")<<"\nNormalización de rutas y bloqueo traversal: "<<(pathApiOk?"OK":"FALLO")<<"\nRechazo de memoria no mapeada / desbordamiento: "<<(guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok?"OK":"FALLO")<<"\nRechazo de archivo inválido: "<<(badpe?"OK":"FALLO")<<"\nInstrucciones: "<<(n+sn+bn)<<"\nMOVZX / MOVSX / SETcc / CMOVcc: "<<(ext2ok?"OK":"FALLO")<<"\nEjecución PE32 en memoria virtual huésped: "<<(peexecok?"OK":"FALLO")<<"\nPUSHAD / POPAD: "<<(pushaok?"OK":"FALLO")<<"\nAritmética byte / registros altos: "<<(bytearithok?"OK":"FALLO")<<"\nADC / SBB byte: "<<(bytecarryok?"OK":"FALLO")<<"\nADC / SBB con acarreo y préstamo: "<<(adcsbbok?"OK":"FALLO")<<"\nCadenas x86 MOVS / STOS / REP / DF: "<<(stringok?"OK":"FALLO")<<"\nXADD / CMPXCHG / BSF / BSWAP: "<<(extraopsok?"OK":"FALLO")<<"\nCPUID huésped: "<<(cpuidok?"OK":"FALLO")<<"\nIMUL inmediato 6B / 69: "<<(imulImmediateOk?"OK":"FALLO")<<"\nTEST / NOT / NEG grupo F7: "<<(f7UnaryOk?"OK":"FALLO")<<"\nAPIs Windows reloj / sistema / procesos: "<<(winApiOk?"OK":"FALLO")<<"\nUSER32 consultas de ventana/entrada virtual: "<<(user32ApiOk&&user32DynamicOk?"OK":"FALLO")<<"\nLoadLibraryA / GetProcAddress / llamada dinámica: "<<(dynamicApiOk?"OK":"FALLO")<<"\nCatálogo ampliado de APIs dinámicas Windows: "<<(dynamicCatalogOk?"OK":"FALLO")<<"\nTraductor x86-32 a AArch64 (MOV/ALU/CMP/TEST/JZ/JNZ/INC/DEC): "<<(arm64TranslateOk?"OK":"FALLO")<<"\nTraductor detalle self_test: "<<(armSelfOk?"OK":"FALLO")<<"\nTraductor detalle extended_test: "<<(armExtendedOk?"OK":"FALLO")<<"\nTraductor detalle register_ops_test: "<<(armRegisterOk?"OK":"FALLO")<<"\nTraductor detalle immediate_test: "<<(armImmediateOk?"OK":"FALLO")<<"\nTraductor detalle branch_test: "<<(armBranchOk?"OK":"FALLO")<<"\nTraductor rechazo opcode no soportado: "<<(armRejectOk?"OK":"FALLO")<<"\nTraductor bloque de muestra: "<<(armSampleOk?"OK":"FALLO")<<"\nEjecución JIT nativa AArch64 (aritmética y saltos condicionales): "<<(arm64JitRequired?(arm64JitOk?"OK":"FALLO"):"NO EJECUTADO (ABI no ARM64)")<<"\nDiagnóstico adicional LEA: "<<(leaok?"OK":"FALLO")<<"\nDIV: "<<(divok?"OK":"FALLO")<<"\nIDIV: "<<(idivok?"OK":"FALLO")<<"\nDIV por cero: "<<(divzerook?"OK":"FALLO")<<"\nMUL: "<<(mulok?"OK":"FALLO")<<"\nIMUL: "<<(imulok?"OK":"FALLO")<<"\nOperaciones extendidas: "<<(ext2ok?"OK":"FALLO")<<"\nDesplazamientos: "<<(shiftok?"OK":"FALLO")<<"\nCadenas: "<<(stringok?"OK":"FALLO")<<"\nOperaciones extra: "<<(extraopsok?"OK":"FALLO")<<"\nCPUID: "<<(cpuidok?"OK":"FALLO")<<"\nPrueba rutas Windows: "<<(windowsPathOk?"OK":"FALLO")<<"\nProtección memoria huésped: "<<(guestmemok&&guestguardok&&guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok?"OK":"FALLO")<<"\nTLS PE32 (directorio, plantilla, índice y callbacks): "<<(tlsSelfOk?"OK":"FALLO")<< "\nTraducción inicial de formatos D3D9 a Vulkan: "<<(d3d9FormatOk?"OK":"FALLO")<<"\nPuente DrawPrimitiveUP · triángulos XYZ|DIFFUSE: "<<(d3d9DrawBridgeOk?"OK":"FALLO")<<"\nContrato ABI COM x86 IDirect3D9 (17 slots y layout huésped): "<<(d3d9AbiOk?"OK":"FALLO")<<"\nDespachador COM x86 IUnknown: "<<(d3d9ComDispatchOk?"OK":"FALLO")<<" ("<<g_com_test_diagnostic<<")\nTabla de exportaciones PE32 y forwarders: "<<(exportTableOk?"OK":"FALLO")<<"\nEntorno PEB/TEB y parámetros de proceso: "<<(processEnvironmentOk?"OK":"FALLO")<<"\nRecorrido PEB InMemoryOrder (EXE + ntdll + kernel32 + d3dx9_27): "<<(pebModuleListOk?"OK":"FALLO")<<"\\nSegmento FS:[0x30]/FS:[0x18] con TEB huésped: "<<(fsSegmentOk?"OK":"FALLO")<<"\nCargador DLL PE32 · rollback: "<<(moduleLoaderRollbackOk?"OK":"FALLO")<<" · imports por nombre/ordinal: "<<(moduleLoaderImportsOk?"OK":"FALLO")<<" · forwarders/ciclos/reubicación/rollback anidado: "<<(moduleLoaderDeepOk?"OK":"FALLO")<<"\nAviso: JIT limitado a bloques de prueba; no ejecuta Windows ni Oblivion.";return env->NewStringUTF(o.str().c_str());}catch(const std::exception&e){return env->NewStringUTF((std::string("Fallo de prueba: ")+e.what()).c_str());}}
 
 
 static std::string query_vulkan_backend() {

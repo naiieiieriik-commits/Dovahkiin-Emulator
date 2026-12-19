@@ -63,7 +63,13 @@ class VulkanSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.
         override fun run() {
             if (!active || !nativeReady) return
             val result = try { nativeRenderVulkanFrame() } catch (e: Exception) { "Vulkan frame: ${e.message ?: "error"}" }
-            if (!result.isNullOrBlank() && result != "OK") statusListener?.invoke(result)
+            if (!result.isNullOrBlank() && result != "OK") {
+                // Stop a failing frame loop; continuing after OUT_OF_DATE or a submit error
+                // can repeatedly hit a stale swapchain or an unsignaled fence.
+                nativeReady = false
+                statusListener?.invoke("$result\nPresentación detenida para evitar errores repetidos. Recrea la superficie al cambiar de pantalla.")
+                return
+            }
             if (active && nativeReady) handler.postDelayed(this, 16L)
         }
     }

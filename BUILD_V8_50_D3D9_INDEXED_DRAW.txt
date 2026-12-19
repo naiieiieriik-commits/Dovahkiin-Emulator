@@ -1,0 +1,5 @@
+Dovahkiin Emulator v8.50
+Direct3D 9 DrawIndexedPrimitiveUP triangle-list integration.
+Index formats: D3DFMT_INDEX16 and D3DFMT_INDEX32.
+FVF: XYZ | DIFFUSE (0x42).
+Includes indexed expansion and validation self-test.

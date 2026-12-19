@@ -59,6 +59,11 @@ internal class InnoVirtualGameStore(
                 }
                 require(parsed.files.size <= 50000) { "El índice Inno supera el límite de 50,000 registros." }
                 metadata = parsed
+                // The current game image is Spanish. Apply Inno's Languages
+                // filter before indexing so language-specific files cannot collide.
+                val selectedLanguage = parsed.languages.firstOrNull { it.name.equals("spanish", true) }
+                    ?: error("El instalador no contiene el idioma Spanish; no se puede montar con seguridad.")
+                val knownLanguageIds = parsed.languages.map { it.name.lowercase(Locale.ROOT) }.toSet()
                 val indexed = LinkedHashMap<String, VirtualFile>()
                 val fileTypeCounts = parsed.files.groupingBy { it.fileType }.eachCount().toSortedMap()
                 var normalFiles = 0
@@ -69,6 +74,16 @@ internal class InnoVirtualGameStore(
                 var duplicatePaths = 0
                 var overwrittenPaths = 0
                 for (record in parsed.files) {
+                    val languageCondition = record.languages.trim()
+                    if (languageCondition.isNotEmpty()) {
+                        val allowedLanguages = languageCondition.split(';')
+                            .map { it.trim().lowercase(Locale.ROOT) }
+                            .filter { it.isNotEmpty() }
+                        require(allowedLanguages.isNotEmpty() && allowedLanguages.all { it in knownLanguageIds }) {
+                            "Condición Languages no reconocida para '${record.destination}': '${record.languages}'."
+                        }
+                        if (selectedLanguage.name.lowercase(Locale.ROOT) !in allowedLanguages) continue
+                    }
                     if (recordSamples.size < 12) {
                         recordSamples.add("type=${record.fileType} loc=${record.locationEntry} sourceFilename='${record.source}' destNamePath='${record.destination}' installFontName='${record.destinationName}'")
                     }
@@ -92,6 +107,19 @@ internal class InnoVirtualGameStore(
                         val samePayload = previous.size == location.originalSize &&
                             previousLocation.sha1.equals(location.sha1, true)
                         if (!samePayload) {
+                            // When only Languages differs, both records have
+                            // already passed the Spanish filter. Inno processes
+                            // file records in order, so the later matching entry
+                            // is the effective destination payload.
+                            val onlyLanguageConditions =
+                                previous.record.components.isBlank() && record.components.isBlank() &&
+                                previous.record.tasks.isBlank() && record.tasks.isBlank() &&
+                                previous.record.check.isBlank() && record.check.isBlank()
+                            if (onlyLanguageConditions) {
+                                indexed[key] = VirtualFile(path, record, location.originalSize)
+                                overwrittenPaths++
+                                continue
+                            }
                             val previousConditions = "Components='${previous.record.components}', Tasks='${previous.record.tasks}', Languages='${previous.record.languages}', Check='${previous.record.check}'"
                             val currentConditions = "Components='${record.components}', Tasks='${record.tasks}', Languages='${record.languages}', Check='${record.check}'"
                             val componentRefs = (previous.record.components + " " + record.components)

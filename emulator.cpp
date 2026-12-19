@@ -44,6 +44,13 @@ static double x87_read_float(Cpu& c,uint32_t a){uint32_t bits=read_cpu32(c,a);fl
 static double x87_read_double(Cpu& c,uint32_t a){uint64_t bits=uint64_t(read_cpu32(c,a))|(uint64_t(read_cpu32(c,a+4u))<<32u);double v;std::memcpy(&v,&bits,8);return v;}
 static void x87_write_float(Cpu& c,uint32_t a,double value){float v=float(value);uint32_t bits;std::memcpy(&bits,&v,4);write_cpu32(c,a,bits);}
 static void x87_write_double(Cpu& c,uint32_t a,double value){uint64_t bits;std::memcpy(&bits,&value,8);write_cpu32(c,a,uint32_t(bits));write_cpu32(c,a+4u,uint32_t(bits>>32u));}
+static void x87_set_compare(Cpu& c,double a,double b){
+ constexpr uint16_t mask=uint16_t((1u<<8u)|(1u<<10u)|(1u<<14u));
+ c.x87_status=uint16_t(c.x87_status&~mask);
+ if(std::isnan(a)||std::isnan(b))c.x87_status=uint16_t(c.x87_status|mask);
+ else if(a<b)c.x87_status=uint16_t(c.x87_status|(1u<<8u));
+ else if(a==b)c.x87_status=uint16_t(c.x87_status|(1u<<14u));
+}
 static double x87_round_to_integer(double value,uint16_t control){
  if(!std::isfinite(value))return value;
  switch((control>>10u)&3u){
@@ -1976,6 +1983,9 @@ else if(op>=0xD8&&op<=0xDF){
   if(op==0xD9&&g==0u)x87_push(c,x87_st(c,rm));
   else if(op==0xD9&&g==1u){double a=x87_st(c,0);x87_set(c,0,x87_st(c,rm));x87_set(c,rm,a);}
   else if(op==0xD8&&(g==0u||g==1u||g==4u||g==5u||g==6u||g==7u)){double a=x87_st(c,0),b=x87_st(c,rm);if(g==0u)a+=b;else if(g==1u)a*=b;else if(g==4u)a-=b;else if(g==5u)a=b-a;else if(g==6u)a/=b;else a=b/a;x87_set(c,0,a);}
+  else if(op==0xD8&&g==2u){x87_set_compare(c,x87_st(c,0),x87_st(c,rm));}
+  else if(op==0xD8&&g==3u){x87_set_compare(c,x87_st(c,0),x87_st(c,rm));x87_pop(c);}
+  else if(op==0xDE&&m==0xD9u){x87_set_compare(c,x87_st(c,0),x87_st(c,1));x87_pop(c);x87_pop(c);}
   else if(op==0xDE&&g==0u){double a=x87_st(c,0)+x87_st(c,rm);x87_set(c,rm,a);x87_pop(c);}
   else if(op==0xDE&&g==1u){double a=x87_st(c,0)*x87_st(c,rm);x87_set(c,rm,a);x87_pop(c);}
   else if(op==0xDE&&g==4u){double a=x87_st(c,rm)-x87_st(c,0);x87_set(c,rm,a);x87_pop(c);}
@@ -2021,6 +2031,15 @@ else if(op>=0xD8&&op<=0xDF){
    if(c.guest){c.guest->write8(mem.addr,uint8_t(bits));c.guest->write8(mem.addr+1u,uint8_t(bits>>8u));}
    else{if(uint64_t(mem.addr)+2u>c.mem.size())throw std::runtime_error("FISTP m16 fuera de memoria");c.mem[mem.addr]=uint8_t(bits);c.mem[mem.addr+1u]=uint8_t(bits>>8u);}
    x87_pop(c);
+  }
+  else if((op==0xD8||op==0xDC)&&(g==2u||g==3u)){
+   const double b=wide?x87_read_double(c,mem.addr):x87_read_float(c,mem.addr);
+   x87_set_compare(c,x87_st(c,0),b);
+   if(g==3u)x87_pop(c);
+  }else if((op==0xDB||op==0xDF)&&(g==2u||g==3u)){
+   const double b=(op==0xDB)?double(static_cast<int32_t>(read_cpu32(c,mem.addr))):double(static_cast<int16_t>(read16_cpu(c,mem)));
+   x87_set_compare(c,x87_st(c,0),b);
+   if(g==3u)x87_pop(c);
   }
   else if((op==0xD8||op==0xDC)&&(g==0u||g==1u||g==4u||g==5u||g==6u||g==7u)){
    double b=wide?x87_read_double(c,mem.addr):x87_read_float(c,mem.addr),a=x87_st(c,0);

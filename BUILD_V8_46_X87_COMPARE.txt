@@ -1,0 +1,3 @@
+Dovahkiin Emulator v8.46
+x87 FCOM/FCOMP/FCOMPP and FICOM/FICOMP compare support.
+Condition flags C0/C2/C3, NaN unordered behavior, stack-pop validation, automated tests.

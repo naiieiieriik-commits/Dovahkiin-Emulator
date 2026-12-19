@@ -49,6 +49,8 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
     private external fun nativeTryRunGame(relativePath: String): String
     private external fun nativeTestGameFileBridge(relativePath: String): String
     private external fun nativeTestDllLoader(relativePath: String): String
+    private external fun nativeSetVirtualKey(virtualKey: Int, pressed: Boolean)
+    private external fun nativeSetVirtualPointer(x: Int, y: Int, buttons: Int)
     private var peReportView: TextView? = null
     private lateinit var peRunButton: Button
     private var selectedPeBytes: ByteArray? = null
@@ -537,6 +539,24 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         layout.addView(audioNote)
         layout.addView(inputTitle)
         layout.addView(controllerInfo)
+        layout.addView(TextView(this).apply {
+            text = "Controles táctiles Windows"
+            textSize = 15f
+            setPadding(0, 4, 0, 6)
+        })
+        fun controlRow(vararg controls: Pair<String, Int>) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            controls.forEach { (label, key) ->
+                row.addView(createVirtualKeyButton(label, key), LinearLayout.LayoutParams(0, dp(46), 1f).apply {
+                    setMargins(dp(3), dp(2), dp(3), dp(2))
+                })
+            }
+            layout.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        controlRow("W" to 0x57, "A" to 0x41, "S" to 0x53, "D" to 0x44)
+        controlRow("ATACAR" to 0x01, "DEFENDER" to 0x02, "SALTAR" to 0x20)
+        controlRow("USAR" to 0x45, "INVENTARIO" to 0x49, "MAPA" to 0x4D, "MENÚ" to 0x1B)
+        controlRow("CORRER" to 0x10, "RECARGAR" to 0x52)
         layout.addView(stats)
         layout.addView(testButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         layout.addView(peTitle)
@@ -1415,6 +1435,27 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
         } catch (e: Exception) {
             track?.release()
             Toast.makeText(this, "Audio no disponible: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun createVirtualKeyButton(label: String, virtualKey: Int): Button {
+        return Button(this).apply {
+            text = label
+            textSize = 11f
+            isAllCaps = false
+            setOnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                        nativeSetVirtualKey(virtualKey, true)
+                        view.isPressed = true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> {
+                        nativeSetVirtualKey(virtualKey, false)
+                        view.isPressed = false
+                    }
+                }
+                true
+            }
         }
     }
 

@@ -1,0 +1,1 @@
+Build trigger for the integrated D3D9 XYZ|DIFFUSE triangle pipeline commit bdb17dac51f211ff564f001107b78ce930aec909.

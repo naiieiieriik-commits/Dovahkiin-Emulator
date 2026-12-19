@@ -1734,6 +1734,53 @@ static bool guest_com_dispatch_self_test() {
             cpu.r[EAX] != 0x8876086Au || cpu.r[ESP] != stack + 0x60u ||
             memory.read32(stack + 0x70u) != 0u) return false;
 
+        // With a live Vulkan presenter, CreateDevice exposes a real guest
+        // COM device object and Clear forwards its ARGB value to the presenter.
+        memory.write32(stack + 0x80u, 800u);  // BackBufferWidth
+        memory.write32(stack + 0x84u, 600u);  // BackBufferHeight
+        memory.write32(stack + 0xA0u, 1u);    // Windowed
+        memory.write32(stack + 0x20u, 0x401020u);
+        memory.write32(stack + 0x24u, factory_object);
+        memory.write32(stack + 0x28u, 0u); // adapter
+        memory.write32(stack + 0x2Cu, 1u); // HAL
+        memory.write32(stack + 0x30u, 0u); // focus window
+        memory.write32(stack + 0x34u, 0u); // behavior flags
+        memory.write32(stack + 0x38u, stack + 0x80u);
+        memory.write32(stack + 0x3Cu, stack + 0xF0u);
+        memory.write32(stack + 0xF0u, 0u);
+        d3d9vk::set_presenter_ready(true);
+        cpu.r[ESP] = stack + 0x20u;
+        cpu.eip = factory_thunk + 16u * d3d9abi::kGuestComMethodStride;
+        if (!dispatch_com_method(cpu) || cpu.r[EAX] != 0u ||
+            cpu.r[ESP] != stack + 0x40u) {
+            d3d9vk::set_presenter_ready(false);
+            return false;
+        }
+        const uint32_t device_object = memory.read32(stack + 0xF0u);
+        auto clear_binding = std::find_if(cpu.com_method_bindings.begin(),
+            cpu.com_method_bindings.end(), [](const d3d9abi::GuestComMethodBinding& b) {
+                return b.interface_id == d3d9abi::GuestComInterface::Direct3DDevice9 &&
+                       b.slot == 43u;
+            });
+        if (!device_object || clear_binding == cpu.com_method_bindings.end()) {
+            d3d9vk::set_presenter_ready(false);
+            return false;
+        }
+        memory.write32(stack + 0xC0u, 0x401022u);
+        memory.write32(stack + 0xC4u, device_object);
+        memory.write32(stack + 0xC8u, 0u); // rect count
+        memory.write32(stack + 0xCCu, 0u); // rects
+        memory.write32(stack + 0xD0u, 0x1u); // target clear
+        memory.write32(stack + 0xD4u, 0xFF336699u);
+        memory.write32(stack + 0xD8u, 1.0f == 0.0f ? 0u : 0x3F800000u);
+        memory.write32(stack + 0xDCu, 0u);
+        cpu.r[ESP] = stack + 0xC0u;
+        cpu.eip = clear_binding->entry_address;
+        const bool clear_ok = dispatch_com_method(cpu) &&
+            cpu.r[EAX] == 0u && d3d9vk::current_clear() == 0xFF336699u;
+        d3d9vk::set_presenter_ready(false);
+        if (!clear_ok) return false;
+
         // Release returns the remaining reference count and balances AddRef.
         memory.write32(stack + 0x50u, 0x401014u);
         memory.write32(stack + 0x54u, object);

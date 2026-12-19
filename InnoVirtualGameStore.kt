@@ -170,6 +170,7 @@ internal class InnoVirtualGameStore(
                 require(exe.size == 1) {
                     "Se esperaba un único Oblivion.exe en el instalador; encontrados: " + exe.size
                 }
+                files = indexed.toMap()
                 executablePath = exe.single().path
                 prepared = true
             }

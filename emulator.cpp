@@ -30,7 +30,7 @@ static std::atomic<uint8_t> g_virtual_keys[256]{};
 static std::atomic<int32_t> g_virtual_mouse_x{0};
 static std::atomic<int32_t> g_virtual_mouse_y{0};
 
-struct Cpu { JNIEnv* jni_env=nullptr; jobject activity=nullptr; uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false,df=false, halted=false,exit_requested=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; std::vector<d3d9abi::GuestComMethodBinding> com_method_bindings; pe32::ModuleLoader* module_loader=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,virtual_time_ms=0,qpc_reads=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_set<std::string> virtual_directories; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,GuestSyncObject> sync_handles; std::unordered_map<uint32_t,GuestFindHandle> find_handles; std::unordered_map<uint32_t,std::string> registry_handles; std::unordered_set<uint32_t> token_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<std::string,uint32_t> loaded_modules; std::unordered_map<uint32_t,uint32_t> module_refcounts; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game",dll_directory; uint32_t search_path_mode=1u,dep_policy_flags=0u,next_redirection_cookie=0xD0A70002u; std::vector<uint32_t> wow64_redirection_cookies; uint32_t module_base=0x400000u; uint32_t process_command_line_a=0,process_command_line_w=0,process_environment_a=0,process_environment_w=0; bool process_data_ready=false; uint32_t fs_base=0,gs_base=0,segment_override=0; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
+struct Cpu { JNIEnv* jni_env=nullptr; jobject activity=nullptr; uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false,df=false, halted=false,exit_requested=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; std::vector<d3d9abi::GuestComMethodBinding> com_method_bindings; uint32_t next_com_thunk=0x6E000000u; pe32::ModuleLoader* module_loader=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,virtual_time_ms=0,qpc_reads=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_set<std::string> virtual_directories; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,GuestSyncObject> sync_handles; std::unordered_map<uint32_t,GuestFindHandle> find_handles; std::unordered_map<uint32_t,std::string> registry_handles; std::unordered_set<uint32_t> token_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<std::string,uint32_t> loaded_modules; std::unordered_map<uint32_t,uint32_t> module_refcounts; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game",dll_directory; uint32_t search_path_mode=1u,dep_policy_flags=0u,next_redirection_cookie=0xD0A70002u; std::vector<uint32_t> wow64_redirection_cookies; uint32_t module_base=0x400000u; uint32_t process_command_line_a=0,process_command_line_w=0,process_environment_a=0,process_environment_w=0; bool process_data_ready=false; uint32_t fs_base=0,gs_base=0,segment_override=0; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
 static uint8_t f8(Cpu&c){if(c.guest){uint8_t v=c.guest->read8(c.eip);if(c.eip==UINT32_MAX)throw std::runtime_error("EIP desbordado");++c.eip;return v;}if(c.eip>=MEM_SIZE)throw std::runtime_error("EIP fuera de memoria");return c.mem[c.eip++];}
 static uint32_t rd(const std::vector<uint8_t>&m,uint32_t a){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Lectura fuera de memoria");return uint32_t(m[a])|(uint32_t(m[a+1])<<8)|(uint32_t(m[a+2])<<16)|(uint32_t(m[a+3])<<24);}
 static void wr(std::vector<uint8_t>&m,uint32_t a,uint32_t v){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Escritura fuera de memoria");for(int i=0;i<4;i++)m[a+i]=uint8_t(v>>(i*8));}
@@ -121,6 +121,7 @@ static uint32_t builtin_module_handle(const std::string& raw_name) {
     if(name=="advapi32.dll") return 0x74000000u;
     if(name=="comctl32.dll") return 0x73000000u;
     if(name=="user32.dll") return 0x72000000u;
+    if(name=="d3d9.dll") return 0x71000000u;
     return 0u;
 }
 static std::string builtin_module_name(const std::string& raw_name) {
@@ -198,6 +199,7 @@ static bool make_dynamic_api(const std::string& name,uint32_t address,pe32::ApiB
  else if(name=="calloc"){out.id=pe32::ApiId::MsvcrtCalloc;out.argument_bytes=8;out.callee_cleanup=false;}
  else if(name=="realloc"){out.id=pe32::ApiId::MsvcrtRealloc;out.argument_bytes=8;out.callee_cleanup=false;}
  else if(name=="free"){out.id=pe32::ApiId::MsvcrtFree;out.argument_bytes=4;out.callee_cleanup=false;}
+ else if(name=="Direct3DCreate9"){out.id=pe32::ApiId::Direct3DCreate9;out.argument_bytes=4;}
  else if(name=="InterlockedExchange"){out.id=pe32::ApiId::InterlockedExchange;out.argument_bytes=8;}
  else if(name=="InterlockedCompareExchange"){out.id=pe32::ApiId::InterlockedCompareExchange;out.argument_bytes=12;}
  else if(name=="GetCPInfo"){out.id=pe32::ApiId::GetCPInfo;out.argument_bytes=8;}
@@ -373,6 +375,9 @@ static int java_game_file_write(Cpu& c,const std::string& path,uint32_t offset,c
     c.jni_env->DeleteLocalRef(data); c.jni_env->DeleteLocalRef(name); c.jni_env->DeleteLocalRef(cls);
     return written;
 }
+static void register_guest_com_interface(
+        Cpu& c, uint32_t object_address, uint32_t vtable_address,
+        uint32_t first_thunk_address, d3d9abi::GuestComInterface interface_id);
 static bool dispatch_api(Cpu& c) {
     if (!c.api_bindings) return false;
     for (size_t api_index=0;api_index<c.api_bindings->size();++api_index) {
@@ -412,6 +417,26 @@ static bool dispatch_api(Cpu& c) {
             return true;
         };
         switch(api.id) {
+            case pe32::ApiId::Direct3DCreate9: {
+                const uint32_t sdk_version = arg(0);
+                // D3D_SDK_VERSION for the Direct3D 9 SDK ABI.
+                if (!c.guest || sdk_version != 32u ||
+                    c.next_com_thunk > UINT32_MAX - 17u * d3d9abi::kGuestComMethodStride) {
+                    c.r[EAX] = 0u;
+                    c.last_error = 87u;
+                    break;
+                }
+                const uint32_t object_address = allocate_guest_block(8u);
+                const uint32_t vtable_address = allocate_guest_block(17u * 4u);
+                const uint32_t thunk_address = c.next_com_thunk;
+                c.next_com_thunk += 17u * d3d9abi::kGuestComMethodStride + 0x100u;
+                register_guest_com_interface(
+                    c, object_address, vtable_address, thunk_address,
+                    d3d9abi::GuestComInterface::Direct3D9);
+                c.r[EAX] = object_address;
+                c.last_error = 0u;
+                break;
+            }
             case pe32::ApiId::MsvcrtMemcpy:
             case pe32::ApiId::MsvcrtMemmove: {
                 const uint32_t destination=arg(0),source=arg(1),count=arg(2);
@@ -1532,6 +1557,35 @@ static bool guest_com_dispatch_self_test() {
         cpu.guest = &memory;
         cpu.stack_low = stack;
         cpu.stack_high = stack + 0x100u;
+        // Exercise the exported Direct3DCreate9 factory through the same
+        // API dispatcher used by the guest x86 import table.
+        std::vector<pe32::ApiBinding> api_bindings(1);
+        api_bindings[0].id = pe32::ApiId::Direct3DCreate9;
+        api_bindings[0].address = 0x7FFE1000u;
+        api_bindings[0].argument_bytes = 4u;
+        api_bindings[0].callee_cleanup = true;
+        cpu.api_bindings = &api_bindings;
+        memory.write32(stack, 0x401000u);
+        memory.write32(stack + 4u, 32u);
+        cpu.r[ESP] = stack;
+        cpu.eip = 0x7FFE1000u;
+        if (!dispatch_api(cpu) || cpu.eip != 0x401000u ||
+            cpu.r[ESP] != stack + 8u || cpu.r[EAX] == 0u ||
+            cpu.com_method_bindings.size() != 17u) return false;
+        const uint32_t factory_object = cpu.r[EAX];
+        const uint32_t factory_vtable = memory.read32(factory_object);
+        if (!factory_vtable || memory.read32(factory_vtable) != cpu.next_com_thunk -
+                (17u * d3d9abi::kGuestComMethodStride + 0x100u)) return false;
+
+        // Query the virtual adapter count on the factory-created object.
+        const uint32_t factory_thunk = cpu.com_method_bindings[4].entry_address;
+        memory.write32(stack + 0x10u, 0x401004u);
+        memory.write32(stack + 0x14u, factory_object);
+        cpu.r[ESP] = stack + 0x10u;
+        cpu.eip = factory_thunk;
+        if (!dispatch_com_method(cpu) || cpu.r[EAX] != 1u ||
+            cpu.r[ESP] != stack + 0x18u) return false;
+
         register_guest_com_interface(cpu, object, vtable, thunk,
                                      d3d9abi::GuestComInterface::Direct3D9);
 

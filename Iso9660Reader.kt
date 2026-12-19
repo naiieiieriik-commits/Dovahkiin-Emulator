@@ -437,11 +437,23 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         val firstSlice:Long,val lastSlice:Long,val startOffset:Long,val chunkSuboffset:Long,
         val originalSize:Long,val compressedSize:Long,val sha1:String,val flags:Int
     )
+    data class InnoTypeRecord(val name:String,val check:String,val type:Int)
+    data class InnoComponentRecord(
+        val name:String,val types:String,val languages:String,val check:String,
+        val extraDiskSpace:Long,val level:Int,val used:Boolean,val options:Int
+    )
+    data class InnoTaskRecord(
+        val name:String,val components:String,val languages:String,val check:String,
+        val level:Int,val used:Boolean,val options:Int
+    )
+    data class InnoLanguageRecord(val name:String,val languageName:String)
     data class InnoMetadataReport(
         val appName:String,val appVersion:String,val defaultDirName:String,val defaultGroupName:String,val compressionMethod:Int,val counts:List<Long>,
         val filesFound:Int,val locationsFound:Int,val targetFiles:List<String>,val locationDetails:List<String>,
         val firstBlockBytes:Int,val secondBlockBytes:Int,val trailingBytes:Int,
-        val files:List<InnoFileRecord>,val locations:List<InnoLocationRecord>,val offset1:Long
+        val files:List<InnoFileRecord>,val locations:List<InnoLocationRecord>,val offset1:Long,
+        val types:List<InnoTypeRecord>,val components:List<InnoComponentRecord>,
+        val tasks:List<InnoTaskRecord>,val languages:List<InnoLanguageRecord>
     )
 
     /** Parses the real Inno Setup 5.5.0 Unicode header, file records and location table. */
@@ -489,15 +501,34 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         // byte 4, bit 4, in the six-byte Options set at tailStart+90.
         val encryptionUsed=((block1[tailStart+94].toInt() and 255) and 0x10)!=0
         c.skip(96)
-        repeat(counts[0].toInt()){c.skipStrings(6,4);c.skip(21)}
+        val parsedLanguages=ArrayList<InnoLanguageRecord>()
+        repeat(counts[0].toInt()){
+            val ss=c.strings(6,4);c.skip(21)
+            parsedLanguages.add(InnoLanguageRecord(ss.getOrElse(0){""},ss.getOrElse(1){""}))
+        }
         repeat(counts[1].toInt()){c.skipStrings(2);c.skip(4)}
         repeat(counts[2].toInt()){c.skipStrings(0,1)}
-        // TSetupTypeEntry: two 10-byte version ranges, 1-byte set, 1-byte enum, Int64 size.
-        repeat(counts[3].toInt()){c.skipStrings(4);c.skip(30)}
-        // TSetupComponentEntry: Int64 extra space, Integer level, Boolean,
-        // two 10-byte version ranges, 1-byte set and Int64 calculated size.
-        repeat(counts[4].toInt()){c.skipStrings(5);c.skip(42)}
-        repeat(counts[5].toInt()){c.skipStrings(6);c.skip(26)}
+        // TSetupTypeEntry: four strings, two 10-byte version ranges, options, type, Int64 size.
+        val parsedTypes=ArrayList<InnoTypeRecord>()
+        repeat(counts[3].toInt()){
+            val ss=c.strings(4);c.skip(20);c.u8();val typ=c.u8();c.i64()
+            parsedTypes.add(InnoTypeRecord(ss[0],ss[3],typ))
+        }
+        // TSetupComponentEntry: strings, Int64 extra space, level, Used,
+        // two 10-byte version ranges, options byte, Int64 calculated size.
+        val parsedComponents=ArrayList<InnoComponentRecord>()
+        repeat(counts[4].toInt()){
+            val ss=c.strings(5);val extra=c.i64();val level=c.u32().toInt();val used=c.u8()!=0
+            c.skip(20);val options=c.u8();c.i64()
+            parsedComponents.add(InnoComponentRecord(ss[0],ss[2],ss[3],ss[4],extra,level,used,options))
+        }
+        // TSetupTaskEntry: six strings, level, Used, two version ranges, options.
+        val parsedTasks=ArrayList<InnoTaskRecord>()
+        repeat(counts[5].toInt()){
+            val ss=c.strings(6);val level=c.u32().toInt();val used=c.u8()!=0
+            c.skip(20);val options=c.u8()
+            parsedTasks.add(InnoTaskRecord(ss[0],ss[3],ss[4],ss[5],level,used,options))
+        }
         repeat(counts[6].toInt()){c.skipStrings(7);c.skip(27)}
         val targets=ArrayList<String>();val parsedFiles=ArrayList<InnoFileRecord>();var fileCount=0
         repeat(counts[7].toInt()){
@@ -552,7 +583,7 @@ internal class Iso9660Reader(private val resolver: ContentResolver, private val 
         }
         val offset1=u32(table,36)
         // Struct5500.pas TSetupHeader order: AppVersion=9, DefaultDirName=10, DefaultGroupName=11.
-        return InnoMetadataReport(hs[0],hs[9],hs[10],hs[11],method,counts,fileCount,locationCount,targets,details,block1.size,block2.size,trailing,parsedFiles,parsedLocations,offset1)
+        return InnoMetadataReport(hs[0],hs[9],hs[10],hs[11],method,counts,fileCount,locationCount,targets,details,block1.size,block2.size,trailing,parsedFiles,parsedLocations,offset1,parsedTypes,parsedComponents,parsedTasks,parsedLanguages)
     }
 
     private fun readLongLE(b:ByteArray,p:Int):Long {

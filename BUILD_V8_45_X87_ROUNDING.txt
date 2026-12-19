@@ -1,0 +1,1 @@
+Build trigger: x87 FISTP now honors all four guest rounding modes, with nearest-even tie tests.

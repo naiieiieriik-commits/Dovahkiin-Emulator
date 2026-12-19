@@ -1484,14 +1484,38 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
             val y = event.getAxisValue(MotionEvent.AXIS_Y)
             val rx = event.getAxisValue(MotionEvent.AXIS_Z)
             val ry = event.getAxisValue(MotionEvent.AXIS_RZ)
-            controllerInfo.text = String.format(Locale.US, "Mando detectado · stick izq.: %.2f, %.2f · stick der.: %.2f, %.2f", x, y, rx, ry)
+            nativeSetVirtualKey(0x57, y < -0.25f)
+            nativeSetVirtualKey(0x53, y > 0.25f)
+            nativeSetVirtualKey(0x41, x < -0.25f)
+            nativeSetVirtualKey(0x44, x > 0.25f)
+            val pointerX = ((rx + 1f) * 0.5f * 1920f).toInt().coerceIn(0, 1919)
+            val pointerY = ((ry + 1f) * 0.5f * 1080f).toInt().coerceIn(0, 1079)
+            nativeSetVirtualPointer(pointerX, pointerY, 0)
+            controllerInfo.text = "Mando conectado · movimiento y cámara enviados al puente Win32"
             return true
         }
         return super.onGenericMotionEvent(event)
     }
 
+    private fun gamepadKeyToVirtualKey(keyCode: Int): Int? = when (keyCode) {
+        KeyEvent.KEYCODE_DPAD_UP -> 0x57
+        KeyEvent.KEYCODE_DPAD_DOWN -> 0x53
+        KeyEvent.KEYCODE_DPAD_LEFT -> 0x41
+        KeyEvent.KEYCODE_DPAD_RIGHT -> 0x44
+        KeyEvent.KEYCODE_BUTTON_A -> 0x20
+        KeyEvent.KEYCODE_BUTTON_B -> 0x45
+        KeyEvent.KEYCODE_BUTTON_X -> 0x01
+        KeyEvent.KEYCODE_BUTTON_Y -> 0x49
+        KeyEvent.KEYCODE_BUTTON_L1 -> 0x02
+        KeyEvent.KEYCODE_BUTTON_R1 -> 0x10
+        KeyEvent.KEYCODE_BUTTON_START -> 0x1B
+        KeyEvent.KEYCODE_BUTTON_SELECT -> 0x4D
+        else -> null
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (event.isFromSource(InputDevice.SOURCE_GAMEPAD) || event.isFromSource(InputDevice.SOURCE_JOYSTICK)) {
+            gamepadKeyToVirtualKey(keyCode)?.let { nativeSetVirtualKey(it, true) }
             val name = KeyEvent.keyCodeToString(keyCode).removePrefix("KEYCODE_")
             controllerInfo.text = "Mando · botón presionado: $name"
             return true
@@ -1501,7 +1525,8 @@ class MainActivity : Activity(), Choreographer.FrameCallback {
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
         if (event.isFromSource(InputDevice.SOURCE_GAMEPAD) || event.isFromSource(InputDevice.SOURCE_JOYSTICK)) {
-            controllerInfo.text = "Mando · botón liberado: ${KeyEvent.keyCodeToString(keyCode).removePrefix("KEYCODE_")}"
+            gamepadKeyToVirtualKey(keyCode)?.let { nativeSetVirtualKey(it, false) }
+            controllerInfo.text = "Mando · botón liberado: \${KeyEvent.keyCodeToString(keyCode).removePrefix("KEYCODE_")}"
             return true
         }
         return super.onKeyUp(keyCode, event)

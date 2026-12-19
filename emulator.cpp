@@ -2,6 +2,7 @@
 #include <dlfcn.h>
 #include <vulkan/vulkan.h>
 #include <cstdint>
+#include <atomic>
 #include <algorithm>
 #include <sstream>
 #include <stdexcept>
@@ -22,6 +23,11 @@ struct GuestSyncObject { enum Type { Event, Mutex, Semaphore } type=Event; bool 
 struct GuestFindEntry { std::string name; uint32_t attributes=0; uint64_t size=0; };
 struct GuestFindHandle { std::vector<GuestFindEntry> entries; size_t next_index=0; };
 static constexpr uint32_t MEM_SIZE=65536, STACK_TOP=0xF000;
+// Shared input state: Android touch/gamepad events are exposed to Win32 polling APIs.
+static std::atomic<uint8_t> g_virtual_keys[256]{};
+static std::atomic<int32_t> g_virtual_mouse_x{0};
+static std::atomic<int32_t> g_virtual_mouse_y{0};
+
 struct Cpu { JNIEnv* jni_env=nullptr; jobject activity=nullptr; uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false,df=false, halted=false,exit_requested=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; pe32::ModuleLoader* module_loader=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,virtual_time_ms=0,qpc_reads=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_set<std::string> virtual_directories; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,GuestSyncObject> sync_handles; std::unordered_map<uint32_t,GuestFindHandle> find_handles; std::unordered_map<uint32_t,std::string> registry_handles; std::unordered_set<uint32_t> token_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<std::string,uint32_t> loaded_modules; std::unordered_map<uint32_t,uint32_t> module_refcounts; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game",dll_directory; uint32_t search_path_mode=1u,dep_policy_flags=0u,next_redirection_cookie=0xD0A70002u; std::vector<uint32_t> wow64_redirection_cookies; uint32_t module_base=0x400000u; uint32_t process_command_line_a=0,process_command_line_w=0,process_environment_a=0,process_environment_w=0; bool process_data_ready=false; uint32_t fs_base=0,gs_base=0,segment_override=0; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
 static uint8_t f8(Cpu&c){if(c.guest){uint8_t v=c.guest->read8(c.eip);if(c.eip==UINT32_MAX)throw std::runtime_error("EIP desbordado");++c.eip;return v;}if(c.eip>=MEM_SIZE)throw std::runtime_error("EIP fuera de memoria");return c.mem[c.eip++];}
 static uint32_t rd(const std::vector<uint8_t>&m,uint32_t a){if(a>m.size()||m.size()-a<4)throw std::runtime_error("Lectura fuera de memoria");return uint32_t(m[a])|(uint32_t(m[a+1])<<8)|(uint32_t(m[a+2])<<16)|(uint32_t(m[a+3])<<24);}
@@ -499,9 +505,27 @@ static bool dispatch_api(Cpu& c) {
             case pe32::ApiId::IsWindow: { c.r[EAX]=(arg0==0x10000u)?1u:0u; c.last_error=0; break; }
             case pe32::ApiId::GetWindowThreadProcessId: { uint32_t hwnd=arg(0),pid_out=arg(1); if(hwnd!=0x10000u){c.r[EAX]=0;c.last_error=1400;break;} try { if(pid_out){if(!c.guest||pid_out>UINT32_MAX-3u)throw std::runtime_error("PID output inválido");c.guest->write32(pid_out,1u);} c.r[EAX]=1u;c.last_error=0;} catch(...){c.r[EAX]=0;c.last_error=998;} break; }
             case pe32::ApiId::GetKeyState:
-            case pe32::ApiId::GetAsyncKeyState: { const uint32_t key=arg0; if(key>255u){c.r[EAX]=0;c.last_error=87;}else{c.r[EAX]=0;c.last_error=0;} break; }
-            case pe32::ApiId::GetCursorPos: { uint32_t point=arg0; if(!c.guest||!point||point>UINT32_MAX-7u){c.r[EAX]=0;c.last_error=87;break;} try{c.guest->write32(point,0);c.guest->write32(point+4,0);c.r[EAX]=1;c.last_error=0;}catch(...){c.r[EAX]=0;c.last_error=998;} break; }
-            case pe32::ApiId::SetCursorPos: { (void)arg(0);(void)arg(1);c.r[EAX]=0;c.last_error=50;break; }
+            case pe32::ApiId::GetAsyncKeyState: {
+                const uint32_t key=arg0;
+                if(key>255u){c.r[EAX]=0;c.last_error=87;}
+                else {c.r[EAX]=g_virtual_keys[key].load(std::memory_order_relaxed)?0x8000u:0u;c.last_error=0;}
+                break;
+            }
+            case pe32::ApiId::GetCursorPos: {
+                const uint32_t point=arg0;
+                if(!c.guest||!point||point>UINT32_MAX-7u){c.r[EAX]=0;c.last_error=87;break;}
+                try {
+                    c.guest->write32(point,static_cast<uint32_t>(g_virtual_mouse_x.load(std::memory_order_relaxed)));
+                    c.guest->write32(point+4u,static_cast<uint32_t>(g_virtual_mouse_y.load(std::memory_order_relaxed)));
+                    c.r[EAX]=1;c.last_error=0;
+                } catch(...) {c.r[EAX]=0;c.last_error=998;}
+                break;
+            }
+            case pe32::ApiId::SetCursorPos: {
+                g_virtual_mouse_x.store(static_cast<int32_t>(arg(0)),std::memory_order_relaxed);
+                g_virtual_mouse_y.store(static_cast<int32_t>(arg(1)),std::memory_order_relaxed);
+                c.r[EAX]=1;c.last_error=0;break;
+            }
             case pe32::ApiId::GetDoubleClickTime: { c.r[EAX]=500u;c.last_error=0;break; }
             case pe32::ApiId::RegOpenKeyExW: {
                 const uint32_t root=arg(0), subkey_ptr=arg(1), options=arg(2), access=arg(3), result_ptr=arg(4);
@@ -2544,4 +2568,20 @@ Java_com_dovahkiin_emulator_MainActivity_nativeGraphicsBackendInfo(JNIEnv* env, 
     } catch (...) {
         return env->NewStringUTF("Vulkan: error desconocido durante la inicialización");
     }
+}
+
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_dovahkiin_emulator_MainActivity_nativeSetVirtualKey(JNIEnv*, jobject, jint virtual_key, jboolean pressed) {
+    if (virtual_key >= 0 && virtual_key < 256)
+        g_virtual_keys[static_cast<uint32_t>(virtual_key)].store(pressed ? 1u : 0u, std::memory_order_relaxed);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_dovahkiin_emulator_MainActivity_nativeSetVirtualPointer(JNIEnv*, jobject, jint x, jint y, jint buttons) {
+    g_virtual_mouse_x.store(static_cast<int32_t>(x), std::memory_order_relaxed);
+    g_virtual_mouse_y.store(static_cast<int32_t>(y), std::memory_order_relaxed);
+    g_virtual_keys[0x01].store((buttons & 1) ? 1u : 0u, std::memory_order_relaxed);
+    g_virtual_keys[0x02].store((buttons & 2) ? 1u : 0u, std::memory_order_relaxed);
+    g_virtual_keys[0x04].store((buttons & 4) ? 1u : 0u, std::memory_order_relaxed);
 }

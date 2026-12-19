@@ -1461,8 +1461,24 @@ static void register_guest_com_interface(
     c.guest->write32(object_address + 4u, 1u);
 }
 
-// Dispatches guest x86 COM thunks. Only IUnknown is implemented at this
-// stage; graphics methods fail explicitly instead of pretending to render.
+// Allocate tracked guest memory for COM objects created by COM methods.
+static uint32_t allocate_guest_com_block(Cpu& c, uint32_t requested) {
+    if (!c.guest) throw std::runtime_error("COM: heap huésped no disponible");
+    const uint32_t size = requested ? requested : 1u;
+    if (size > 16u * 1024u * 1024u)
+        throw std::runtime_error("COM: bloque demasiado grande");
+    const uint64_t rounded = (uint64_t(size) + 15u) & ~uint64_t(15u);
+    if (uint64_t(c.next_alloc) + rounded + 4096u > UINT32_MAX)
+        throw std::runtime_error("COM: heap huésped agotado");
+    const uint32_t address = c.next_alloc;
+    c.guest->map(address, std::vector<uint8_t>(size_t(rounded), 0));
+    c.heap_blocks.emplace(address, size);
+    c.next_alloc = uint32_t(uint64_t(address) + rounded + 4096u);
+    return address;
+}
+
+// Dispatches guest x86 COM thunks. Graphics calls are implemented only
+// where a matching Vulkan bridge operation exists.
 static bool dispatch_com_method(Cpu& c) {
     if (!c.guest || c.com_method_bindings.empty()) return false;
     d3d9abi::GuestComMethodBinding binding{};
@@ -1566,8 +1582,8 @@ static bool dispatch_com_method(Cpu& c) {
             if (uint64_t(c.next_com_thunk) +
                     119u * d3d9abi::kGuestComMethodStride + 0x100u > 0x7FFE0000u)
                 throw std::runtime_error("COM CreateDevice: espacio de thunks agotado");
-            const uint32_t device = allocate_guest_block(8u);
-            const uint32_t vtable = allocate_guest_block(119u * 4u);
+            const uint32_t device = allocate_guest_com_block(c, 8u);
+            const uint32_t vtable = allocate_guest_com_block(c, 119u * 4u);
             const uint32_t thunk = c.next_com_thunk;
             c.next_com_thunk += 119u * d3d9abi::kGuestComMethodStride + 0x100u;
             register_guest_com_interface(c, device, vtable, thunk,

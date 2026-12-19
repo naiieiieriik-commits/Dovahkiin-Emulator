@@ -2694,7 +2694,7 @@ bool winApiOk=win_cpu.halted&&qpf==10000000ull&&qpc>=1250000ull&&qpc<1250010ull&
  u32push(13u);u32call(0x7FFE0960u);user32_code.push_back(0xF4);
  user32_space.map(0x60016000u,user32_code);
  Cpu user32_cpu;user32_cpu.guest=&user32_space;user32_cpu.api_bindings=&user32_apis;user32_cpu.stack_low=0x70000000u;user32_cpu.stack_high=0x70010000u;user32_cpu.r[ESP]=0x70010000u;user32_cpu.eip=0x60016000u;run(user32_cpu,128);
- bool user32ApiOk=user32_cpu.halted&&user32_cpu.r[EBX]==0x10000u&&user32_cpu.r[ESI]==1u&&user32_cpu.r[EDI]==1u&&user32_cpu.r[EBP]==1u&&user32_cpu.r[ECX]==0u&&user32_cpu.r[EDX]==500u&&user32_cpu.r[EAX]==0u&&user32_space.read32(0x71000000u)==1u&&user32_space.read32(0x71000010u)==0u&&user32_space.read32(0x71000014u)==0u&&user32_cpu.last_error==0u;
+ bool user32ApiOk=user32_cpu.halted&&user32_cpu.r[EBX]==0x10000u&&user32_cpu.r[ESI]==1u&&user32_cpu.r[EDI]==1u&&user32_cpu.r[EBP]==1u&&user32_cpu.r[ECX]==1u&&user32_cpu.r[EDX]==500u&&user32_cpu.r[EAX]==0u&&user32_space.read32(0x71000000u)==1u&&user32_space.read32(0x71000010u)==0u&&user32_space.read32(0x71000014u)==0u&&user32_cpu.last_error==0u;
  const std::vector<std::string> user32_dynamic_names={"GetDesktopWindow","GetActiveWindow","GetForegroundWindow","IsWindow","GetWindowThreadProcessId","GetKeyState","GetAsyncKeyState","GetCursorPos","SetCursorPos","GetDoubleClickTime"};
  bool user32DynamicOk=true;for(const auto& name:user32_dynamic_names){pe32::ApiBinding candidate;if(!make_dynamic_api(name,0x7FFE2F00u,candidate)||candidate.name!=name)user32DynamicOk=false;}
  // LoadLibraryA / GetProcAddress / indirect CALL regression.

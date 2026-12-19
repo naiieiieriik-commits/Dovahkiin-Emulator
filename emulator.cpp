@@ -1614,12 +1614,19 @@ static bool dispatch_com_method(Cpu& c) {
         if (slot == 43u) { // Clear(this, count, rects, flags, color, z, stencil)
             if (c.r[ESP] > c.stack_high - 32u)
                 throw std::runtime_error("D3D9 Clear: argumentos fuera de pila");
-            if (!d3d9vk::is_presenter_ready()) {
-                c.r[EAX] = 0x88760868u;
+            const uint32_t rect_count = read_cpu32(c, c.r[ESP] + 4u);
+            const uint32_t flags = read_cpu32(c, c.r[ESP] + 12u);
+            const uint32_t color = read_cpu32(c, c.r[ESP] + 16u);
+            // This vertical slice supports only a full-surface color clear.
+            // Do not silently claim success for depth/stencil or rect clears.
+            if ((flags & 0x7u) == 0u || (flags & ~0x7u) != 0u ||
+                (flags & 0x6u) != 0u || rect_count != 0u) {
+                c.r[EAX] = 0x8876086Cu; // D3DERR_INVALIDCALL
+            } else if (!d3d9vk::is_presenter_ready()) {
+                c.r[EAX] = 0x88760868u; // D3DERR_DEVICELOST
             } else {
-                const uint32_t color = read_cpu32(c, c.r[ESP] + 16u);
                 d3d9vk::clear(color);
-                c.r[EAX] = 0u;
+                c.r[EAX] = 0u; // D3D_OK
             }
             c.r[ESP] += 28u; return true;
         }
@@ -1770,16 +1777,34 @@ static bool guest_com_dispatch_self_test() {
         memory.write32(stack + 0xC4u, device_object);
         memory.write32(stack + 0xC8u, 0u); // rect count
         memory.write32(stack + 0xCCu, 0u); // rects
-        memory.write32(stack + 0xD0u, 0x1u); // target clear
+        memory.write32(stack + 0xD0u, 0x2u); // unsupported depth-only clear
         memory.write32(stack + 0xD4u, 0xFF336699u);
-        memory.write32(stack + 0xD8u, 1.0f == 0.0f ? 0u : 0x3F800000u);
+        memory.write32(stack + 0xD8u, 0x3F800000u); // z = 1.0f
         memory.write32(stack + 0xDCu, 0u);
+        const uint32_t initial_clear = d3d9vk::current_clear();
+        cpu.r[ESP] = stack + 0xC0u;
+        cpu.eip = clear_binding->entry_address;
+        const bool rejects_depth_clear = dispatch_com_method(cpu) &&
+            cpu.r[EAX] == 0x8876086Cu &&
+            d3d9vk::current_clear() == initial_clear;
+
+        // Rectangular clears are rejected until Vulkan scissor/clear support exists.
+        memory.write32(stack + 0xC8u, 1u);
+        memory.write32(stack + 0xD0u, 0x1u);
+        cpu.r[ESP] = stack + 0xC0u;
+        cpu.eip = clear_binding->entry_address;
+        const bool rejects_rect_clear = dispatch_com_method(cpu) &&
+            cpu.r[EAX] == 0x8876086Cu &&
+            d3d9vk::current_clear() == initial_clear;
+
+        // Full-surface target clear is the supported path.
+        memory.write32(stack + 0xC8u, 0u);
         cpu.r[ESP] = stack + 0xC0u;
         cpu.eip = clear_binding->entry_address;
         const bool clear_ok = dispatch_com_method(cpu) &&
             cpu.r[EAX] == 0u && d3d9vk::current_clear() == 0xFF336699u;
         d3d9vk::set_presenter_ready(false);
-        if (!clear_ok) return false;
+        if (!rejects_depth_clear || !rejects_rect_clear || !clear_ok) return false;
 
         // Release returns the remaining reference count and balances AddRef.
         memory.write32(stack + 0x50u, 0x401014u);

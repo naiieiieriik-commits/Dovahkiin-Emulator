@@ -1443,8 +1443,7 @@ static bool dispatch_com_method(Cpu& c) {
             uint32_t(c.com_method_bindings.size()), c.eip, &binding))
         return false;
 
-    const uint32_t return_address = pop(c);
-    (void)return_address;
+    c.eip = pop(c);
     if (c.r[ESP] < c.stack_low || c.r[ESP] > c.stack_high - 4u)
         throw std::runtime_error("COM: pila huésped fuera de límites");
     const uint32_t this_pointer = read_cpu32(c, c.r[ESP]);
@@ -1487,6 +1486,63 @@ static bool dispatch_com_method(Cpu& c) {
     throw std::runtime_error(
         "COM D3D9: método gráfico todavía no implementado (slot " +
         std::to_string(slot) + ")");
+}
+
+static bool guest_com_dispatch_self_test() {
+    try {
+        pe32::GuestAddressSpace memory;
+        constexpr uint32_t object = 0x30000000u;
+        constexpr uint32_t vtable = 0x30001000u;
+        constexpr uint32_t stack = 0x70000000u;
+        constexpr uint32_t thunk = 0x22000000u;
+        memory.map(object, std::vector<uint8_t>(8u, 0u));
+        memory.map(vtable, std::vector<uint8_t>(17u * 4u, 0u));
+        memory.map(stack, std::vector<uint8_t>(0x100u, 0u));
+        Cpu cpu;
+        cpu.guest = &memory;
+        cpu.stack_low = stack;
+        cpu.stack_high = stack + 0x100u;
+        register_guest_com_interface(cpu, object, vtable, thunk,
+                                     d3d9abi::GuestComInterface::Direct3D9);
+
+        // AddRef: [return address][this]
+        memory.write32(stack, 0x401000u);
+        memory.write32(stack + 4u, object);
+        cpu.r[ESP] = stack;
+        cpu.eip = thunk + 16u;
+        if (!dispatch_com_method(cpu) || cpu.eip != 0x401000u ||
+            cpu.r[EAX] != 2u || cpu.r[ESP] != stack + 8u ||
+            memory.read32(object + 4u) != 2u) return false;
+
+        // QueryInterface is deliberately unsupported but must clear *out and
+        // return E_NOINTERFACE with the correct stdcall stack cleanup.
+        memory.write32(stack + 0x10u, 0x401004u);
+        memory.write32(stack + 0x14u, object);
+        memory.write32(stack + 0x18u, 0x30002000u);
+        memory.write32(stack + 0x1Cu, stack + 0x40u);
+        memory.write32(stack + 0x40u, 0xFFFFFFFFu);
+        cpu.r[ESP] = stack + 0x10u;
+        cpu.eip = thunk;
+        if (!dispatch_com_method(cpu) || cpu.eip != 0x401004u ||
+            cpu.r[EAX] != 0x80004002u || cpu.r[ESP] != stack + 0x20u ||
+            memory.read32(stack + 0x40u) != 0u) return false;
+
+        // Release returns the remaining reference count and balances AddRef.
+        memory.write32(stack + 0x20u, 0x401008u);
+        memory.write32(stack + 0x24u, object);
+        cpu.r[ESP] = stack + 0x20u;
+        cpu.eip = thunk + 32u;
+        if (!dispatch_com_method(cpu) || cpu.eip != 0x401008u ||
+            cpu.r[EAX] != 1u || memory.read32(object + 4u) != 1u) return false;
+        memory.write32(stack + 0x30u, 0x40100Cu);
+        memory.write32(stack + 0x34u, object);
+        cpu.r[ESP] = stack + 0x30u;
+        cpu.eip = thunk + 32u;
+        return dispatch_com_method(cpu) && cpu.eip == 0x40100Cu &&
+               cpu.r[EAX] == 0u && memory.read32(object + 4u) == 0u;
+    } catch (...) {
+        return false;
+    }
 }
 
 static uint32_t run(Cpu&c,uint32_t limit){uint32_t n=0;while(!c.halted){if(++n>limit)throw std::runtime_error("Límite de instrucciones alcanzado");if(dispatch_com_method(c))continue;if(dispatch_api(c))continue;uint8_t op=f8(c);bool repeat=false,repeat_equal=false;c.segment_override=0;while(op==0xF2||op==0xF3||op==0x64||op==0x65){if(op==0x64)c.segment_override=c.fs_base;else if(op==0x65)c.segment_override=c.gs_base;else{repeat=true;repeat_equal=(op==0xF3);}op=f8(c);}
@@ -2469,7 +2525,7 @@ constexpr bool arm64JitRequired=true;
 #else
 constexpr bool arm64JitRequired=false;
 #endif
-bool tlsSelfOk=pe32::self_test_tls();bool d3d9FormatOk=d3d9vk::self_test();bool d3d9AbiOk=d3d9abi::self_test();bool exportTableOk=pe32::self_test_exports();
+bool tlsSelfOk=pe32::self_test_tls();bool d3d9FormatOk=d3d9vk::self_test();bool d3d9AbiOk=d3d9abi::self_test();bool d3d9ComDispatchOk=guest_com_dispatch_self_test();bool exportTableOk=pe32::self_test_exports();
 bool processEnvironmentOk=false;bool pebModuleListOk=win32env::self_test_module_list();bool fsSegmentOk=false;bool moduleLoaderRollbackOk=pe32::ModuleLoader::self_test_failure_rollback();bool moduleLoaderImportsOk=pe32::ModuleLoader::self_test_named_and_ordinal_imports();bool moduleLoaderDeepOk=pe32::ModuleLoader::self_test_nested_rollback()&&pe32::ModuleLoader::self_test_forwarder_and_cycle()&&pe32::ModuleLoader::self_test_forwarder_to_builtin()&&pe32::ModuleLoader::self_test_relocation();
 try {
  pe32::GuestAddressSpace envSpace;

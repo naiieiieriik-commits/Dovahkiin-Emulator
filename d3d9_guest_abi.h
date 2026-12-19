@@ -140,7 +140,7 @@ inline bool self_test() {
            offsetof(PresentParameters32, device_window) == 28u &&
            offsetof(PresentParameters32, presentation_interval) == 52u &&
            sizeof(Viewport9_32) == 24u && sizeof(Rect32) == 16u &&
- static_cast<uint32_t>(IUnknownSlot::Count) == 3u &&
+           static_cast<uint32_t>(IUnknownSlot::Count) == 3u &&
            slot_index(IDirect3D9Slot::QueryInterface) == 0u &&
            slot_index(IDirect3D9Slot::AddRef) == 1u &&
            slot_index(IDirect3D9Slot::Release) == 2u &&

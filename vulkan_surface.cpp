@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include <mutex>
 
 namespace {
 struct VulkanPresenter {
@@ -228,9 +229,11 @@ struct VulkanPresenter {
     }
 };
 VulkanPresenter presenter;
+std::mutex presenter_mutex;
 }
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_dovahkiin_emulator_VulkanSurfaceView_nativeInitVulkan(JNIEnv* env,jobject,jobject surface) {
+    std::lock_guard<std::mutex> lock(presenter_mutex);
     presenter.cleanup();
     ANativeWindow* window=ANativeWindow_fromSurface(env,surface);
     if(!window) return env->NewStringUTF("Vulkan Android: no se pudo obtener ANativeWindow");
@@ -244,7 +247,8 @@ Java_com_dovahkiin_emulator_VulkanSurfaceView_nativeInitVulkan(JNIEnv* env,jobje
 }
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_dovahkiin_emulator_VulkanSurfaceView_nativeRenderVulkanFrame(JNIEnv* env,jobject) {
+    std::lock_guard<std::mutex> lock(presenter_mutex);
     std::string result=presenter.draw(); return env->NewStringUTF(result.c_str());
 }
 extern "C" JNIEXPORT void JNICALL
-Java_com_dovahkiin_emulator_VulkanSurfaceView_nativeDestroyVulkan(JNIEnv*,jobject) { presenter.cleanup(); }
+Java_com_dovahkiin_emulator_VulkanSurfaceView_nativeDestroyVulkan(JNIEnv*,jobject) { std::lock_guard<std::mutex> lock(presenter_mutex); presenter.cleanup(); }

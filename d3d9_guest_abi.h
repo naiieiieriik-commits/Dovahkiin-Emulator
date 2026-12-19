@@ -126,6 +126,41 @@ constexpr uint32_t slot_index(IDirect3DDevice9Slot slot) {
     return static_cast<uint32_t>(slot);
 }
 
+constexpr uint32_t kGuestComMethodStride = 16u;
+
+// Guest vtables contain 32-bit guest code addresses, not host function pointers.
+// The dispatcher will map each address to a method implementation.
+struct IDirect3D9VTable32 {
+    uint32_t methods[static_cast<uint32_t>(IDirect3D9Slot::Count)];
+};
+struct IDirect3DDevice9VTable32 {
+    uint32_t methods[static_cast<uint32_t>(IDirect3DDevice9Slot::Count)];
+};
+static_assert(sizeof(IDirect3D9VTable32) == 17u * 4u,
+              "IDirect3D9 guest vtable size mismatch");
+static_assert(sizeof(IDirect3DDevice9VTable32) == 119u * 4u,
+              "IDirect3DDevice9 guest vtable size mismatch");
+
+constexpr uint32_t guest_method_address(uint32_t first_method_address,
+                                        uint32_t slot,
+                                        uint32_t stride = kGuestComMethodStride) {
+    return first_method_address + slot * stride;
+}
+
+inline bool initialize_guest_vtable(uint32_t* entries, uint32_t count,
+                                    uint32_t first_method_address,
+                                    uint32_t stride = kGuestComMethodStride) {
+    if (!entries || !count || !first_method_address || !stride ||
+        uint64_t(first_method_address) +
+            uint64_t(count - 1u) * stride > UINT32_MAX) {
+        return false;
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+        entries[i] = guest_method_address(first_method_address, i, stride);
+    }
+    return true;
+}
+
 constexpr uint32_t slot_index(IDirect3D9Slot slot) {
     return static_cast<uint32_t>(slot);
 }
@@ -154,6 +189,9 @@ inline bool self_test() {
            slot_index(IDirect3DDevice9Slot::DrawPrimitive) == 81u &&
            slot_index(IDirect3DDevice9Slot::CreateQuery) == 118u &&
            static_cast<uint32_t>(IDirect3DDevice9Slot::Count) == 119u &&
+           sizeof(IDirect3D9VTable32) == 68u &&
+           sizeof(IDirect3DDevice9VTable32) == 476u &&
+           guest_method_address(0x2000u, 3u) == 0x2030u &&
            vtable_entry_address(0x1000u, IDirect3D9Slot::CreateDevice) == 0x1040u;
 }
 

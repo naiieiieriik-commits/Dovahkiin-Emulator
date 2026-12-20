@@ -2477,13 +2477,31 @@ else if(op==0x69||op==0x6B){uint8_t m=f8(c),reg=(m>>3)&7;Opnd o=decode(c,m);int3
 else if(op==0xC7){uint8_t m=f8(c);if(((m>>3)&7)!=0)throw std::runtime_error("Grupo C7 no compatible");Opnd o=decode(c,m);setv(c,o,f32(c));}
 else if(op==0x81||op==0x83){uint8_t m=f8(c),g=(m>>3)&7;Opnd o=decode(c,m);uint32_t a=getv(c,o),imm=op==0x81?f32(c):static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>(f8(c)))),v=a;if(g==0){v=a+imm;setv(c,o,v);addflags(c,a,imm,v);}else if(g==1){v=a|imm;setv(c,o,v);logicflags(c,v);}else if(g==2){v=adc(c,a,imm);setv(c,o,v);}else if(g==3){v=sbb(c,a,imm);setv(c,o,v);}else if(g==4){v=a&imm;setv(c,o,v);logicflags(c,v);}else if(g==5){v=a-imm;setv(c,o,v);subflags(c,a,imm,v);}else if(g==6){v=a^imm;setv(c,o,v);logicflags(c,v);}else if(g==7){subflags(c,a,imm,a-imm);continue;}else throw std::runtime_error("Operación inmediata no compatible");}
 else if(op==0x0F){uint8_t op2=f8(c);if(op2>=0x80&&op2<=0x8F){int32_t d=static_cast<int32_t>(f32(c));if(condition(c,op2&15))c.eip=uint32_t(int64_t(c.eip)+d);}else if(op2==0xA2){uint32_t leaf=c.r[EAX];if(leaf==0){c.r[EAX]=1;c.r[EBX]=0x756E6547u;c.r[EDX]=0x49656E69u;c.r[ECX]=0x6C65746Eu;}else if(leaf==1){c.r[EAX]=0x00000663u;c.r[EBX]=0;c.r[ECX]=0;c.r[EDX]=0x07808101u;}else{c.r[EAX]=0;c.r[EBX]=0;c.r[ECX]=0;c.r[EDX]=0;}}
-else if(op2==0x10||op2==0x11||op2==0x28||op2==0x29||op2==0x57||op2==0x58||op2==0x59||op2==0x5C||op2==0x5E){
+else if(op2==0x10||op2==0x11||op2==0x14||op2==0x15||op2==0x28||op2==0x29||op2==0x51||op2==0x57||op2==0x58||op2==0x59||op2==0x5C||op2==0x5E||op2==0xC6){
  uint8_t m=f8(c),dst=(m>>3u)&7u,src[16]{};
  const bool move_load=(op2==0x10||op2==0x28),move_store=(op2==0x11||op2==0x29);
  const bool aligned=(op2==0x28||op2==0x29);
  const bool scalar=(mandatory_prefix==0xF2||mandatory_prefix==0xF3);
  const uint8_t width=scalar?(mandatory_prefix==0xF2?8u:4u):16u;
- if(move_load){
+ if(op2==0x51){
+  const bool packed_double=mandatory_prefix==0x66,scalar_double=mandatory_prefix==0xF2,scalar_single=mandatory_prefix==0xF3;
+  sse_load_operand(c,m,dst,src,(scalar_double?8u:scalar_single?4u:16u));
+  if(scalar_double){double a;std::memcpy(&a,c.xmm[dst],8);a=std::sqrt(a);std::memcpy(c.xmm[dst],&a,8);}
+  else if(scalar_single){float a;std::memcpy(&a,c.xmm[dst],4);a=std::sqrt(a);std::memcpy(c.xmm[dst],&a,4);}
+  else if(packed_double){for(unsigned i=0;i<2;i++){double a;std::memcpy(&a,src+i*8u,8);a=std::sqrt(a);std::memcpy(c.xmm[dst]+i*8u,&a,8);}}
+  else {for(unsigned i=0;i<4;i++){float a;std::memcpy(&a,src+i*4u,4);a=std::sqrt(a);std::memcpy(c.xmm[dst]+i*4u,&a,4);}}
+ }else if(op2==0xC6){
+  const uint8_t imm=f8(c);const bool pd=mandatory_prefix==0x66;uint8_t old[16];std::memcpy(old,c.xmm[dst],16);sse_load_operand(c,m,dst,src,16u);
+  uint8_t result[16];
+  if(pd){std::memcpy(result,old+(imm&1u)*8u,8);std::memcpy(result+8,src+((imm>>1u)&1u)*8u,8);}
+  else {for(unsigned i=0;i<2;i++){std::memcpy(result+i*4u,old+((imm>>(i*2u))&3u)*4u,4);std::memcpy(result+8u+i*4u,src+((imm>>(4u+i*2u))&3u)*4u,4);}}
+  std::memcpy(c.xmm[dst],result,16);
+ }else if(op2==0x14||op2==0x15){
+  if(mandatory_prefix!=0u&&mandatory_prefix!=0x66)throw std::runtime_error("UNPCK: prefijo no compatible");
+  uint8_t old[16];std::memcpy(old,c.xmm[dst],16);sse_load_operand(c,m,dst,src,16u);
+  if(mandatory_prefix==0x66){const unsigned lane=op2==0x14?0u:1u;std::memcpy(c.xmm[dst],old+lane*8u,8);std::memcpy(c.xmm[dst]+8,src+lane*8u,8);}
+  else {const unsigned lane=op2==0x14?0u:2u;for(unsigned i=0;i<2;i++){std::memcpy(c.xmm[dst]+i*8u,old+(lane+i)*4u,4);std::memcpy(c.xmm[dst]+i*8u+4u,src+(lane+i)*4u,4);}}
+ }else if(move_load){
   if((m>>6u)==3u){if(scalar)std::memcpy(c.xmm[dst],c.xmm[m&7u],width);else std::memcpy(c.xmm[dst],c.xmm[m&7u],16);}
   else {Opnd mem=decode(c,m,false);if(aligned&&(mem.addr&15u)!=0u)throw std::runtime_error("SSE: acceso MOVAPS desalineado");read_guest_bytes(c,mem.addr,src,width);if(scalar){std::memset(c.xmm[dst],0,16);std::memcpy(c.xmm[dst],src,width);}else std::memcpy(c.xmm[dst],src,16);}
  }else if(move_store){

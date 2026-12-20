@@ -2431,7 +2431,49 @@ static bool guest_com_dispatch_self_test() {
         cpu.eip = viewport_binding->entry_address;
         const bool rejects_invalid_viewport = dispatch_com_method(cpu) &&
             cpu.r[EAX] == 0x8876086Cu;
-        if (!set_viewport_ok || !get_viewport_ok || !rejects_invalid_viewport) {
+        // Invalid depth ranges and overflowing viewport bounds must also fail
+        // without replacing the last valid viewport state.
+        memory.write32(viewport_address + 0u, 10u);
+        memory.write32(viewport_address + 4u, 20u);
+        memory.write32(viewport_address + 8u, 640u);
+        memory.write32(viewport_address + 12u, 480u);
+        memory.write32(viewport_address + 16u, 0x3F000000u); // 0.5f
+        memory.write32(viewport_address + 20u, 0x3E800000u); // 0.25f < minZ
+        memory.write32(stack + 0x80u, 0x401021u);
+        memory.write32(stack + 0x84u, device_object);
+        memory.write32(stack + 0x88u, viewport_address);
+        cpu.r[ESP] = stack + 0x80u;
+        cpu.eip = viewport_binding->entry_address;
+        const bool rejects_reversed_depth = dispatch_com_method(cpu) &&
+            cpu.r[EAX] == 0x8876086Cu;
+        memory.write32(viewport_address + 16u, min_z_bits);
+        memory.write32(viewport_address + 20u, max_z_bits);
+        memory.write32(viewport_address + 0u, 8190u);
+        memory.write32(viewport_address + 4u, 0u);
+        memory.write32(viewport_address + 8u, 4u); // x + width exceeds 8192
+        memory.write32(viewport_address + 12u, 480u);
+        memory.write32(stack + 0x80u, 0x401021u);
+        memory.write32(stack + 0x84u, device_object);
+        memory.write32(stack + 0x88u, viewport_address);
+        cpu.r[ESP] = stack + 0x80u;
+        cpu.eip = viewport_binding->entry_address;
+        const bool rejects_overflow_bounds = dispatch_com_method(cpu) &&
+            cpu.r[EAX] == 0x8876086Cu;
+        memory.write32(stack + 0x80u, 0x401021u);
+        memory.write32(stack + 0x84u, device_object);
+        memory.write32(stack + 0x88u, viewport_address);
+        cpu.r[ESP] = stack + 0x80u;
+        cpu.eip = get_viewport_binding->entry_address;
+        const bool preserves_valid_viewport = dispatch_com_method(cpu) &&
+            cpu.r[EAX] == 0u && memory.read32(viewport_address + 0u) == 10u &&
+            memory.read32(viewport_address + 4u) == 20u &&
+            memory.read32(viewport_address + 8u) == 640u &&
+            memory.read32(viewport_address + 12u) == 480u &&
+            memory.read32(viewport_address + 16u) == min_z_bits &&
+            memory.read32(viewport_address + 20u) == max_z_bits;
+        if (!set_viewport_ok || !get_viewport_ok || !rejects_invalid_viewport ||
+            !rejects_reversed_depth || !rejects_overflow_bounds ||
+            !preserves_valid_viewport) {
             d3d9vk::set_presenter_ready(false);
             g_com_test_diagnostic = "SetViewport/GetViewport round trip"; return false;
         }

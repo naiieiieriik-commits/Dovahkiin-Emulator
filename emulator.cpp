@@ -2129,7 +2129,7 @@ static bool dispatch_com_method(Cpu& c) {
             if(c.r[ESP]>c.stack_high-8u)throw std::runtime_error("D3D9 Buffer GetDesc: pila inválida");
             const uint32_t output=read_cpu32(c,c.r[ESP]+4u);
             if(!output)c.r[EAX]=0x8876086Cu;
-            else{write_cpu32(c,output+0u,resource.index_buffer?7u:6u);write_cpu32(c,output+4u,resource.usage);write_cpu32(c,output+8u,resource.pool);write_cpu32(c,output+12u,uint32_t(resource.bytes.size()));write_cpu32(c,output+16u,resource.format);c.r[EAX]=0u;}
+            else{write_cpu32(c,output+0u,resource.index_buffer?resource.format:100u);write_cpu32(c,output+4u,resource.index_buffer?7u:6u);write_cpu32(c,output+8u,resource.usage);write_cpu32(c,output+12u,resource.pool);write_cpu32(c,output+16u,uint32_t(resource.bytes.size()));if(!resource.index_buffer)write_cpu32(c,output+20u,resource.format);c.r[EAX]=0u;}
             c.r[ESP]+=8u;return true;
         }
     }

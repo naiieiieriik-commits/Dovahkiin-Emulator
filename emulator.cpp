@@ -2518,6 +2518,111 @@ static bool guest_com_dispatch_self_test() {
             g_com_test_diagnostic = "SetViewport/GetViewport round trip"; return false;
         }
 
+        // Create a vertex buffer, bind it, and verify GetStreamSource returns
+        // the exact object/offset/stride while AddRef'ing the returned interface.
+        auto create_vb_binding = std::find_if(cpu.com_method_bindings.begin(),
+            cpu.com_method_bindings.end(), [](const d3d9abi::GuestComMethodBinding& b) {
+                return b.interface_id == d3d9abi::GuestComInterface::Direct3DDevice9 && b.slot == 26u;
+            });
+        auto set_stream_binding = std::find_if(cpu.com_method_bindings.begin(),
+            cpu.com_method_bindings.end(), [](const d3d9abi::GuestComMethodBinding& b) {
+                return b.interface_id == d3d9abi::GuestComInterface::Direct3DDevice9 && b.slot == 100u;
+            });
+        auto get_stream_binding = std::find_if(cpu.com_method_bindings.begin(),
+            cpu.com_method_bindings.end(), [](const d3d9abi::GuestComMethodBinding& b) {
+                return b.interface_id == d3d9abi::GuestComInterface::Direct3DDevice9 && b.slot == 101u;
+            });
+        auto create_ib_binding = std::find_if(cpu.com_method_bindings.begin(),
+            cpu.com_method_bindings.end(), [](const d3d9abi::GuestComMethodBinding& b) {
+                return b.interface_id == d3d9abi::GuestComInterface::Direct3DDevice9 && b.slot == 27u;
+            });
+        auto set_indices_binding = std::find_if(cpu.com_method_bindings.begin(),
+            cpu.com_method_bindings.end(), [](const d3d9abi::GuestComMethodBinding& b) {
+                return b.interface_id == d3d9abi::GuestComInterface::Direct3DDevice9 && b.slot == 104u;
+            });
+        auto get_indices_binding = std::find_if(cpu.com_method_bindings.begin(),
+            cpu.com_method_bindings.end(), [](const d3d9abi::GuestComMethodBinding& b) {
+                return b.interface_id == d3d9abi::GuestComInterface::Direct3DDevice9 && b.slot == 105u;
+            });
+        if (create_vb_binding == cpu.com_method_bindings.end() ||
+            set_stream_binding == cpu.com_method_bindings.end() ||
+            get_stream_binding == cpu.com_method_bindings.end() ||
+            create_ib_binding == cpu.com_method_bindings.end() ||
+            set_indices_binding == cpu.com_method_bindings.end() ||
+            get_indices_binding == cpu.com_method_bindings.end()) {
+            d3d9vk::set_presenter_ready(false);
+            g_com_test_diagnostic = "buffer getter bindings"; return false;
+        }
+        memory.write32(stack + 0x80u, 0x401023u);
+        memory.write32(stack + 0x84u, device_object);
+        memory.write32(stack + 0x88u, 96u);
+        memory.write32(stack + 0x8Cu, 0u);
+        memory.write32(stack + 0x90u, 0x42u); // XYZ | DIFFUSE
+        memory.write32(stack + 0x94u, 0u);
+        memory.write32(stack + 0x98u, stack + 0xB0u);
+        memory.write32(stack + 0x9Cu, 0u);
+        cpu.r[ESP] = stack + 0x80u;
+        cpu.eip = create_vb_binding->entry_address;
+        const bool create_vb_ok = dispatch_com_method(cpu) && cpu.r[EAX] == 0u &&
+            cpu.r[ESP] == stack + 0x9Cu && memory.read32(stack + 0xB0u) != 0u;
+        const uint32_t vertex_buffer = memory.read32(stack + 0xB0u);
+        memory.write32(stack + 0x80u, 0x401024u);
+        memory.write32(stack + 0x84u, device_object);
+        memory.write32(stack + 0x88u, 0u);
+        memory.write32(stack + 0x8Cu, vertex_buffer);
+        memory.write32(stack + 0x90u, 4u);
+        memory.write32(stack + 0x94u, 16u);
+        cpu.r[ESP] = stack + 0x80u;
+        cpu.eip = set_stream_binding->entry_address;
+        const bool set_stream_ok = create_vb_ok && dispatch_com_method(cpu) &&
+            cpu.r[EAX] == 0u && cpu.r[ESP] == stack + 0x98u;
+        memory.write32(stack + 0x80u, 0x401025u);
+        memory.write32(stack + 0x84u, device_object);
+        memory.write32(stack + 0x88u, 0u);
+        memory.write32(stack + 0x8Cu, stack + 0xB4u);
+        memory.write32(stack + 0x90u, stack + 0xB8u);
+        memory.write32(stack + 0x94u, stack + 0xBCu);
+        cpu.r[ESP] = stack + 0x80u;
+        cpu.eip = get_stream_binding->entry_address;
+        const bool get_stream_ok = set_stream_ok && dispatch_com_method(cpu) &&
+            cpu.r[EAX] == 0u && memory.read32(stack + 0xB4u) == vertex_buffer &&
+            memory.read32(stack + 0xB8u) == 4u && memory.read32(stack + 0xBCu) == 16u &&
+            memory.read32(vertex_buffer + 4u) == 2u;
+
+        // Repeat the round trip for the index-buffer binding.
+        memory.write32(stack + 0x80u, 0x401026u);
+        memory.write32(stack + 0x84u, device_object);
+        memory.write32(stack + 0x88u, 64u);
+        memory.write32(stack + 0x8Cu, 0u);
+        memory.write32(stack + 0x90u, 101u); // D3DFMT_INDEX16
+        memory.write32(stack + 0x94u, 0u);
+        memory.write32(stack + 0x98u, stack + 0xB0u);
+        memory.write32(stack + 0x9Cu, 0u);
+        cpu.r[ESP] = stack + 0x80u;
+        cpu.eip = create_ib_binding->entry_address;
+        const bool create_ib_ok = dispatch_com_method(cpu) && cpu.r[EAX] == 0u &&
+            cpu.r[ESP] == stack + 0x9Cu && memory.read32(stack + 0xB0u) != 0u;
+        const uint32_t index_buffer = memory.read32(stack + 0xB0u);
+        memory.write32(stack + 0x80u, 0x401027u);
+        memory.write32(stack + 0x84u, device_object);
+        memory.write32(stack + 0x88u, index_buffer);
+        cpu.r[ESP] = stack + 0x80u;
+        cpu.eip = set_indices_binding->entry_address;
+        const bool set_indices_ok = create_ib_ok && dispatch_com_method(cpu) &&
+            cpu.r[EAX] == 0u && cpu.r[ESP] == stack + 0x8Cu;
+        memory.write32(stack + 0x80u, 0x401028u);
+        memory.write32(stack + 0x84u, device_object);
+        memory.write32(stack + 0x88u, stack + 0xB4u);
+        cpu.r[ESP] = stack + 0x80u;
+        cpu.eip = get_indices_binding->entry_address;
+        const bool get_indices_ok = set_indices_ok && dispatch_com_method(cpu) &&
+            cpu.r[EAX] == 0u && memory.read32(stack + 0xB4u) == index_buffer &&
+            memory.read32(index_buffer + 4u) == 2u;
+        if (!get_stream_ok || !get_indices_ok) {
+            d3d9vk::set_presenter_ready(false);
+            g_com_test_diagnostic = "GetStreamSource/GetIndices round trip"; return false;
+        }
+
         memory.write32(stack + 0xC0u, 0x401022u);
         memory.write32(stack + 0xC4u, device_object);
         memory.write32(stack + 0xC8u, 0u); // rect count

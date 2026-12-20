@@ -2700,6 +2700,7 @@ static bool guest_com_dispatch_self_test() {
         memory.write32(stack + 0x88u, 0u);
         memory.write32(stack + 0x8Cu, 0u);
         memory.write32(stack + 0x90u, 0u);
+        memory.write32(stack + 0x94u, 0u);
         cpu.r[ESP]=stack+0x80u;cpu.eip=set_stream_entry;
         const bool unbind_vb=release_vb_getter&&dispatch_com_method(cpu)&&
             cpu.r[EAX]==0u&&memory.read32(vertex_buffer+4u)==1u;

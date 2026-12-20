@@ -1705,6 +1705,16 @@ static bool dispatch_com_method(Cpu& c) {
         }
     }
     if (binding.interface_id == d3d9abi::GuestComInterface::Direct3DDevice9) {
+        auto transform_d3d9_vertices = [&c, this_pointer](std::vector<d3d9vk::Vertex>& vertices) {
+            const auto found = c.d3d9_transforms.find(this_pointer);
+            const d3d9vk::Matrix4 identity = d3d9vk::identity_matrix();
+            const auto get = [&](uint32_t type) -> const d3d9vk::Matrix4& {
+                if (found == c.d3d9_transforms.end()) return identity;
+                const auto matrix = found->second.find(type);
+                return matrix == found->second.end() ? identity : matrix->second;
+            };
+            return d3d9vk::transform_vertices(vertices, get(256u), get(2u), get(3u));
+        };
         // First vertical slice of the D3D9 device ABI. Vulkan presentation
         // consumes the Clear color; scene delimiters and Present are validated
         // ABI calls while the presenter owns the Android swapchain.
@@ -1856,7 +1866,7 @@ static bool dispatch_com_method(Cpu& c) {
                     throw std::runtime_error("D3D9 DrawPrimitiveUP: vértice no finito");
                 vertices.push_back(vertex);
             }
-            c.r[EAX] = d3d9vk::submit_triangle_list(vertices) ? 0u : 0x8876086Cu;
+            c.r[EAX] = transform_d3d9_vertices(vertices) && d3d9vk::submit_triangle_list(vertices) ? 0u : 0x8876086Cu;
             c.r[ESP] += 20u;
             return true;
         }
@@ -1941,7 +1951,7 @@ static bool dispatch_com_method(Cpu& c) {
                                                        min_vertex, num_vertices, expanded)) {
                 c.r[EAX] = 0x8876086Cu;
             } else {
-                c.r[EAX] = d3d9vk::submit_triangle_list(expanded) ? 0u : 0x8876086Cu;
+                c.r[EAX] = transform_d3d9_vertices(expanded) && d3d9vk::submit_triangle_list(expanded) ? 0u : 0x8876086Cu;
             }
             c.r[ESP] += 36u;
             return true;

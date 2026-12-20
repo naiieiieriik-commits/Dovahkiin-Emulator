@@ -3,9 +3,40 @@
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
+#include <cmath>
 #include <vector>
 namespace d3d9vk {
 struct Vertex { float x, y, z; uint32_t rgba; };
+struct Matrix4 { float m[16]; };
+inline Matrix4 identity_matrix() {
+    Matrix4 value{};
+    value.m[0] = value.m[5] = value.m[10] = value.m[15] = 1.0f;
+    return value;
+}
+inline Matrix4 multiply_row_vector(const Matrix4& a, const Matrix4& b) {
+    Matrix4 out{};
+    for (unsigned row = 0; row < 4u; ++row)
+        for (unsigned col = 0; col < 4u; ++col)
+            for (unsigned k = 0; k < 4u; ++k)
+                out.m[row * 4u + col] += a.m[row * 4u + k] * b.m[k * 4u + col];
+    return out;
+}
+inline bool transform_vertices(std::vector<Vertex>& vertices,
+                               const Matrix4& world, const Matrix4& view,
+                               const Matrix4& projection) {
+    const Matrix4 combined = multiply_row_vector(multiply_row_vector(world, view), projection);
+    for (Vertex& vertex : vertices) {
+        const float x = vertex.x, y = vertex.y, z = vertex.z;
+        const float tx = x * combined.m[0] + y * combined.m[4] + z * combined.m[8] + combined.m[12];
+        const float ty = x * combined.m[1] + y * combined.m[5] + z * combined.m[9] + combined.m[13];
+        const float tz = x * combined.m[2] + y * combined.m[6] + z * combined.m[10] + combined.m[14];
+        const float tw = x * combined.m[3] + y * combined.m[7] + z * combined.m[11] + combined.m[15];
+        if (!std::isfinite(tx) || !std::isfinite(ty) || !std::isfinite(tz) ||
+            !std::isfinite(tw) || std::fabs(tw) < 1.0e-8f) return false;
+        vertex.x = tx / tw; vertex.y = ty / tw; vertex.z = tz / tw;
+    }
+    return true;
+}
 static_assert(sizeof(Vertex) == 16, "D3D9 XYZ|DIFFUSE vertex layout mismatch");
 inline constexpr std::size_t kMaxVertices = 4096u;
 inline std::atomic<bool> presenter_ready{false};

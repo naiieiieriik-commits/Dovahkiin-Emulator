@@ -1736,7 +1736,8 @@ static bool dispatch_com_method(Cpu& c) {
                 throw std::runtime_error("D3D9 SetTransform: argumentos fuera de pila");
             const uint32_t state = read_cpu32(c, c.r[ESP] + 4u);
             const uint32_t address = read_cpu32(c, c.r[ESP] + 8u);
-            if ((state != 2u && state != 3u && state != 256u) || !address) {
+            if ((state != 2u && state != 3u && state != 256u) || !address ||
+                uint64_t(address) + 64u > uint64_t(UINT32_MAX) + 1u) {
                 c.r[EAX] = 0x8876086Cu;
             } else {
                 d3d9vk::Matrix4 matrix{};
@@ -1758,19 +1759,22 @@ static bool dispatch_com_method(Cpu& c) {
             const uint32_t state = read_cpu32(c, c.r[ESP] + 4u);
             const uint32_t address = read_cpu32(c, c.r[ESP] + 8u);
             auto device = c.d3d9_transforms.find(this_pointer);
-            auto matrix = device == c.d3d9_transforms.end() ?
-                std::unordered_map<uint32_t,d3d9vk::Matrix4>::const_iterator{} :
-                device->second.find(state);
-            if (!address || (state != 2u && state != 3u && state != 256u) ||
-                device == c.d3d9_transforms.end() || matrix == device->second.end()) {
+            if (!address || uint64_t(address) + 64u > uint64_t(UINT32_MAX) + 1u ||
+                (state != 2u && state != 3u && state != 256u) ||
+                device == c.d3d9_transforms.end()) {
                 c.r[EAX] = 0x8876086Cu;
             } else {
-                for (uint32_t n = 0; n < 16u; ++n) {
-                    uint32_t bits;
-                    std::memcpy(&bits, &matrix->second.m[n], sizeof(float));
-                    write_cpu32(c, address + n * 4u, bits);
+                auto matrix = device->second.find(state);
+                if (matrix == device->second.end()) {
+                    c.r[EAX] = 0x8876086Cu;
+                } else {
+                    for (uint32_t n = 0; n < 16u; ++n) {
+                        uint32_t bits;
+                        std::memcpy(&bits, &matrix->second.m[n], sizeof(float));
+                        write_cpu32(c, address + n * 4u, bits);
+                    }
+                    c.r[EAX] = 0u;
                 }
-                c.r[EAX] = 0u;
             }
             c.r[ESP] += 12u;
             return true;
@@ -1800,15 +1804,12 @@ static bool dispatch_com_method(Cpu& c) {
             const uint32_t state = read_cpu32(c, c.r[ESP] + 4u);
             const uint32_t output = read_cpu32(c, c.r[ESP] + 8u);
             auto device = c.d3d9_render_states.find(this_pointer);
-            auto value = device == c.d3d9_render_states.end() ?
-                std::unordered_map<uint32_t,uint32_t>::const_iterator{} :
-                device->second.find(state);
-            if (!output || device == c.d3d9_render_states.end() ||
-                value == device->second.end()) {
+            if (!output || device == c.d3d9_render_states.end()) {
                 c.r[EAX] = 0x8876086Cu;
             } else {
-                write_cpu32(c, output, value->second);
-                c.r[EAX] = 0u;
+                auto value = device->second.find(state);
+                if (value == device->second.end()) c.r[EAX] = 0x8876086Cu;
+                else { write_cpu32(c, output, value->second); c.r[EAX] = 0u; }
             }
             c.r[ESP] += 12u;
             return true;

@@ -1929,23 +1929,34 @@ static bool dispatch_com_method(Cpu& c) {
                 c.r[EAX]=0x8876086Cu;c.r[ESP]+=28u;return true;
             }
             std::vector<uint32_t> local_indices;local_indices.reserve(raw_indices.size());
-            const int64_t range_begin=int64_t(min_vertex),range_end=range_begin+num_vertices;
+            const int64_t raw_begin=int64_t(min_vertex),raw_end=raw_begin+num_vertices;
+            int64_t min_absolute=INT64_MAX,max_absolute=-1;
             bool indices_ok=true;
             for(uint32_t raw:raw_indices){
+                // D3D9 validates the index-buffer value against [MinVertexIndex,
+                // MinVertexIndex+NumVertices), then applies BaseVertexIndex to
+                // obtain the actual vertex-buffer address.
+                if(int64_t(raw)<raw_begin||int64_t(raw)>=raw_end){indices_ok=false;break;}
                 const int64_t absolute=int64_t(base_vertex)+int64_t(raw);
-                if(absolute<range_begin||absolute>=range_end){indices_ok=false;break;}
-                local_indices.push_back(uint32_t(absolute-range_begin));
+                if(absolute<0||absolute>UINT32_MAX){indices_ok=false;break;}
+                min_absolute=std::min(min_absolute,absolute);
+                max_absolute=std::max(max_absolute,absolute);
+                local_indices.push_back(uint32_t(absolute));
             }
-            if(!indices_ok){c.r[EAX]=0x8876086Cu;c.r[ESP]+=28u;return true;}
+            if(!indices_ok||min_absolute<0||max_absolute<min_absolute||
+               uint64_t(offset)+uint64_t(max_absolute+1)*stride>vi->second.bytes.size()){
+                c.r[EAX]=0x8876086Cu;c.r[ESP]+=28u;return true;
+            }
             d3d9vk::BufferResource vertex_source;
-            const uint64_t vertex_start=uint64_t(offset)+uint64_t(min_vertex)*stride;
+            const uint64_t vertex_start=uint64_t(offset)+uint64_t(min_absolute)*stride;
             vertex_source.bytes.assign(vi->second.bytes.begin()+size_t(vertex_start),vi->second.bytes.end());
+            const uint32_t decoded_count=uint32_t(max_absolute-min_absolute+1);
             std::vector<d3d9vk::Vertex> decoded,triangles;
-            if(!d3d9vk::decode_xyz_diffuse_vertices(vertex_source,0u,num_vertices,stride,decoded)){
+            if(!d3d9vk::decode_xyz_diffuse_vertices(vertex_source,0u,decoded_count,stride,decoded)){
                 c.r[EAX]=0x8876086Cu;c.r[ESP]+=28u;return true;
             }
             std::vector<d3d9vk::Vertex> indexed_vertices;indexed_vertices.reserve(local_indices.size());
-            for(uint32_t index:local_indices)indexed_vertices.push_back(decoded[index]);
+            for(uint32_t index:local_indices)indexed_vertices.push_back(decoded[index-uint32_t(min_absolute)]);
             if(!d3d9vk::expand_primitive_topology(indexed_vertices,primitive_type,primitive_count,triangles)){
                 c.r[EAX]=0x8876086Cu;c.r[ESP]+=28u;return true;
             }

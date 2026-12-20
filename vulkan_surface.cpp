@@ -405,17 +405,15 @@ struct VulkanPresenter {
             const uint32_t sy=std::min(guestViewport.y,extent.height);
             const uint32_t sw=std::min(guestViewport.width,extent.width-sx);
             const uint32_t sh=std::min(guestViewport.height,extent.height-sy);
-            if (!sw || !sh) {
-                cmdEndRenderPass(commands[index]);
-                return "Vulkan: viewport fuera del área visible";
+            if (sw && sh) {
+                VkRect2D scissor{{int32_t(sx),int32_t(sy)},{sw,sh}};
+                const VkDeviceSize offset=0;
+                cmdSetViewport(commands[index],0,1,&viewport);
+                cmdSetScissor(commands[index],0,1,&scissor);
+                cmdBindPipeline(commands[index],VK_PIPELINE_BIND_POINT_GRAPHICS,trianglePipeline);
+                cmdBindVertexBuffers(commands[index],0,1,&vertexBuffer,&offset);
+                cmdDraw(commands[index],uint32_t(vertices.size()),1,0,0);
             }
-            VkRect2D scissor{{int32_t(sx),int32_t(sy)},{sw,sh}};
-            const VkDeviceSize offset=0;
-            cmdSetViewport(commands[index],0,1,&viewport);
-            cmdSetScissor(commands[index],0,1,&scissor);
-            cmdBindPipeline(commands[index],VK_PIPELINE_BIND_POINT_GRAPHICS,trianglePipeline);
-            cmdBindVertexBuffers(commands[index],0,1,&vertexBuffer,&offset);
-            cmdDraw(commands[index],uint32_t(vertices.size()),1,0,0);
         }
         cmdEndRenderPass(commands[index]);
         if(endCommand(commands[index])!=VK_SUCCESS) return "Vulkan: end command falló";

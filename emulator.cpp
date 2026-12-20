@@ -2483,15 +2483,14 @@ else if(op2==0x10||op2==0x11||op2==0x28||op2==0x29||op2==0x57||op2==0x58||op2==0
  const bool aligned=(op2==0x28||op2==0x29);
  const bool scalar=(mandatory_prefix==0xF2||mandatory_prefix==0xF3);
  const uint8_t width=scalar?(mandatory_prefix==0xF2?8u:4u):16u;
- if(aligned && (m>>6u)!=3u && (decode(c,m,false).addr&15u)!=0u) throw std::runtime_error("SSE: acceso MOVAPS desalineado");
  if(move_load){
   if((m>>6u)==3u){std::memcpy(c.xmm[dst],c.xmm[m&7u],16);}
-  else {Opnd mem=decode(c,m,false);read_guest_bytes(c,mem.addr,src,width);if(scalar)std::memcpy(c.xmm[dst],src,width);else std::memcpy(c.xmm[dst],src,16);}
+  else {Opnd mem=decode(c,m,false);if(aligned&&(mem.addr&15u)!=0u)throw std::runtime_error("SSE: acceso MOVAPS desalineado");read_guest_bytes(c,mem.addr,src,width);if(scalar)std::memcpy(c.xmm[dst],src,width);else std::memcpy(c.xmm[dst],src,16);}
  }else if(move_store){
   if((m>>6u)==3u){std::memcpy(c.xmm[m&7u],c.xmm[dst],16);}
-  else {Opnd mem=decode(c,m,false);write_guest_bytes(c,mem.addr,c.xmm[dst],width);}
+  else {Opnd mem=decode(c,m,false);if(aligned&&(mem.addr&15u)!=0u)throw std::runtime_error("SSE: acceso MOVAPS desalineado");write_guest_bytes(c,mem.addr,c.xmm[dst],width);}
  }else{
-  sse_load_operand(c,m,dst,src,16);
+  sse_load_operand(c,m,dst,src,width);
   if(op2==0x57){for(unsigned i=0;i<16;i++)c.xmm[dst][i]^=src[i];}
   else if(mandatory_prefix==0x66){
    for(unsigned i=0;i<2;i++){double a,b,v;std::memcpy(&a,c.xmm[dst]+i*8,8);std::memcpy(&b,src+i*8,8);if(op2==0x58)v=a+b;else if(op2==0x59)v=a*b;else if(op2==0x5C)v=a-b;else v=a/b;std::memcpy(c.xmm[dst]+i*8,&v,8);}

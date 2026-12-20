@@ -1959,6 +1959,36 @@ static bool dispatch_com_method(Cpu& c) {
             if(buffer&&(it==c.d3d9_buffers.end()||!it->second.index_buffer))c.r[EAX]=0x8876086Cu;
             else{c.d3d9_index_buffer[this_pointer]=buffer;c.r[EAX]=0u;}c.r[ESP]+=8u;return true;
         }
+        if(slot==101u){ // GetStreamSource
+            if(c.r[ESP]>c.stack_high-20u)throw std::runtime_error("D3D9 GetStreamSource: pila inválida");
+            const uint32_t stream=read_cpu32(c,c.r[ESP]+4u),output=read_cpu32(c,c.r[ESP]+8u);
+            const uint32_t offset_out=read_cpu32(c,c.r[ESP]+12u),stride_out=read_cpu32(c,c.r[ESP]+16u);
+            if(stream!=0u||!output)c.r[EAX]=0x8876086Cu;
+            else{
+                const uint32_t buffer=c.d3d9_stream_buffer[this_pointer];
+                if(buffer&&!c.d3d9_buffers.count(buffer))c.r[EAX]=0x8876086Cu;
+                else{
+                    write_cpu32(c,output,buffer);
+                    if(offset_out)write_cpu32(c,offset_out,c.d3d9_stream_offset[this_pointer]);
+                    if(stride_out)write_cpu32(c,stride_out,c.d3d9_stream_stride[this_pointer]);
+                    if(buffer){const uint32_t refs=c.guest->read32(buffer+4u);if(refs==UINT32_MAX)throw std::runtime_error("D3D9 GetStreamSource: AddRef desbordado");c.guest->write32(buffer+4u,refs+1u);}
+                    c.r[EAX]=0u;
+                }
+            }
+            c.r[ESP]+=20u;return true;
+        }
+        if(slot==105u){ // GetIndices
+            if(c.r[ESP]>c.stack_high-8u)throw std::runtime_error("D3D9 GetIndices: pila inválida");
+            const uint32_t output=read_cpu32(c,c.r[ESP]+4u),buffer=c.d3d9_index_buffer[this_pointer];
+            if(!output)c.r[EAX]=0x8876086Cu;
+            else if(buffer&&!c.d3d9_buffers.count(buffer))c.r[EAX]=0x8876086Cu;
+            else{
+                write_cpu32(c,output,buffer);
+                if(buffer){const uint32_t refs=c.guest->read32(buffer+4u);if(refs==UINT32_MAX)throw std::runtime_error("D3D9 GetIndices: AddRef desbordado");c.guest->write32(buffer+4u,refs+1u);}
+                c.r[EAX]=0u;
+            }
+            c.r[ESP]+=8u;return true;
+        }
         if(slot==90u){ // GetFVF
             if(c.r[ESP]>c.stack_high-8u)throw std::runtime_error("D3D9 GetFVF: pila inválida");
             const uint32_t output=read_cpu32(c,c.r[ESP]+4u);if(!output)c.r[EAX]=0x8876086Cu;

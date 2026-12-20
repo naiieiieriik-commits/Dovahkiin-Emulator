@@ -1,0 +1,2 @@
+Dovahkiin Emulator v8.54
+D3D9 validated vertex/index buffer core, lock/unlock, safe byte access, XYZ|DIFFUSE decoding, 16/32-bit index decoding, and diagnostic self-test.

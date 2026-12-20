@@ -33,7 +33,9 @@ inline bool transform_vertices(std::vector<Vertex>& vertices,
         const float tw = x * combined.m[3] + y * combined.m[7] + z * combined.m[11] + combined.m[15];
         if (!std::isfinite(tx) || !std::isfinite(ty) || !std::isfinite(tz) ||
             !std::isfinite(tw) || std::fabs(tw) < 1.0e-8f) return false;
-        vertex.x = tx / tw; vertex.y = ty / tw; vertex.z = tz / tw;
+        // D3D9 viewport Y grows downward; Vulkan's positive-height viewport
+        // maps NDC -1 to the top, so invert Y when converting clip coordinates.
+        vertex.x = tx / tw; vertex.y = -ty / tw; vertex.z = tz / tw;
     }
     return true;
 }
@@ -76,6 +78,25 @@ inline bool expand_indexed_triangle_list(
     }
     expanded.swap(result);
     return true;
+}
+inline bool self_test_transform_vertices() {
+    std::vector<Vertex> vertices(1u);
+    vertices[0] = Vertex{0.25f, 0.5f, 0.75f, 0xFFFFFFFFu};
+    const Matrix4 identity = identity_matrix();
+    if (!transform_vertices(vertices, identity, identity, identity) ||
+        std::fabs(vertices[0].x - 0.25f) > 1.0e-6f ||
+        std::fabs(vertices[0].y + 0.5f) > 1.0e-6f ||
+        std::fabs(vertices[0].z - 0.75f) > 1.0e-6f)
+        return false;
+    Matrix4 world = identity_matrix();
+    world.m[12] = 0.25f;
+    world.m[13] = 0.25f;
+    vertices[0] = Vertex{0.25f, 0.5f, 0.75f, 0xFFFFFFFFu};
+    if (!transform_vertices(vertices, world, identity, identity))
+        return false;
+    return std::fabs(vertices[0].x - 0.5f) <= 1.0e-6f &&
+           std::fabs(vertices[0].y + 0.75f) <= 1.0e-6f &&
+           std::fabs(vertices[0].z - 0.75f) <= 1.0e-6f;
 }
 inline bool self_test_indexed_draw() {
     std::vector<Vertex> source(3u);

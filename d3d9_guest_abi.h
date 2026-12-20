@@ -188,8 +188,8 @@ inline bool resolve_guest_com_method(const GuestComMethodBinding* bindings,
         const uint32_t limit =
             bindings[i].interface_id == GuestComInterface::Direct3D9 ? 17u :
             bindings[i].interface_id == GuestComInterface::Direct3DDevice9 ? 119u :
-            bindings[i].interface_id == GuestComInterface::Direct3DVertexBuffer9 ? 15u :
-            bindings[i].interface_id == GuestComInterface::Direct3DIndexBuffer9 ? 15u : 0u;
+            bindings[i].interface_id == GuestComInterface::Direct3DVertexBuffer9 ? 14u :
+            bindings[i].interface_id == GuestComInterface::Direct3DIndexBuffer9 ? 14u : 0u;
         if (!limit || bindings[i].slot >= limit) return false;
         *resolved = bindings[i];
         return true;

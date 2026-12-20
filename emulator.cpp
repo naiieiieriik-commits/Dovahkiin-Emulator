@@ -1537,8 +1537,8 @@ static void register_guest_com_interface(
     const uint32_t count =
         interface_id == d3d9abi::GuestComInterface::Direct3D9 ? 17u :
         interface_id == d3d9abi::GuestComInterface::Direct3DDevice9 ? 119u :
-        interface_id == d3d9abi::GuestComInterface::Direct3DVertexBuffer9 ? 15u :
-        interface_id == d3d9abi::GuestComInterface::Direct3DIndexBuffer9 ? 15u : 0u;
+        interface_id == d3d9abi::GuestComInterface::Direct3DVertexBuffer9 ? 14u :
+        interface_id == d3d9abi::GuestComInterface::Direct3DIndexBuffer9 ? 14u : 0u;
     if (!count) throw std::runtime_error("COM: interfaz huésped desconocida");
     if (uint64_t(vtable_address) + uint64_t(count) * 4u > uint64_t(UINT32_MAX) + 1u)
         throw std::runtime_error("COM: tabla huésped desbordada");
@@ -1741,8 +1741,8 @@ static bool dispatch_com_method(Cpu& c) {
             if(!output)throw std::runtime_error("D3D9 CreateBuffer: salida nula"); write_cpu32(c,output,0u);
             const bool vertex=slot==26u;
             if(!length||length>16u*1024u*1024u||pool>2u||(vertex?format!=0x42u:(format!=101u&&format!=102u))){c.r[EAX]=0x8876086Cu;c.r[ESP]+=28u;return true;}
-            if(uint64_t(c.next_com_thunk)+15u*d3d9abi::kGuestComMethodStride+0x100u>0x7FFE0000u)throw std::runtime_error("D3D9 CreateBuffer: espacio de thunks agotado");
-            const uint32_t object=allocate_guest_com_block(c,8u),vtable=allocate_guest_com_block(c,60u),thunk=c.next_com_thunk;
+            if(uint64_t(c.next_com_thunk)+14u*d3d9abi::kGuestComMethodStride+0x100u>0x7FFE0000u)throw std::runtime_error("D3D9 CreateBuffer: espacio de thunks agotado");
+            const uint32_t object=allocate_guest_com_block(c,8u),vtable=allocate_guest_com_block(c,56u),thunk=c.next_com_thunk;
             c.next_com_thunk+=15u*d3d9abi::kGuestComMethodStride+0x100u;
             const auto iid=vertex?d3d9abi::GuestComInterface::Direct3DVertexBuffer9:d3d9abi::GuestComInterface::Direct3DIndexBuffer9;
             register_guest_com_interface(c,object,vtable,thunk,iid);
@@ -2125,7 +2125,7 @@ static bool dispatch_com_method(Cpu& c) {
             else{for(uint32_t n=0;n<resource.bytes.size();++n)resource.bytes[n]=c.guest->read8(resource.guest_backing+n);resource.locked=false;resource.lock_offset=resource.lock_size=0;c.r[EAX]=0u;}
             c.r[ESP]+=4u;return true;
         }
-        if(slot==14u){
+        if(slot==13u){
             if(c.r[ESP]>c.stack_high-8u)throw std::runtime_error("D3D9 Buffer GetDesc: pila inválida");
             const uint32_t output=read_cpu32(c,c.r[ESP]+4u);
             if(!output)c.r[EAX]=0x8876086Cu;

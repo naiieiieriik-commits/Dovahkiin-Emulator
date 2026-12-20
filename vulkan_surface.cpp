@@ -397,8 +397,19 @@ struct VulkanPresenter {
         VkRenderPassBeginInfo ri{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};ri.renderPass=renderPass;ri.framebuffer=framebuffers[index];ri.renderArea={{0,0},extent};ri.clearValueCount=2;ri.pClearValues=clears;
         cmdBeginRenderPass(commands[index],&ri,VK_SUBPASS_CONTENTS_INLINE);
         if(!vertices.empty() && trianglePipeline && vertexBuffer) {
-            VkViewport viewport{0.0f,0.0f,float(extent.width),float(extent.height),0.0f,1.0f};
-            VkRect2D scissor{{0,0},extent};
+            const d3d9vk::ViewportState guestViewport=d3d9vk::get_viewport(extent.width,extent.height);
+            const float vx=float(guestViewport.x), vy=float(guestViewport.y);
+            const float vw=float(guestViewport.width), vh=float(guestViewport.height);
+            VkViewport viewport{vx,vy,vw,vh,guestViewport.min_z,guestViewport.max_z};
+            const uint32_t sx=std::min(guestViewport.x,extent.width);
+            const uint32_t sy=std::min(guestViewport.y,extent.height);
+            const uint32_t sw=std::min(guestViewport.width,extent.width-sx);
+            const uint32_t sh=std::min(guestViewport.height,extent.height-sy);
+            if (!sw || !sh) {
+                cmdEndRenderPass(commands[index]);
+                return "Vulkan: viewport fuera del área visible";
+            }
+            VkRect2D scissor{{int32_t(sx),int32_t(sy)},{sw,sh}};
             const VkDeviceSize offset=0;
             cmdSetViewport(commands[index],0,1,&viewport);
             cmdSetScissor(commands[index],0,1,&scissor);

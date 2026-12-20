@@ -45,6 +45,19 @@ static_assert(sizeof(Vertex) == 16, "D3D9 XYZ|DIFFUSE vertex layout mismatch");
 inline constexpr std::size_t kMaxVertices = 4096u;
 inline std::atomic<bool> presenter_ready{false};
 inline std::atomic<uint32_t> clear_argb{0xFF061221u};
+struct ViewportState { uint32_t x=0,y=0,width=0,height=0; float min_z=0.0f,max_z=1.0f; };
+inline std::mutex viewport_mutex;
+inline ViewportState active_viewport;
+inline bool viewport_is_set=false;
+inline void set_viewport(uint32_t x,uint32_t y,uint32_t width,uint32_t height,float min_z,float max_z) {
+    std::lock_guard<std::mutex> lock(viewport_mutex);
+    active_viewport=ViewportState{x,y,width,height,min_z,max_z};
+    viewport_is_set=true;
+}
+inline ViewportState get_viewport(uint32_t fallback_width,uint32_t fallback_height) {
+    std::lock_guard<std::mutex> lock(viewport_mutex);
+    return viewport_is_set?active_viewport:ViewportState{0u,0u,fallback_width,fallback_height,0.0f,1.0f};
+}
 inline std::mutex draw_mutex;
 inline std::vector<Vertex> pending_vertices;
 inline uint64_t submitted_draws = 0;

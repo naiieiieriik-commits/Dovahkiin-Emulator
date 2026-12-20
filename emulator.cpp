@@ -44,18 +44,6 @@ static void write_guest_bytes(Cpu& c,uint32_t address,const uint8_t* in,uint32_t
  if(!in || uint64_t(address)+count>uint64_t(UINT32_MAX)+1u) throw std::runtime_error("SSE: escritura huésped desbordada");
  for(uint32_t i=0;i<count;i++){if(c.guest)c.guest->write8(address+i,in[i]);else{if(address+i>=c.mem.size())throw std::runtime_error("SSE: escritura fuera de memoria");c.mem[address+i]=in[i];}}
 }
-static void sse_load_operand(Cpu& c,uint8_t modrm,uint8_t reg,uint8_t out[16],uint8_t width){
- const uint8_t mod=modrm>>6u,rm=modrm&7u;
- if(mod==3u){std::memcpy(out,c.xmm[rm],16);return;}
- Opnd o=decode(c,modrm,false);
- read_guest_bytes(c,o.addr,out,width);
-}
-static void sse_store_operand(Cpu& c,uint8_t modrm,uint8_t reg,const uint8_t in[16],uint8_t width){
- const uint8_t mod=modrm>>6u,rm=modrm&7u;
- if(mod==3u){std::memcpy(c.xmm[rm],in,16);return;}
- Opnd o=decode(c,modrm,false);
- write_guest_bytes(c,o.addr,in,width);
-}
 static uint32_t read_cpu32(Cpu& c,uint32_t a);
 static void write_cpu32(Cpu& c,uint32_t a,uint32_t v);
 static double x87_st(const Cpu& c,unsigned i){return c.x87[(c.x87_top+i)&7u];}
@@ -142,6 +130,18 @@ struct Opnd{bool reg;uint8_t index;uint32_t addr;};
 static uint8_t getreg8(const Cpu&c,uint8_t i){uint8_t r=i&3;return uint8_t(c.r[r]>>(i>=4?8:0));}
 static void setreg8(Cpu&c,uint8_t i,uint8_t v){uint8_t r=i&3,shift=i>=4?8:0;uint32_t mask=0xFFu<<shift;c.r[r]=(c.r[r]&~mask)|(uint32_t(v)<<shift);}
 static Opnd decode(Cpu&c,uint8_t m,bool check_access=true,uint32_t access_size=4){uint8_t mod=m>>6,rm=m&7;if(mod==3)return{true,rm,0};uint32_t a=0;if(rm==4){uint8_t sib=f8(c),scale=sib>>6,index=(sib>>3)&7,base=sib&7;if(index!=4)a+=c.r[index]<<scale;if(mod==0&&base==5)a+=f32(c);else a+=c.r[base];}else if(mod==0&&rm==5)a=f32(c);else a=c.r[rm];if(mod==1)a+=static_cast<int8_t>(f8(c));if(mod==2)a+=static_cast<int32_t>(f32(c));if(c.segment_override){const uint64_t segmented=uint64_t(a)+c.segment_override;if(segmented>UINT32_MAX)throw std::runtime_error("Dirección segmentada x86 desbordada");a=uint32_t(segmented);}if(check_access&&!c.guest&&(access_size>MEM_SIZE||a>MEM_SIZE-access_size))throw std::runtime_error("Dirección efectiva fuera de memoria");return{false,0,a};}
+static void sse_load_operand(Cpu& c,uint8_t modrm,uint8_t reg,uint8_t out[16],uint8_t width){
+ const uint8_t mod=modrm>>6u,rm=modrm&7u;
+ if(mod==3u){std::memcpy(out,c.xmm[rm],16);return;}
+ Opnd o=decode(c,modrm,false);
+ read_guest_bytes(c,o.addr,out,width);
+}
+static void sse_store_operand(Cpu& c,uint8_t modrm,uint8_t reg,const uint8_t in[16],uint8_t width){
+ const uint8_t mod=modrm>>6u,rm=modrm&7u;
+ if(mod==3u){std::memcpy(c.xmm[rm],in,16);return;}
+ Opnd o=decode(c,modrm,false);
+ write_guest_bytes(c,o.addr,in,width);
+}
 static uint8_t read8_cpu(Cpu&c,Opnd o){if(o.reg)return getreg8(c,o.index);if(c.guest)return c.guest->read8(o.addr);if(o.addr>=c.mem.size())throw std::runtime_error("Lectura byte fuera de memoria");return c.mem[o.addr];}
 static void write8_cpu(Cpu&c,Opnd o,uint8_t v){if(o.reg){setreg8(c,o.index,v);return;}if(c.guest){c.guest->write8(o.addr,v);return;}if(o.addr>=c.mem.size())throw std::runtime_error("Escritura byte fuera de memoria");c.mem[o.addr]=v;}
 static uint32_t getv(Cpu&c,Opnd o){return o.reg?c.r[o.index]:read_cpu32(c,o.addr);}

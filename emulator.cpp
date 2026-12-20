@@ -1634,6 +1634,22 @@ static bool dispatch_com_method(Cpu& c) {
     const uint32_t slot = binding.slot;
     if (references == 0u)
         throw std::runtime_error("COM: llamada sobre objeto liberado");
+    auto retain_buffer_reference = [&c](uint32_t buffer) {
+        if (!buffer) return true;
+        const uint32_t refs = c.guest->read32(buffer + 4u);
+        if (refs == 0u || refs == UINT32_MAX) return false;
+        c.guest->write32(buffer + 4u, refs + 1u);
+        return true;
+    };
+    auto release_buffer_reference = [&c](uint32_t buffer) {
+        if (!buffer) return;
+        const uint32_t refs = c.guest->read32(buffer + 4u);
+        if (refs == 0u)
+            throw std::runtime_error("D3D9 buffer: Release con contador cero");
+        c.guest->write32(buffer + 4u, refs - 1u);
+        if (refs == 1u)
+            c.d3d9_buffers.erase(buffer);
+    };
     if (slot == 0u) { // IUnknown::QueryInterface(this, riid, out)
         if (c.r[ESP] > c.stack_high - 12u)
             throw std::runtime_error("COM QueryInterface: argumentos fuera de pila");
@@ -1656,6 +1672,10 @@ static bool dispatch_com_method(Cpu& c) {
     if (slot == 2u) { // IUnknown::Release(this)
         const uint32_t remaining = references - 1u;
         c.guest->write32(this_pointer + 4u, remaining);
+        if (remaining == 0u &&
+            (binding.interface_id == d3d9abi::GuestComInterface::Direct3DVertexBuffer9 ||
+             binding.interface_id == d3d9abi::GuestComInterface::Direct3DIndexBuffer9))
+            c.d3d9_buffers.erase(this_pointer);
         c.r[EAX] = remaining;
         c.r[ESP] += 4u;
         return true;
@@ -1935,29 +1955,54 @@ static bool dispatch_com_method(Cpu& c) {
             c.r[ESP] += 8u;
             return true;
         }
-        if(slot==100u){ // SetStreamSource
+        if(slot==100u){ // SetStreamSource; the device owns one COM reference while bound.
             if(c.r[ESP]>c.stack_high-20u)throw std::runtime_error("D3D9 SetStreamSource: pila inválida");
             const uint32_t stream=read_cpu32(c,c.r[ESP]+4u),buffer=read_cpu32(c,c.r[ESP]+8u),offset=read_cpu32(c,c.r[ESP]+12u),stride=read_cpu32(c,c.r[ESP]+16u);
+            const uint32_t previous=c.d3d9_stream_buffer[this_pointer];
             if(stream!=0u)c.r[EAX]=0x8876086Cu;
             else if(buffer==0u){
-                // D3D9 explicitly permits a null stream buffer to unbind stream 0.
-                // Clear all associated values so a later draw cannot reuse stale data.
                 if(offset!=0u||stride!=0u)c.r[EAX]=0x8876086Cu;
-                else{c.d3d9_stream_buffer[this_pointer]=0u;c.d3d9_stream_offset[this_pointer]=0u;c.d3d9_stream_stride[this_pointer]=0u;c.r[EAX]=0u;}
+                else{
+                    if(previous)release_buffer_reference(previous);
+                    c.d3d9_stream_buffer[this_pointer]=0u;
+                    c.d3d9_stream_offset[this_pointer]=0u;
+                    c.d3d9_stream_stride[this_pointer]=0u;
+                    c.r[EAX]=0u;
+                }
             }else{
                 auto it=c.d3d9_buffers.find(buffer);
                 if(it==c.d3d9_buffers.end()||it->second.index_buffer||
                    stride<d3d9vk::fvf_vertex_size(c.d3d9_device_fvf[this_pointer])||
                    stride>256u||offset>it->second.bytes.size())c.r[EAX]=0x8876086Cu;
-                else{c.d3d9_stream_buffer[this_pointer]=buffer;c.d3d9_stream_offset[this_pointer]=offset;c.d3d9_stream_stride[this_pointer]=stride;c.r[EAX]=0u;}
+                else if(buffer==previous){
+                    c.d3d9_stream_offset[this_pointer]=offset;
+                    c.d3d9_stream_stride[this_pointer]=stride;
+                    c.r[EAX]=0u;
+                }else if(!retain_buffer_reference(buffer)){
+                    c.r[EAX]=0x8876086Cu;
+                }else{
+                    if(previous)release_buffer_reference(previous);
+                    c.d3d9_stream_buffer[this_pointer]=buffer;
+                    c.d3d9_stream_offset[this_pointer]=offset;
+                    c.d3d9_stream_stride[this_pointer]=stride;
+                    c.r[EAX]=0u;
+                }
             }
             c.r[ESP]+=20u;return true;
         }
-        if(slot==104u){ // SetIndices
+        if(slot==104u){ // SetIndices; the device owns one COM reference while bound.
             if(c.r[ESP]>c.stack_high-8u)throw std::runtime_error("D3D9 SetIndices: pila inválida");
-            const uint32_t buffer=read_cpu32(c,c.r[ESP]+4u);auto it=c.d3d9_buffers.find(buffer);
+            const uint32_t buffer=read_cpu32(c,c.r[ESP]+4u),previous=c.d3d9_index_buffer[this_pointer];
+            auto it=c.d3d9_buffers.find(buffer);
             if(buffer&&(it==c.d3d9_buffers.end()||!it->second.index_buffer))c.r[EAX]=0x8876086Cu;
-            else{c.d3d9_index_buffer[this_pointer]=buffer;c.r[EAX]=0u;}c.r[ESP]+=8u;return true;
+            else if(buffer==previous)c.r[EAX]=0u;
+            else if(buffer&&!retain_buffer_reference(buffer))c.r[EAX]=0x8876086Cu;
+            else{
+                if(previous)release_buffer_reference(previous);
+                c.d3d9_index_buffer[this_pointer]=buffer;
+                c.r[EAX]=0u;
+            }
+            c.r[ESP]+=8u;return true;
         }
         if(slot==101u){ // GetStreamSource
             if(c.r[ESP]>c.stack_high-20u)throw std::runtime_error("D3D9 GetStreamSource: pila inválida");
@@ -2595,7 +2640,7 @@ static bool guest_com_dispatch_self_test() {
         const bool get_stream_ok = set_stream_ok && dispatch_com_method(cpu) &&
             cpu.r[EAX] == 0u && memory.read32(stack + 0xB4u) == vertex_buffer &&
             memory.read32(stack + 0xB8u) == 4u && memory.read32(stack + 0xBCu) == 16u &&
-            memory.read32(vertex_buffer + 4u) == 2u;
+            memory.read32(vertex_buffer + 4u) == 3u;
 
         // Repeat the round trip for the index-buffer binding.
         memory.write32(stack + 0x80u, 0x401026u);
@@ -2625,10 +2670,63 @@ static bool guest_com_dispatch_self_test() {
         cpu.eip = get_indices_entry;
         const bool get_indices_ok = set_indices_ok && dispatch_com_method(cpu) &&
             cpu.r[EAX] == 0u && memory.read32(stack + 0xB4u) == index_buffer &&
-            memory.read32(index_buffer + 4u) == 2u;
+            memory.read32(index_buffer + 4u) == 3u;
         if (!get_stream_ok || !get_indices_ok) {
             d3d9vk::set_presenter_ready(false);
             g_com_test_diagnostic = "GetStreamSource/GetIndices round trip"; return false;
+        }
+
+        // Verify the device-held references are released on unbind and that
+        // the final guest Release retires the backing resource.
+        auto find_buffer_release = [&cpu](d3d9abi::GuestComInterface iid) {
+            auto it = std::find_if(cpu.com_method_bindings.begin(), cpu.com_method_bindings.end(),
+                [iid](const d3d9abi::GuestComMethodBinding& b) {
+                    return b.interface_id == iid && b.slot == 2u;
+                });
+            return it == cpu.com_method_bindings.end() ? 0u : it->entry_address;
+        };
+        const uint32_t vb_release_entry=find_buffer_release(d3d9abi::GuestComInterface::Direct3DVertexBuffer9);
+        const uint32_t ib_release_entry=find_buffer_release(d3d9abi::GuestComInterface::Direct3DIndexBuffer9);
+        if(!vb_release_entry||!ib_release_entry){
+            d3d9vk::set_presenter_ready(false);
+            g_com_test_diagnostic = "buffer Release bindings"; return false;
+        }
+        memory.write32(stack + 0x80u, 0x401029u);
+        memory.write32(stack + 0x84u, vertex_buffer);
+        cpu.r[ESP]=stack+0x80u;cpu.eip=vb_release_entry;
+        const bool release_vb_getter=dispatch_com_method(cpu)&&cpu.r[EAX]==2u;
+        memory.write32(stack + 0x80u, 0x40102Au);
+        memory.write32(stack + 0x84u, device_object);
+        memory.write32(stack + 0x88u, 0u);
+        memory.write32(stack + 0x8Cu, 0u);
+        memory.write32(stack + 0x90u, 0u);
+        cpu.r[ESP]=stack+0x80u;cpu.eip=set_stream_entry;
+        const bool unbind_vb=release_vb_getter&&dispatch_com_method(cpu)&&
+            cpu.r[EAX]==0u&&memory.read32(vertex_buffer+4u)==1u;
+        memory.write32(stack + 0x80u, 0x40102Bu);
+        memory.write32(stack + 0x84u, vertex_buffer);
+        cpu.r[ESP]=stack+0x80u;cpu.eip=vb_release_entry;
+        const bool release_vb_owner=unbind_vb&&dispatch_com_method(cpu)&&
+            cpu.r[EAX]==0u&&cpu.d3d9_buffers.count(vertex_buffer)==0u;
+
+        memory.write32(stack + 0x80u, 0x40102Cu);
+        memory.write32(stack + 0x84u, index_buffer);
+        cpu.r[ESP]=stack+0x80u;cpu.eip=ib_release_entry;
+        const bool release_ib_getter=dispatch_com_method(cpu)&&cpu.r[EAX]==2u;
+        memory.write32(stack + 0x80u, 0x40102Du);
+        memory.write32(stack + 0x84u, device_object);
+        memory.write32(stack + 0x88u, 0u);
+        cpu.r[ESP]=stack+0x80u;cpu.eip=set_indices_entry;
+        const bool unbind_ib=release_ib_getter&&dispatch_com_method(cpu)&&
+            cpu.r[EAX]==0u&&memory.read32(index_buffer+4u)==1u;
+        memory.write32(stack + 0x80u, 0x40102Eu);
+        memory.write32(stack + 0x84u, index_buffer);
+        cpu.r[ESP]=stack+0x80u;cpu.eip=ib_release_entry;
+        const bool release_ib_owner=unbind_ib&&dispatch_com_method(cpu)&&
+            cpu.r[EAX]==0u&&cpu.d3d9_buffers.count(index_buffer)==0u;
+        if(!release_vb_owner||!release_ib_owner){
+            d3d9vk::set_presenter_ready(false);
+            g_com_test_diagnostic = "D3D9 buffer reference lifetime"; return false;
         }
 
         memory.write32(stack + 0xC0u, 0x401022u);

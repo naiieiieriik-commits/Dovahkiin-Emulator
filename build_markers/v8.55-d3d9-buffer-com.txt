@@ -1,0 +1,2 @@
+Dovahkiin Emulator v8.55
+Integrate IDirect3DVertexBuffer9 and IDirect3DIndexBuffer9 guest COM interfaces: create, lock, unlock, getdesc, set stream and indices bindings.

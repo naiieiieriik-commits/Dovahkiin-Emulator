@@ -1,5 +1,5 @@
 # Build v8.42 after Kotlin gamepad label fix
-name: Build Dovahkiin Emulator APK · v8.53 D3D9 transform diagnostics
+name: Build Dovahkiin Emulator APK · v8.54 D3D9 transform diagnostics
 on:
   push:
     branches: [ main, investigacion-inno-setup ]
@@ -45,7 +45,7 @@ jobs:
           PROJECT_DIR="$(find /tmp/dovahkiin-source -name settings.gradle.kts -print -quit | xargs dirname)"
           test -n "$PROJECT_DIR" && test -f "$PROJECT_DIR/settings.gradle.kts"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-      - name: Apply v8.53 with D3D9 WVP test wired into diagnostic result
+      - name: Apply v8.54 with D3D9 WVP test wired into diagnostic result
         run: |
           sudo apt-get update
           sudo apt-get install -y glslang-tools
@@ -80,7 +80,7 @@ jobs:
           NATIVE_TARGET="$(grep -m1 -E '^[[:space:]]*add_library\(' "$CMAKE_FILE" | sed -E 's/^[[:space:]]*add_library\(([A-Za-z0-9_]+).*/\1/')"
           test -n "$NATIVE_TARGET"
           printf '\ntarget_sources(%s PRIVATE vulkan_surface.cpp)\nfind_library(dovahkiin_dl_lib dl)\nfind_library(dovahkiin_android_lib android)\ntarget_link_libraries(%s ${dovahkiin_dl_lib} ${dovahkiin_android_lib})\n' "$NATIVE_TARGET" "$NATIVE_TARGET" >> "$CMAKE_FILE"
-          sed -i 's/versionCode = 7/versionCode = 123/; s/versionName = "0.7"/versionName = "8.53"/' "$APP_DIR/build.gradle.kts"
+          sed -i 's/versionCode = 7/versionCode = 123/; s/versionName = "0.7"/versionName = "8.54"/' "$APP_DIR/build.gradle.kts"
           printf '\ndependencies { implementation("org.tukaani:xz:1.10"); implementation("org.apache.commons:commons-compress:1.27.1"); implementation("androidx.documentfile:documentfile:1.0.1") }\n' >> "$APP_DIR/build.gradle.kts"
           cat >> "$APP_DIR/build.gradle.kts" <<'EOF'
 
@@ -134,6 +134,6 @@ jobs:
           test -n "$APK_CERT" && test "$APK_CERT" = "$KEY_CERT"
       - uses: actions/upload-artifact@v4
         with:
-          name: dovahkiin-emulator-v8.53-d3d9-transform-diagnostics-debug
+          name: dovahkiin-emulator-v8.54-d3d9-buffer-resource-core-debug
           path: /tmp/dovahkiin-source/**/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error

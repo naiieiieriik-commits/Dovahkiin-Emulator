@@ -2553,6 +2553,14 @@ static bool guest_com_dispatch_self_test() {
             d3d9vk::set_presenter_ready(false);
             g_com_test_diagnostic = "buffer getter bindings"; return false;
         }
+        // Keep entry addresses, not vector iterators: creating each COM buffer
+        // appends method bindings and may reallocate the vector.
+        const uint32_t create_vb_entry=create_vb_binding->entry_address;
+        const uint32_t set_stream_entry=set_stream_binding->entry_address;
+        const uint32_t get_stream_entry=get_stream_binding->entry_address;
+        const uint32_t create_ib_entry=create_ib_binding->entry_address;
+        const uint32_t set_indices_entry=set_indices_binding->entry_address;
+        const uint32_t get_indices_entry=get_indices_binding->entry_address;
         memory.write32(stack + 0x80u, 0x401023u);
         memory.write32(stack + 0x84u, device_object);
         memory.write32(stack + 0x88u, 96u);
@@ -2562,7 +2570,7 @@ static bool guest_com_dispatch_self_test() {
         memory.write32(stack + 0x98u, stack + 0xB0u);
         memory.write32(stack + 0x9Cu, 0u);
         cpu.r[ESP] = stack + 0x80u;
-        cpu.eip = create_vb_binding->entry_address;
+        cpu.eip = create_vb_entry;
         const bool create_vb_ok = dispatch_com_method(cpu) && cpu.r[EAX] == 0u &&
             cpu.r[ESP] == stack + 0x9Cu && memory.read32(stack + 0xB0u) != 0u;
         const uint32_t vertex_buffer = memory.read32(stack + 0xB0u);
@@ -2573,7 +2581,7 @@ static bool guest_com_dispatch_self_test() {
         memory.write32(stack + 0x90u, 4u);
         memory.write32(stack + 0x94u, 16u);
         cpu.r[ESP] = stack + 0x80u;
-        cpu.eip = set_stream_binding->entry_address;
+        cpu.eip = set_stream_entry;
         const bool set_stream_ok = create_vb_ok && dispatch_com_method(cpu) &&
             cpu.r[EAX] == 0u && cpu.r[ESP] == stack + 0x98u;
         memory.write32(stack + 0x80u, 0x401025u);
@@ -2583,7 +2591,7 @@ static bool guest_com_dispatch_self_test() {
         memory.write32(stack + 0x90u, stack + 0xB8u);
         memory.write32(stack + 0x94u, stack + 0xBCu);
         cpu.r[ESP] = stack + 0x80u;
-        cpu.eip = get_stream_binding->entry_address;
+        cpu.eip = get_stream_entry;
         const bool get_stream_ok = set_stream_ok && dispatch_com_method(cpu) &&
             cpu.r[EAX] == 0u && memory.read32(stack + 0xB4u) == vertex_buffer &&
             memory.read32(stack + 0xB8u) == 4u && memory.read32(stack + 0xBCu) == 16u &&
@@ -2599,7 +2607,7 @@ static bool guest_com_dispatch_self_test() {
         memory.write32(stack + 0x98u, stack + 0xB0u);
         memory.write32(stack + 0x9Cu, 0u);
         cpu.r[ESP] = stack + 0x80u;
-        cpu.eip = create_ib_binding->entry_address;
+        cpu.eip = create_ib_entry;
         const bool create_ib_ok = dispatch_com_method(cpu) && cpu.r[EAX] == 0u &&
             cpu.r[ESP] == stack + 0x9Cu && memory.read32(stack + 0xB0u) != 0u;
         const uint32_t index_buffer = memory.read32(stack + 0xB0u);
@@ -2607,14 +2615,14 @@ static bool guest_com_dispatch_self_test() {
         memory.write32(stack + 0x84u, device_object);
         memory.write32(stack + 0x88u, index_buffer);
         cpu.r[ESP] = stack + 0x80u;
-        cpu.eip = set_indices_binding->entry_address;
+        cpu.eip = set_indices_entry;
         const bool set_indices_ok = create_ib_ok && dispatch_com_method(cpu) &&
             cpu.r[EAX] == 0u && cpu.r[ESP] == stack + 0x8Cu;
         memory.write32(stack + 0x80u, 0x401028u);
         memory.write32(stack + 0x84u, device_object);
         memory.write32(stack + 0x88u, stack + 0xB4u);
         cpu.r[ESP] = stack + 0x80u;
-        cpu.eip = get_indices_binding->entry_address;
+        cpu.eip = get_indices_entry;
         const bool get_indices_ok = set_indices_ok && dispatch_com_method(cpu) &&
             cpu.r[EAX] == 0u && memory.read32(stack + 0xB4u) == index_buffer &&
             memory.read32(index_buffer + 4u) == 2u;

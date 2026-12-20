@@ -155,6 +155,39 @@ inline bool decode_buffer_indices(const BufferResource& buffer, uint32_t start_i
     }
     output.swap(decoded); return true;
 }
+inline bool expand_primitive_topology(const std::vector<Vertex>& source,
+                                      uint32_t primitive_type,uint32_t primitive_count,
+                                      std::vector<Vertex>& output) {
+    const uint64_t needed=primitive_type==4u?uint64_t(primitive_count)*3u:
+        (primitive_type==5u||primitive_type==6u)?uint64_t(primitive_count)+2u:0u;
+    if(!primitive_count||!needed||needed!=source.size()||
+       uint64_t(primitive_count)*3u>kMaxVertices)return false;
+    std::vector<Vertex> expanded;expanded.reserve(size_t(primitive_count)*3u);
+    for(uint32_t n=0;n<primitive_count;++n){
+        if(primitive_type==4u){
+            expanded.push_back(source[n*3u]);expanded.push_back(source[n*3u+1u]);expanded.push_back(source[n*3u+2u]);
+        }else if(primitive_type==6u){
+            expanded.push_back(source[0]);expanded.push_back(source[n+1u]);expanded.push_back(source[n+2u]);
+        }else if((n&1u)==0u){
+            expanded.push_back(source[n]);expanded.push_back(source[n+1u]);expanded.push_back(source[n+2u]);
+        }else{
+            expanded.push_back(source[n+1u]);expanded.push_back(source[n]);expanded.push_back(source[n+2u]);
+        }
+    }
+    output.swap(expanded);return true;
+}
+inline bool self_test_primitive_expansion() {
+    std::vector<Vertex> source(4u);
+    for(uint32_t i=0;i<4u;++i)source[i]=Vertex{float(i+1u),0.0f,0.0f,0xFFFFFFFFu};
+    std::vector<Vertex> out;
+    if(!expand_primitive_topology(source,5u,2u,out)||out.size()!=6u||
+       out[0].x!=1.0f||out[1].x!=2.0f||out[2].x!=3.0f||
+       out[3].x!=3.0f||out[4].x!=2.0f||out[5].x!=4.0f)return false;
+    if(!expand_primitive_topology(source,6u,2u,out)||out.size()!=6u||
+       out[0].x!=1.0f||out[1].x!=2.0f||out[2].x!=3.0f||
+       out[3].x!=1.0f||out[4].x!=3.0f||out[5].x!=4.0f)return false;
+    return !expand_primitive_topology(source,5u,3u,out);
+}
 inline bool self_test_buffer_resources() {
     BufferResource vb; if(!vb.initialize(48u)) return false;
     const uint32_t words[4]={0x3F800000u,0u,0u,0xFFFF0000u};

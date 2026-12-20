@@ -34,7 +34,7 @@ static std::atomic<uint8_t> g_virtual_keys[256]{};
 static std::atomic<int32_t> g_virtual_mouse_x{0};
 static std::atomic<int32_t> g_virtual_mouse_y{0};
 
-struct GuestD3D9Buffer { std::vector<uint8_t> bytes; uint32_t guest_backing=0; uint32_t format=0; bool index_buffer=false; bool locked=false; uint32_t lock_offset=0,lock_size=0; };
+struct GuestD3D9Buffer { std::vector<uint8_t> bytes; uint32_t guest_backing=0; uint32_t format=0,usage=0,pool=0; bool index_buffer=false; bool locked=false; uint32_t lock_offset=0,lock_size=0; };
 struct Cpu { JNIEnv* jni_env=nullptr; jobject activity=nullptr; uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false,df=false, halted=false,exit_requested=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; std::vector<d3d9abi::GuestComMethodBinding> com_method_bindings; uint32_t next_com_thunk=0x7FFD0000u; pe32::ModuleLoader* module_loader=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,virtual_time_ms=0,qpc_reads=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_set<std::string> virtual_directories; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,GuestSyncObject> sync_handles; std::unordered_map<uint32_t,GuestFindHandle> find_handles; std::unordered_map<uint32_t,std::string> registry_handles; std::unordered_set<uint32_t> token_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<uint32_t,uint32_t> d3d9_device_fvf; std::unordered_map<uint32_t,GuestD3D9Buffer> d3d9_buffers; std::unordered_map<uint32_t,uint32_t> d3d9_stream_buffer,d3d9_stream_offset,d3d9_stream_stride,d3d9_index_buffer; std::unordered_map<uint32_t,std::unordered_map<uint32_t,uint32_t>> d3d9_render_states; std::unordered_map<uint32_t,std::unordered_map<uint32_t,d3d9vk::Matrix4>> d3d9_transforms; std::unordered_map<std::string,uint32_t> loaded_modules; std::unordered_map<uint32_t,uint32_t> module_refcounts; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game",dll_directory; uint32_t search_path_mode=1u,dep_policy_flags=0u,next_redirection_cookie=0xD0A70002u; std::vector<uint32_t> wow64_redirection_cookies; uint32_t module_base=0x400000u; uint32_t process_command_line_a=0,process_command_line_w=0,process_environment_a=0,process_environment_w=0; bool process_data_ready=false; double x87[8]{}; uint8_t x87_top=0; uint16_t x87_control=0x037Fu,x87_status=0; uint32_t fs_base=0,gs_base=0,segment_override=0; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
 static uint32_t read_cpu32(Cpu& c,uint32_t a);
 static void write_cpu32(Cpu& c,uint32_t a,uint32_t v);
@@ -1737,7 +1737,7 @@ static bool dispatch_com_method(Cpu& c) {
         if (slot == 26u || slot == 27u) { // CreateVertexBuffer / CreateIndexBuffer
             if (c.r[ESP] > c.stack_high - 28u) throw std::runtime_error("D3D9 CreateBuffer: argumentos fuera de pila");
             const uint32_t length=read_cpu32(c,c.r[ESP]+4u), format=read_cpu32(c,c.r[ESP]+12u);
-            const uint32_t pool=read_cpu32(c,c.r[ESP]+16u), output=read_cpu32(c,c.r[ESP]+20u);
+            const uint32_t usage=read_cpu32(c,c.r[ESP]+8u),pool=read_cpu32(c,c.r[ESP]+16u), output=read_cpu32(c,c.r[ESP]+20u);
             if(!output)throw std::runtime_error("D3D9 CreateBuffer: salida nula"); write_cpu32(c,output,0u);
             const bool vertex=slot==26u;
             if(!length||length>16u*1024u*1024u||pool>2u||(vertex?format!=0x42u:(format!=101u&&format!=102u))){c.r[EAX]=0x8876086Cu;c.r[ESP]+=28u;return true;}
@@ -1746,7 +1746,7 @@ static bool dispatch_com_method(Cpu& c) {
             c.next_com_thunk+=15u*d3d9abi::kGuestComMethodStride+0x100u;
             const auto iid=vertex?d3d9abi::GuestComInterface::Direct3DVertexBuffer9:d3d9abi::GuestComInterface::Direct3DIndexBuffer9;
             register_guest_com_interface(c,object,vtable,thunk,iid);
-            GuestD3D9Buffer resource;resource.bytes.resize(length);resource.format=format;resource.index_buffer=!vertex;
+            GuestD3D9Buffer resource;resource.bytes.resize(length);resource.format=format;resource.index_buffer=!vertex;resource.usage=usage;resource.pool=pool;
             c.d3d9_buffers.emplace(object,std::move(resource));write_cpu32(c,output,object);
             c.r[EAX]=0u;c.r[ESP]+=28u;return true;
         }
@@ -1864,6 +1864,93 @@ static bool dispatch_com_method(Cpu& c) {
             if(c.r[ESP]>c.stack_high-8u)throw std::runtime_error("D3D9 GetFVF: pila inválida");
             const uint32_t output=read_cpu32(c,c.r[ESP]+4u);if(!output)c.r[EAX]=0x8876086Cu;
             else{write_cpu32(c,output,c.d3d9_device_fvf[this_pointer]);c.r[EAX]=0u;}c.r[ESP]+=8u;return true;
+        }
+        if (slot == 81u) { // DrawPrimitive: bound vertex buffer
+            if (c.r[ESP] > c.stack_high - 16u)
+                throw std::runtime_error("D3D9 DrawPrimitive: argumentos fuera de pila");
+            const uint32_t primitive_type=read_cpu32(c,c.r[ESP]+4u);
+            const uint32_t start_vertex=read_cpu32(c,c.r[ESP]+8u);
+            const uint32_t primitive_count=read_cpu32(c,c.r[ESP]+12u);
+            const uint32_t buffer=c.d3d9_stream_buffer[this_pointer];
+            const uint32_t offset=c.d3d9_stream_offset[this_pointer];
+            const uint32_t stride=c.d3d9_stream_stride[this_pointer];
+            auto it=c.d3d9_buffers.find(buffer);
+            const uint64_t vertex_count64=primitive_type==4u?uint64_t(primitive_count)*3u:
+                (primitive_type==5u||primitive_type==6u)?uint64_t(primitive_count)+2u:0u;
+            if(c.d3d9_device_fvf[this_pointer]!=0x42u||it==c.d3d9_buffers.end()||
+               it->second.index_buffer||it->second.locked||!primitive_count||
+               primitive_count>d3d9vk::kMaxVertices/3u||vertex_count64>d3d9vk::kMaxVertices||
+               stride<16u||stride>256u||uint64_t(offset)+uint64_t(start_vertex)*stride>=it->second.bytes.size()){
+                c.r[EAX]=0x8876086Cu;c.r[ESP]+=16u;return true;
+            }
+            if(!d3d9vk::is_presenter_ready()){c.r[EAX]=0x88760868u;c.r[ESP]+=16u;return true;}
+            d3d9vk::BufferResource source;
+            source.bytes.assign(it->second.bytes.begin()+offset,it->second.bytes.end());
+            std::vector<d3d9vk::Vertex> decoded,triangles;
+            if(!d3d9vk::decode_xyz_diffuse_vertices(source,start_vertex,uint32_t(vertex_count64),stride,decoded)){
+                c.r[EAX]=0x8876086Cu;c.r[ESP]+=16u;return true;
+            }
+            if(!d3d9vk::expand_primitive_topology(decoded,primitive_type,primitive_count,triangles)){
+                c.r[EAX]=0x8876086Cu;c.r[ESP]+=16u;return true;
+            }
+            c.r[EAX]=transform_d3d9_vertices(triangles)&&d3d9vk::submit_triangle_list(triangles)?0u:0x8876086Cu;
+            c.r[ESP]+=16u;return true;
+        }
+        if (slot == 82u) { // DrawIndexedPrimitive: bound vertex and index buffers
+            if (c.r[ESP] > c.stack_high - 28u)
+                throw std::runtime_error("D3D9 DrawIndexedPrimitive: argumentos fuera de pila");
+            const uint32_t primitive_type=read_cpu32(c,c.r[ESP]+4u);
+            const int32_t base_vertex=int32_t(read_cpu32(c,c.r[ESP]+8u));
+            const uint32_t min_vertex=read_cpu32(c,c.r[ESP]+12u);
+            const uint32_t num_vertices=read_cpu32(c,c.r[ESP]+16u);
+            const uint32_t start_index=read_cpu32(c,c.r[ESP]+20u);
+            const uint32_t primitive_count=read_cpu32(c,c.r[ESP]+24u);
+            const uint32_t vb=c.d3d9_stream_buffer[this_pointer],ib=c.d3d9_index_buffer[this_pointer];
+            const uint32_t offset=c.d3d9_stream_offset[this_pointer],stride=c.d3d9_stream_stride[this_pointer];
+            auto vi=c.d3d9_buffers.find(vb),ii=c.d3d9_buffers.find(ib);
+            const uint64_t index_count64=primitive_type==4u?uint64_t(primitive_count)*3u:
+                (primitive_type==5u||primitive_type==6u)?uint64_t(primitive_count)+2u:0u;
+            if(c.d3d9_device_fvf[this_pointer]!=0x42u||vi==c.d3d9_buffers.end()||
+               ii==c.d3d9_buffers.end()||vi->second.index_buffer||!ii->second.index_buffer||
+               vi->second.locked||ii->second.locked||!primitive_count||!num_vertices||
+               primitive_count>d3d9vk::kMaxVertices/3u||index_count64>d3d9vk::kMaxVertices||
+               num_vertices>d3d9vk::kMaxVertices||stride<16u||stride>256u||
+               (ii->second.format!=101u&&ii->second.format!=102u)||
+               uint64_t(min_vertex)+num_vertices>UINT32_MAX||
+               uint64_t(offset)+(uint64_t(min_vertex)+num_vertices)*stride>vi->second.bytes.size()||
+               (uint64_t(start_index)+index_count64)*(ii->second.format==101u?2u:4u)>ii->second.bytes.size()){
+                c.r[EAX]=0x8876086Cu;c.r[ESP]+=28u;return true;
+            }
+            if(!d3d9vk::is_presenter_ready()){c.r[EAX]=0x88760868u;c.r[ESP]+=28u;return true;}
+            d3d9vk::BufferResource index_source;index_source.bytes=ii->second.bytes;
+            std::vector<uint32_t> raw_indices;
+            const uint32_t width=ii->second.format==101u?2u:4u;
+            if(!d3d9vk::decode_buffer_indices(index_source,start_index,uint32_t(index_count64),width,raw_indices)){
+                c.r[EAX]=0x8876086Cu;c.r[ESP]+=28u;return true;
+            }
+            std::vector<uint32_t> local_indices;local_indices.reserve(raw_indices.size());
+            const int64_t range_begin=int64_t(min_vertex),range_end=range_begin+num_vertices;
+            bool indices_ok=true;
+            for(uint32_t raw:raw_indices){
+                const int64_t absolute=int64_t(base_vertex)+int64_t(raw);
+                if(absolute<range_begin||absolute>=range_end){indices_ok=false;break;}
+                local_indices.push_back(uint32_t(absolute-range_begin));
+            }
+            if(!indices_ok){c.r[EAX]=0x8876086Cu;c.r[ESP]+=28u;return true;}
+            d3d9vk::BufferResource vertex_source;
+            const uint64_t vertex_start=uint64_t(offset)+uint64_t(min_vertex)*stride;
+            vertex_source.bytes.assign(vi->second.bytes.begin()+size_t(vertex_start),vi->second.bytes.end());
+            std::vector<d3d9vk::Vertex> decoded,triangles;
+            if(!d3d9vk::decode_xyz_diffuse_vertices(vertex_source,0u,num_vertices,stride,decoded)){
+                c.r[EAX]=0x8876086Cu;c.r[ESP]+=28u;return true;
+            }
+            std::vector<d3d9vk::Vertex> indexed_vertices;indexed_vertices.reserve(local_indices.size());
+            for(uint32_t index:local_indices)indexed_vertices.push_back(decoded[index]);
+            if(!d3d9vk::expand_primitive_topology(indexed_vertices,primitive_type,primitive_count,triangles)){
+                c.r[EAX]=0x8876086Cu;c.r[ESP]+=28u;return true;
+            }
+            c.r[EAX]=transform_d3d9_vertices(triangles)&&d3d9vk::submit_triangle_list(triangles)?0u:0x8876086Cu;
+            c.r[ESP]+=28u;return true;
         }
         if (slot == 83u) { // DrawPrimitiveUP: triangle list + XYZ|DIFFUSE
             if (c.r[ESP] > c.stack_high - 20u)
@@ -2042,7 +2129,7 @@ static bool dispatch_com_method(Cpu& c) {
             if(c.r[ESP]>c.stack_high-8u)throw std::runtime_error("D3D9 Buffer GetDesc: pila inválida");
             const uint32_t output=read_cpu32(c,c.r[ESP]+4u);
             if(!output)c.r[EAX]=0x8876086Cu;
-            else{for(uint32_t n=0;n<6u;++n)write_cpu32(c,output+n*4u,0u);write_cpu32(c,output+8u,uint32_t(resource.bytes.size()));write_cpu32(c,output+12u,resource.format);c.r[EAX]=0u;}
+            else{write_cpu32(c,output+0u,resource.index_buffer?7u:6u);write_cpu32(c,output+4u,resource.usage);write_cpu32(c,output+8u,resource.pool);write_cpu32(c,output+12u,uint32_t(resource.bytes.size()));write_cpu32(c,output+16u,resource.format);c.r[EAX]=0u;}
             c.r[ESP]+=8u;return true;
         }
     }
@@ -3381,7 +3468,7 @@ constexpr bool arm64JitRequired=true;
 #else
 constexpr bool arm64JitRequired=false;
 #endif
-bool tlsSelfOk=pe32::self_test_tls();bool d3d9FormatOk=d3d9vk::self_test();bool d3d9DrawBridgeOk=d3d9vk::self_test_draw_bridge();bool d3d9IndexedDrawOk=d3d9vk::self_test_indexed_draw();bool d3d9TransformOk=d3d9vk::self_test_transform_vertices();bool d3d9BufferOk=d3d9vk::self_test_buffer_resources();bool d3d9AbiOk=d3d9abi::self_test();bool d3d9ComDispatchOk=guest_com_dispatch_self_test();bool exportTableOk=pe32::self_test_exports();
+bool tlsSelfOk=pe32::self_test_tls();bool d3d9FormatOk=d3d9vk::self_test();bool d3d9DrawBridgeOk=d3d9vk::self_test_draw_bridge();bool d3d9IndexedDrawOk=d3d9vk::self_test_indexed_draw();bool d3d9TransformOk=d3d9vk::self_test_transform_vertices();bool d3d9BufferOk=d3d9vk::self_test_buffer_resources();bool d3d9PrimitiveDrawOk=d3d9vk::self_test_primitive_expansion();bool d3d9AbiOk=d3d9abi::self_test();bool d3d9ComDispatchOk=guest_com_dispatch_self_test();bool exportTableOk=pe32::self_test_exports();
 bool processEnvironmentOk=false;bool pebModuleListOk=win32env::self_test_module_list();bool fsSegmentOk=false;bool moduleLoaderRollbackOk=pe32::ModuleLoader::self_test_failure_rollback();bool moduleLoaderImportsOk=pe32::ModuleLoader::self_test_named_and_ordinal_imports();bool moduleLoaderDeepOk=pe32::ModuleLoader::self_test_nested_rollback()&&pe32::ModuleLoader::self_test_forwarder_and_cycle()&&pe32::ModuleLoader::self_test_forwarder_to_builtin()&&pe32::ModuleLoader::self_test_relocation();
 try {
  pe32::GuestAddressSpace envSpace;
@@ -3567,7 +3654,7 @@ try {
    {0x02,0x00},memLess,0u); // FICOMP m16
 } catch(...) { x87CompareOk=false; }
 x87SelfOk=x87SelfOk&&x87CompareOk;
-bool logicok=c.r[EBX]==0x179&&!c.zf&&c.halted&&c.r[EAX]==0x12345678&&mv==0x12345678&&sib.r[EBX]==0x12345678&&sv==0x12345678&&branch.r[EAX]==0&&branch.zf&&branch.halted&&flags.r[EAX]==0&&flags.cf&&flags.zf&&flags.halted;bool ok=x87SelfOk&&tlsSelfOk&&d3d9FormatOk&&d3d9DrawBridgeOk&&d3d9IndexedDrawOk&&d3d9TransformOk&&d3d9BufferOk&&d3d9AbiOk&&d3d9ComDispatchOk&&exportTableOk&&processEnvironmentOk&&pebModuleListOk&&fsSegmentOk&&moduleLoaderRollbackOk&&moduleLoaderImportsOk&&moduleLoaderDeepOk&&utf16UnicodeOk&&wideEnvironmentOk&&diskSpaceApiOk&&pushaok&&bytearithok&&bytecarryok&&adcsbbok&&leaok&&divok&&idivok&&divzerook&&mulok&&imulok&&ext2ok&&c.r[EBX]==0x179&&!c.zf&&c.halted&&c.r[EAX]==0x12345678&&mv==0x12345678&&sib.r[EBX]==0x12345678&&sv==0x12345678&&branch.r[EAX]==0&&branch.zf&&branch.halted&&flags.r[EAX]==0&&flags.cf&&flags.zf&&flags.halted&&peok&&mapok&&badpe&&entryok&&peexecok&&vaok&&relocok&&importok&&apiok&&apiStateOk&&exitApiOk&&virtualMemOk&&fileApiOk&&fileExtraApiOk&&findApiOk&&heapApiOk&&processApiOk&&moduleApiOk&&fileMetaApiOk&&pathApiOk&&windowsPathOk&&guestmemok&&guestguardok&&guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok&&byteok&&stackok&&stackguard&&stackpopguard&&extraok&&shiftok&&stringok&&extraopsok&&cpuidok&&imulImmediateOk&&f7UnaryOk&&winApiOk&&user32ApiOk&&user32DynamicOk&&dynamicApiOk&&dynamicCatalogOk&&crtApiOk&&winmmApiOk&&arm64TranslateOk&&(!arm64JitRequired||arm64JitOk);std::ostringstream o;o<<"Intérprete x87 (aritmética extendida/FILD/FIST/FISTP/FISTTP/control): "<<(x87SelfOk?"OK":"FALLO")<<"\\n";o<<"Comparaciones x87 (FCOM/FCOMP/FCOMPP/FICOM): "<<(x87CompareOk?"OK":"FALLO")<<"\\n";o<<"WinMM / reloj del sistema (timeGetTime, caps, SYSTEMTIME): "<<(winmmApiOk?"OK":"FALLO")<<"\\n";o<<(ok?"PRUEBAS x86-32 v8.1: CORRECTAS\n":"PRUEBAS x86-32 v8.1: FALLO\n")<<"Memoria base+índice*escala (SIB): "<<(sib.r[EBX]==0x12345678?"OK":"FALLO")<<"\nInmediato sign-extend 8-bit (83): "<<(branch.r[EAX]==0?"OK":"FALLO")<<"\nJZ relativo 32-bit (0F 84): "<<(branch.halted?"OK":"FALLO")<<"\nAND / OR / XOR / CMP: "<<(logicok?"OK":"FALLO")<<"\n"<<std::dec<<"Lector PE32: "<<(peok?"cabeceras y sección .text OK":"FALLO")<<"\nResolución del punto de entrada PE32: "<<(entryok?"RVA 0x1000 y bytes OK":"FALLO")<<"\nReubicación PE32 HIGHLOW: "<<(relocok?"OK":"FALLO")<<"\nTabla de importaciones PE32: "<<(importok?"KERNEL32!GetTickCount OK":"FALLO")<<"\nEnlace IAT y llamada Kernel32: "<<(apiok?"GetTickCount OK":"FALLO")<<"\nMSVCRT cdecl (memcpy/memset/memcmp/strlen/malloc/free): "<<(crtApiOk?"OK":"FALLO")<<"\nGetEnvironmentVariableW / SetEnvironmentVariableW (UTF-16 Unicode): "<<(wideEnvironmentOk?"OK":"FALLO")<<"\nGetDiskFreeSpaceExW (8 combinaciones opcionales): "<<(diskSpaceApiOk?"OK":"FALLO")<<"\nGetLastError / SetLastError: "<<(apiStateOk?"OK":"FALLO")<<"\nExitProcess: "<<(exitApiOk?"OK":"FALLO")<<"\nVirtualAlloc / VirtualFree: "<<(virtualMemOk?"OK":"FALLO")<<"\nCreateFileA / ReadFile / WriteFile / CloseHandle / SetFilePointer / GetFileSize / DeleteFileA (VFS aislado): "<<(fileApiOk?"OK":"FALLO")<<"\nGetFileAttributesA / SetEndOfFile / FlushFileBuffers: "<<(fileExtraApiOk?"OK":"FALLO")<<"\nFindFirstFileA / FindNextFileA / FindClose (*, ?, rutas absolutas): "<<(findApiOk?"OK":"FALLO")<<"\nHeap APIs GetProcessHeap / HeapAlloc / HeapSize / HeapFree: "<<(heapApiOk?"OK":"FALLO")<<"\nDirectorios y entorno Kernel32: "<<(processApiOk?"OK":"FALLO")<<"\nLínea de comandos y módulos Kernel32: "<<(moduleApiOk?"OK":"FALLO")<<"\nMetadatos y rutas de archivos Kernel32: "<<(fileMetaApiOk?"OK":"FALLO")<<"\nNormalización de rutas y bloqueo traversal: "<<(pathApiOk?"OK":"FALLO")<<"\nRechazo de memoria no mapeada / desbordamiento: "<<(guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok?"OK":"FALLO")<<"\nRechazo de archivo inválido: "<<(badpe?"OK":"FALLO")<<"\nInstrucciones: "<<(n+sn+bn)<<"\nMOVZX / MOVSX / SETcc / CMOVcc: "<<(ext2ok?"OK":"FALLO")<<"\nEjecución PE32 en memoria virtual huésped: "<<(peexecok?"OK":"FALLO")<<"\nPUSHAD / POPAD: "<<(pushaok?"OK":"FALLO")<<"\nAritmética byte / registros altos: "<<(bytearithok?"OK":"FALLO")<<"\nADC / SBB byte: "<<(bytecarryok?"OK":"FALLO")<<"\nADC / SBB con acarreo y préstamo: "<<(adcsbbok?"OK":"FALLO")<<"\nCadenas x86 MOVS / STOS / REP / DF: "<<(stringok?"OK":"FALLO")<<"\nXADD / CMPXCHG / BSF / BSWAP: "<<(extraopsok?"OK":"FALLO")<<"\nCPUID huésped: "<<(cpuidok?"OK":"FALLO")<<"\nIMUL inmediato 6B / 69: "<<(imulImmediateOk?"OK":"FALLO")<<"\nTEST / NOT / NEG grupo F7: "<<(f7UnaryOk?"OK":"FALLO")<<"\nAPIs Windows reloj / sistema / procesos: "<<(winApiOk?"OK":"FALLO")<<"\nUSER32 consultas de ventana/entrada virtual: "<<(user32ApiOk&&user32DynamicOk?"OK":"FALLO")<<"\nLoadLibraryA / GetProcAddress / llamada dinámica: "<<(dynamicApiOk?"OK":"FALLO")<<"\nCatálogo ampliado de APIs dinámicas Windows: "<<(dynamicCatalogOk?"OK":"FALLO")<<"\nTraductor x86-32 a AArch64 (MOV/ALU/CMP/TEST/JZ/JNZ/INC/DEC): "<<(arm64TranslateOk?"OK":"FALLO")<<"\nTraductor detalle self_test: "<<(armSelfOk?"OK":"FALLO")<<"\nTraductor detalle extended_test: "<<(armExtendedOk?"OK":"FALLO")<<"\nTraductor detalle register_ops_test: "<<(armRegisterOk?"OK":"FALLO")<<"\nTraductor detalle immediate_test: "<<(armImmediateOk?"OK":"FALLO")<<"\nTraductor detalle branch_test: "<<(armBranchOk?"OK":"FALLO")<<"\nTraductor rechazo opcode no soportado: "<<(armRejectOk?"OK":"FALLO")<<"\nTraductor bloque de muestra: "<<(armSampleOk?"OK":"FALLO")<<"\nEjecución JIT nativa AArch64 (aritmética y saltos condicionales): "<<(arm64JitRequired?(arm64JitOk?"OK":"FALLO"):"NO EJECUTADO (ABI no ARM64)")<<"\nDiagnóstico adicional LEA: "<<(leaok?"OK":"FALLO")<<"\nDIV: "<<(divok?"OK":"FALLO")<<"\nIDIV: "<<(idivok?"OK":"FALLO")<<"\nDIV por cero: "<<(divzerook?"OK":"FALLO")<<"\nMUL: "<<(mulok?"OK":"FALLO")<<"\nIMUL: "<<(imulok?"OK":"FALLO")<<"\nOperaciones extendidas: "<<(ext2ok?"OK":"FALLO")<<"\nDesplazamientos: "<<(shiftok?"OK":"FALLO")<<"\nCadenas: "<<(stringok?"OK":"FALLO")<<"\nOperaciones extra: "<<(extraopsok?"OK":"FALLO")<<"\nCPUID: "<<(cpuidok?"OK":"FALLO")<<"\nPrueba rutas Windows: "<<(windowsPathOk?"OK":"FALLO")<<"\nProtección memoria huésped: "<<(guestmemok&&guestguardok&&guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok?"OK":"FALLO")<<"\nTLS PE32 (directorio, plantilla, índice y callbacks): "<<(tlsSelfOk?"OK":"FALLO")<< "\nTraducción inicial de formatos D3D9 a Vulkan: "<<(d3d9FormatOk?"OK":"FALLO")<<"\nPuente DrawPrimitiveUP · triángulos XYZ|DIFFUSE: "<<(d3d9DrawBridgeOk?"OK":"FALLO")<<"\nTransformaciones D3D9 WVP (identidad, traslación y eje Y): "<<(d3d9TransformOk?"OK":"FALLO")<<"\nBuffers D3D9 (bloqueo, lectura/escritura, vértices e índices): "<<(d3d9BufferOk?"OK":"FALLO")<<"\\nContrato ABI COM x86 IDirect3D9 (17 slots y layout huésped): "<<(d3d9AbiOk?"OK":"FALLO")<<"\nDespachador COM x86 IUnknown: "<<(d3d9ComDispatchOk?"OK":"FALLO")<<" ("<<g_com_test_diagnostic<<")\nTabla de exportaciones PE32 y forwarders: "<<(exportTableOk?"OK":"FALLO")<<"\nEntorno PEB/TEB y parámetros de proceso: "<<(processEnvironmentOk?"OK":"FALLO")<<"\nRecorrido PEB InMemoryOrder (EXE + ntdll + kernel32 + d3dx9_27): "<<(pebModuleListOk?"OK":"FALLO")<<"\\nSegmento FS:[0x30]/FS:[0x18] con TEB huésped: "<<(fsSegmentOk?"OK":"FALLO")<<"\nCargador DLL PE32 · rollback: "<<(moduleLoaderRollbackOk?"OK":"FALLO")<<" · imports por nombre/ordinal: "<<(moduleLoaderImportsOk?"OK":"FALLO")<<" · forwarders/ciclos/reubicación/rollback anidado: "<<(moduleLoaderDeepOk?"OK":"FALLO")<<"\nAviso: JIT limitado a bloques de prueba; no ejecuta Windows ni Oblivion.";return env->NewStringUTF(o.str().c_str());}catch(const std::exception&e){return env->NewStringUTF((std::string("Fallo de prueba: ")+e.what()).c_str());}}
+bool logicok=c.r[EBX]==0x179&&!c.zf&&c.halted&&c.r[EAX]==0x12345678&&mv==0x12345678&&sib.r[EBX]==0x12345678&&sv==0x12345678&&branch.r[EAX]==0&&branch.zf&&branch.halted&&flags.r[EAX]==0&&flags.cf&&flags.zf&&flags.halted;bool ok=x87SelfOk&&tlsSelfOk&&d3d9FormatOk&&d3d9DrawBridgeOk&&d3d9IndexedDrawOk&&d3d9TransformOk&&d3d9BufferOk&&d3d9PrimitiveDrawOk&&d3d9AbiOk&&d3d9ComDispatchOk&&exportTableOk&&processEnvironmentOk&&pebModuleListOk&&fsSegmentOk&&moduleLoaderRollbackOk&&moduleLoaderImportsOk&&moduleLoaderDeepOk&&utf16UnicodeOk&&wideEnvironmentOk&&diskSpaceApiOk&&pushaok&&bytearithok&&bytecarryok&&adcsbbok&&leaok&&divok&&idivok&&divzerook&&mulok&&imulok&&ext2ok&&c.r[EBX]==0x179&&!c.zf&&c.halted&&c.r[EAX]==0x12345678&&mv==0x12345678&&sib.r[EBX]==0x12345678&&sv==0x12345678&&branch.r[EAX]==0&&branch.zf&&branch.halted&&flags.r[EAX]==0&&flags.cf&&flags.zf&&flags.halted&&peok&&mapok&&badpe&&entryok&&peexecok&&vaok&&relocok&&importok&&apiok&&apiStateOk&&exitApiOk&&virtualMemOk&&fileApiOk&&fileExtraApiOk&&findApiOk&&heapApiOk&&processApiOk&&moduleApiOk&&fileMetaApiOk&&pathApiOk&&windowsPathOk&&guestmemok&&guestguardok&&guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok&&byteok&&stackok&&stackguard&&stackpopguard&&extraok&&shiftok&&stringok&&extraopsok&&cpuidok&&imulImmediateOk&&f7UnaryOk&&winApiOk&&user32ApiOk&&user32DynamicOk&&dynamicApiOk&&dynamicCatalogOk&&crtApiOk&&winmmApiOk&&arm64TranslateOk&&(!arm64JitRequired||arm64JitOk);std::ostringstream o;o<<"Intérprete x87 (aritmética extendida/FILD/FIST/FISTP/FISTTP/control): "<<(x87SelfOk?"OK":"FALLO")<<"\\n";o<<"Comparaciones x87 (FCOM/FCOMP/FCOMPP/FICOM): "<<(x87CompareOk?"OK":"FALLO")<<"\\n";o<<"WinMM / reloj del sistema (timeGetTime, caps, SYSTEMTIME): "<<(winmmApiOk?"OK":"FALLO")<<"\\n";o<<(ok?"PRUEBAS x86-32 v8.1: CORRECTAS\n":"PRUEBAS x86-32 v8.1: FALLO\n")<<"Memoria base+índice*escala (SIB): "<<(sib.r[EBX]==0x12345678?"OK":"FALLO")<<"\nInmediato sign-extend 8-bit (83): "<<(branch.r[EAX]==0?"OK":"FALLO")<<"\nJZ relativo 32-bit (0F 84): "<<(branch.halted?"OK":"FALLO")<<"\nAND / OR / XOR / CMP: "<<(logicok?"OK":"FALLO")<<"\n"<<std::dec<<"Lector PE32: "<<(peok?"cabeceras y sección .text OK":"FALLO")<<"\nResolución del punto de entrada PE32: "<<(entryok?"RVA 0x1000 y bytes OK":"FALLO")<<"\nReubicación PE32 HIGHLOW: "<<(relocok?"OK":"FALLO")<<"\nTabla de importaciones PE32: "<<(importok?"KERNEL32!GetTickCount OK":"FALLO")<<"\nEnlace IAT y llamada Kernel32: "<<(apiok?"GetTickCount OK":"FALLO")<<"\nMSVCRT cdecl (memcpy/memset/memcmp/strlen/malloc/free): "<<(crtApiOk?"OK":"FALLO")<<"\nGetEnvironmentVariableW / SetEnvironmentVariableW (UTF-16 Unicode): "<<(wideEnvironmentOk?"OK":"FALLO")<<"\nGetDiskFreeSpaceExW (8 combinaciones opcionales): "<<(diskSpaceApiOk?"OK":"FALLO")<<"\nGetLastError / SetLastError: "<<(apiStateOk?"OK":"FALLO")<<"\nExitProcess: "<<(exitApiOk?"OK":"FALLO")<<"\nVirtualAlloc / VirtualFree: "<<(virtualMemOk?"OK":"FALLO")<<"\nCreateFileA / ReadFile / WriteFile / CloseHandle / SetFilePointer / GetFileSize / DeleteFileA (VFS aislado): "<<(fileApiOk?"OK":"FALLO")<<"\nGetFileAttributesA / SetEndOfFile / FlushFileBuffers: "<<(fileExtraApiOk?"OK":"FALLO")<<"\nFindFirstFileA / FindNextFileA / FindClose (*, ?, rutas absolutas): "<<(findApiOk?"OK":"FALLO")<<"\nHeap APIs GetProcessHeap / HeapAlloc / HeapSize / HeapFree: "<<(heapApiOk?"OK":"FALLO")<<"\nDirectorios y entorno Kernel32: "<<(processApiOk?"OK":"FALLO")<<"\nLínea de comandos y módulos Kernel32: "<<(moduleApiOk?"OK":"FALLO")<<"\nMetadatos y rutas de archivos Kernel32: "<<(fileMetaApiOk?"OK":"FALLO")<<"\nNormalización de rutas y bloqueo traversal: "<<(pathApiOk?"OK":"FALLO")<<"\nRechazo de memoria no mapeada / desbordamiento: "<<(guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok?"OK":"FALLO")<<"\nRechazo de archivo inválido: "<<(badpe?"OK":"FALLO")<<"\nInstrucciones: "<<(n+sn+bn)<<"\nMOVZX / MOVSX / SETcc / CMOVcc: "<<(ext2ok?"OK":"FALLO")<<"\nEjecución PE32 en memoria virtual huésped: "<<(peexecok?"OK":"FALLO")<<"\nPUSHAD / POPAD: "<<(pushaok?"OK":"FALLO")<<"\nAritmética byte / registros altos: "<<(bytearithok?"OK":"FALLO")<<"\nADC / SBB byte: "<<(bytecarryok?"OK":"FALLO")<<"\nADC / SBB con acarreo y préstamo: "<<(adcsbbok?"OK":"FALLO")<<"\nCadenas x86 MOVS / STOS / REP / DF: "<<(stringok?"OK":"FALLO")<<"\nXADD / CMPXCHG / BSF / BSWAP: "<<(extraopsok?"OK":"FALLO")<<"\nCPUID huésped: "<<(cpuidok?"OK":"FALLO")<<"\nIMUL inmediato 6B / 69: "<<(imulImmediateOk?"OK":"FALLO")<<"\nTEST / NOT / NEG grupo F7: "<<(f7UnaryOk?"OK":"FALLO")<<"\nAPIs Windows reloj / sistema / procesos: "<<(winApiOk?"OK":"FALLO")<<"\nUSER32 consultas de ventana/entrada virtual: "<<(user32ApiOk&&user32DynamicOk?"OK":"FALLO")<<"\nLoadLibraryA / GetProcAddress / llamada dinámica: "<<(dynamicApiOk?"OK":"FALLO")<<"\nCatálogo ampliado de APIs dinámicas Windows: "<<(dynamicCatalogOk?"OK":"FALLO")<<"\nTraductor x86-32 a AArch64 (MOV/ALU/CMP/TEST/JZ/JNZ/INC/DEC): "<<(arm64TranslateOk?"OK":"FALLO")<<"\nTraductor detalle self_test: "<<(armSelfOk?"OK":"FALLO")<<"\nTraductor detalle extended_test: "<<(armExtendedOk?"OK":"FALLO")<<"\nTraductor detalle register_ops_test: "<<(armRegisterOk?"OK":"FALLO")<<"\nTraductor detalle immediate_test: "<<(armImmediateOk?"OK":"FALLO")<<"\nTraductor detalle branch_test: "<<(armBranchOk?"OK":"FALLO")<<"\nTraductor rechazo opcode no soportado: "<<(armRejectOk?"OK":"FALLO")<<"\nTraductor bloque de muestra: "<<(armSampleOk?"OK":"FALLO")<<"\nEjecución JIT nativa AArch64 (aritmética y saltos condicionales): "<<(arm64JitRequired?(arm64JitOk?"OK":"FALLO"):"NO EJECUTADO (ABI no ARM64)")<<"\nDiagnóstico adicional LEA: "<<(leaok?"OK":"FALLO")<<"\nDIV: "<<(divok?"OK":"FALLO")<<"\nIDIV: "<<(idivok?"OK":"FALLO")<<"\nDIV por cero: "<<(divzerook?"OK":"FALLO")<<"\nMUL: "<<(mulok?"OK":"FALLO")<<"\nIMUL: "<<(imulok?"OK":"FALLO")<<"\nOperaciones extendidas: "<<(ext2ok?"OK":"FALLO")<<"\nDesplazamientos: "<<(shiftok?"OK":"FALLO")<<"\nCadenas: "<<(stringok?"OK":"FALLO")<<"\nOperaciones extra: "<<(extraopsok?"OK":"FALLO")<<"\nCPUID: "<<(cpuidok?"OK":"FALLO")<<"\nPrueba rutas Windows: "<<(windowsPathOk?"OK":"FALLO")<<"\nProtección memoria huésped: "<<(guestmemok&&guestguardok&&guestunmappedok&&guestoverflowok&&guestreadboundaryok&&guestwriteboundaryok?"OK":"FALLO")<<"\nTLS PE32 (directorio, plantilla, índice y callbacks): "<<(tlsSelfOk?"OK":"FALLO")<< "\nTraducción inicial de formatos D3D9 a Vulkan: "<<(d3d9FormatOk?"OK":"FALLO")<<"\nPuente DrawPrimitiveUP · triángulos XYZ|DIFFUSE: "<<(d3d9DrawBridgeOk?"OK":"FALLO")<<"\nTransformaciones D3D9 WVP (identidad, traslación y eje Y): "<<(d3d9TransformOk?"OK":"FALLO")<<"\nBuffers D3D9 (bloqueo, lectura/escritura, vértices e índices): "<<(d3d9BufferOk?"OK":"FALLO")<<"\\nDibujo con buffers y topologías triángulo list/strip/fan: "<<(d3d9PrimitiveDrawOk?"OK":"FALLO")<<"\\nContrato ABI COM x86 IDirect3D9 (17 slots y layout huésped): "<<(d3d9AbiOk?"OK":"FALLO")<<"\nDespachador COM x86 IUnknown: "<<(d3d9ComDispatchOk?"OK":"FALLO")<<" ("<<g_com_test_diagnostic<<")\nTabla de exportaciones PE32 y forwarders: "<<(exportTableOk?"OK":"FALLO")<<"\nEntorno PEB/TEB y parámetros de proceso: "<<(processEnvironmentOk?"OK":"FALLO")<<"\nRecorrido PEB InMemoryOrder (EXE + ntdll + kernel32 + d3dx9_27): "<<(pebModuleListOk?"OK":"FALLO")<<"\\nSegmento FS:[0x30]/FS:[0x18] con TEB huésped: "<<(fsSegmentOk?"OK":"FALLO")<<"\nCargador DLL PE32 · rollback: "<<(moduleLoaderRollbackOk?"OK":"FALLO")<<" · imports por nombre/ordinal: "<<(moduleLoaderImportsOk?"OK":"FALLO")<<" · forwarders/ciclos/reubicación/rollback anidado: "<<(moduleLoaderDeepOk?"OK":"FALLO")<<"\nAviso: JIT limitado a bloques de prueba; no ejecuta Windows ni Oblivion.";return env->NewStringUTF(o.str().c_str());}catch(const std::exception&e){return env->NewStringUTF((std::string("Fallo de prueba: ")+e.what()).c_str());}}
 
 
 static std::string query_vulkan_backend() {

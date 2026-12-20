@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <mutex>
 #include <cmath>
+#include <cstring>
+#include <algorithm>
 #include <vector>
 namespace d3d9vk {
 struct Vertex { float x, y, z; uint32_t rgba; };
@@ -79,6 +81,98 @@ inline bool expand_indexed_triangle_list(
     expanded.swap(result);
     return true;
 }
+
+struct BufferResource {
+    std::vector<uint8_t> bytes;
+    bool locked = false;
+    uint32_t lock_offset = 0, lock_size = 0;
+    bool initialize(uint32_t size) {
+        if (!size || size > 16u * 1024u * 1024u) return false;
+        try { bytes.assign(size, 0u); } catch (...) { return false; }
+        locked = false; lock_offset = lock_size = 0; return true;
+    }
+    bool lock(uint32_t offset, uint32_t size, uint32_t& resolved_size) {
+        if (locked || offset > bytes.size()) return false;
+        const uint32_t remaining = static_cast<uint32_t>(bytes.size() - offset);
+        const uint32_t actual = size == 0u ? remaining : size;
+        if (!actual || actual > remaining) return false;
+        locked = true; lock_offset = offset; lock_size = actual;
+        resolved_size = actual; return true;
+    }
+    bool unlock() {
+        if (!locked) return false;
+        locked = false; lock_offset = lock_size = 0; return true;
+    }
+    bool write(uint32_t offset, const uint8_t* source, uint32_t size) {
+        if ((!source && size) || offset > bytes.size() ||
+            uint64_t(offset) + size > bytes.size()) return false;
+        if (size) std::copy(source, source + size, bytes.begin() + offset);
+        return true;
+    }
+    bool read(uint32_t offset, uint8_t* destination, uint32_t size) const {
+        if ((!destination && size) || offset > bytes.size() ||
+            uint64_t(offset) + size > bytes.size()) return false;
+        if (size) std::copy(bytes.begin() + offset, bytes.begin() + offset + size, destination);
+        return true;
+    }
+};
+inline bool decode_xyz_diffuse_vertices(const BufferResource& buffer,
+                                        uint32_t first_vertex, uint32_t vertex_count,
+                                        uint32_t stride, std::vector<Vertex>& output) {
+    if (buffer.locked || !vertex_count || vertex_count > kMaxVertices ||
+        stride < 16u || stride > 256u) return false;
+    const uint64_t start = uint64_t(first_vertex) * stride;
+    const uint64_t end = start + uint64_t(vertex_count - 1u) * stride + 16u;
+    if (end > buffer.bytes.size()) return false;
+    std::vector<Vertex> decoded; decoded.reserve(vertex_count);
+    for (uint32_t i = 0; i < vertex_count; ++i) {
+        const uint8_t* p = buffer.bytes.data() + size_t(start + uint64_t(i) * stride);
+        uint32_t xb, yb, zb, color;
+        std::memcpy(&xb,p,4u); std::memcpy(&yb,p+4u,4u);
+        std::memcpy(&zb,p+8u,4u); std::memcpy(&color,p+12u,4u);
+        Vertex v{}; std::memcpy(&v.x,&xb,4u); std::memcpy(&v.y,&yb,4u);
+        std::memcpy(&v.z,&zb,4u);
+        if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z)) return false;
+        v.rgba=((color>>16u)&0xFFu)|(color&0x0000FF00u)|
+               ((color&0xFFu)<<16u)|(color&0xFF000000u);
+        decoded.push_back(v);
+    }
+    output.swap(decoded); return true;
+}
+inline bool decode_buffer_indices(const BufferResource& buffer, uint32_t start_index,
+                                  uint32_t index_count, uint32_t index_width,
+                                  std::vector<uint32_t>& output) {
+    if (buffer.locked || !index_count || index_count > kMaxVertices ||
+        (index_width != 2u && index_width != 4u) ||
+        (uint64_t(start_index) + index_count) * index_width > buffer.bytes.size()) return false;
+    std::vector<uint32_t> decoded; decoded.reserve(index_count);
+    const uint64_t base=uint64_t(start_index)*index_width;
+    for(uint32_t i=0;i<index_count;++i) {
+        const uint8_t* p=buffer.bytes.data()+size_t(base+uint64_t(i)*index_width);
+        uint32_t v=uint32_t(p[0])|(uint32_t(p[1])<<8u);
+        if(index_width==4u) v|=(uint32_t(p[2])<<16u)|(uint32_t(p[3])<<24u);
+        decoded.push_back(v);
+    }
+    output.swap(decoded); return true;
+}
+inline bool self_test_buffer_resources() {
+    BufferResource vb; if(!vb.initialize(48u)) return false;
+    const uint32_t words[4]={0x3F800000u,0u,0u,0xFFFF0000u};
+    uint8_t raw[16]; std::memcpy(raw,words,sizeof(raw)); uint32_t locked_size=0;
+    if(!vb.lock(0u,16u,locked_size)||locked_size!=16u||vb.lock(0u,16u,locked_size)||
+       !vb.write(0u,raw,16u)||!vb.unlock()) return false;
+    std::vector<Vertex> vertices;
+    if(!decode_xyz_diffuse_vertices(vb,0u,1u,16u,vertices)||vertices.size()!=1u||
+       vertices[0].x!=1.0f||vertices[0].rgba!=0xFF0000FFu) return false;
+    BufferResource ib; if(!ib.initialize(6u)) return false;
+    const uint8_t raw_indices[6]={2u,0u,1u,0u,2u,0u};
+    if(!ib.write(0u,raw_indices,6u)) return false;
+    std::vector<uint32_t> indices;
+    return decode_buffer_indices(ib,0u,3u,2u,indices)&&indices.size()==3u&&
+           indices[0]==2u&&indices[1]==0u&&indices[2]==1u&&
+           !decode_buffer_indices(ib,0u,4u,2u,indices)&&!vb.lock(48u,1u,locked_size);
+}
+
 inline bool self_test_transform_vertices() {
     std::vector<Vertex> vertices(1u);
     vertices[0] = Vertex{0.25f, 0.5f, 0.75f, 0xFFFFFFFFu};

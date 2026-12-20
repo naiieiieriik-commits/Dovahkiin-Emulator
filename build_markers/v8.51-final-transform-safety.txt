@@ -1,0 +1,1 @@
+Final v8.51 source includes transform address bounds and safe GetTransform/GetRenderState map lookup.

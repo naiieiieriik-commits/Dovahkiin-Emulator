@@ -34,7 +34,7 @@ static std::atomic<uint8_t> g_virtual_keys[256]{};
 static std::atomic<int32_t> g_virtual_mouse_x{0};
 static std::atomic<int32_t> g_virtual_mouse_y{0};
 
-struct Cpu { JNIEnv* jni_env=nullptr; jobject activity=nullptr; uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false,df=false, halted=false,exit_requested=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; std::vector<d3d9abi::GuestComMethodBinding> com_method_bindings; uint32_t next_com_thunk=0x7FFD0000u; pe32::ModuleLoader* module_loader=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,virtual_time_ms=0,qpc_reads=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_set<std::string> virtual_directories; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,GuestSyncObject> sync_handles; std::unordered_map<uint32_t,GuestFindHandle> find_handles; std::unordered_map<uint32_t,std::string> registry_handles; std::unordered_set<uint32_t> token_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<uint32_t,uint32_t> d3d9_device_fvf; std::unordered_map<std::string,uint32_t> loaded_modules; std::unordered_map<uint32_t,uint32_t> module_refcounts; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game",dll_directory; uint32_t search_path_mode=1u,dep_policy_flags=0u,next_redirection_cookie=0xD0A70002u; std::vector<uint32_t> wow64_redirection_cookies; uint32_t module_base=0x400000u; uint32_t process_command_line_a=0,process_command_line_w=0,process_environment_a=0,process_environment_w=0; bool process_data_ready=false; double x87[8]{}; uint8_t x87_top=0; uint16_t x87_control=0x037Fu,x87_status=0; uint32_t fs_base=0,gs_base=0,segment_override=0; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
+struct Cpu { JNIEnv* jni_env=nullptr; jobject activity=nullptr; uint32_t r[8]{}; uint32_t eip=0; bool zf=false,cf=false,sf=false,of=false,pf=false,df=false, halted=false,exit_requested=false; std::vector<uint8_t> mem=std::vector<uint8_t>(MEM_SIZE,0); pe32::GuestAddressSpace* guest=nullptr; uint32_t stack_low=0,stack_high=STACK_TOP; std::vector<pe32::ApiBinding>* api_bindings=nullptr; std::vector<d3d9abi::GuestComMethodBinding> com_method_bindings; uint32_t next_com_thunk=0x7FFD0000u; pe32::ModuleLoader* module_loader=nullptr; uint32_t last_error=0,exit_code=0,tick_counter=0,virtual_time_ms=0,qpc_reads=0,next_alloc=0x50000000u,next_handle=0x100u; std::unordered_map<std::string,std::vector<uint8_t>> virtual_files; std::unordered_set<std::string> virtual_directories; std::unordered_map<uint32_t,GuestFileHandle> file_handles; std::unordered_map<uint32_t,GuestSyncObject> sync_handles; std::unordered_map<uint32_t,GuestFindHandle> find_handles; std::unordered_map<uint32_t,std::string> registry_handles; std::unordered_set<uint32_t> token_handles; std::unordered_map<uint32_t,uint32_t> heap_blocks; std::unordered_map<uint32_t,uint32_t> d3d9_device_fvf; std::unordered_map<uint32_t,std::unordered_map<uint32_t,uint32_t>> d3d9_render_states; std::unordered_map<uint32_t,std::unordered_map<uint32_t,d3d9vk::Matrix4>> d3d9_transforms; std::unordered_map<std::string,uint32_t> loaded_modules; std::unordered_map<uint32_t,uint32_t> module_refcounts; std::unordered_map<std::string,std::string> environment{{"path","C:\\Game"},{"temp","C:\\Temp"}}; std::string current_directory="C:\\Game",dll_directory; uint32_t search_path_mode=1u,dep_policy_flags=0u,next_redirection_cookie=0xD0A70002u; std::vector<uint32_t> wow64_redirection_cookies; uint32_t module_base=0x400000u; uint32_t process_command_line_a=0,process_command_line_w=0,process_environment_a=0,process_environment_w=0; bool process_data_ready=false; double x87[8]{}; uint8_t x87_top=0; uint16_t x87_control=0x037Fu,x87_status=0; uint32_t fs_base=0,gs_base=0,segment_override=0; std::string module_path="C:\\Game\\game.exe",command_line="\"C:\\Game\\game.exe\""; };
 static uint32_t read_cpu32(Cpu& c,uint32_t a);
 static void write_cpu32(Cpu& c,uint32_t a,uint32_t v);
 static double x87_st(const Cpu& c,unsigned i){return c.x87[(c.x87_top+i)&7u];}
@@ -1695,6 +1695,9 @@ static bool dispatch_com_method(Cpu& c) {
             register_guest_com_interface(c, device, vtable, thunk,
                                          d3d9abi::GuestComInterface::Direct3DDevice9);
             c.d3d9_device_fvf[device] = 0u;
+            c.d3d9_transforms[device][2u] = d3d9vk::identity_matrix();
+            c.d3d9_transforms[device][3u] = d3d9vk::identity_matrix();
+            c.d3d9_transforms[device][256u] = d3d9vk::identity_matrix();
             write_cpu32(c, output, device);
             c.r[EAX] = 0u; // D3D_OK
             c.r[ESP] += 28u;
@@ -1717,6 +1720,88 @@ static bool dispatch_com_method(Cpu& c) {
         if (slot == 41u || slot == 42u) { // BeginScene / EndScene
             c.r[EAX] = d3d9vk::is_presenter_ready() ? 0u : 0x88760868u;
             c.r[ESP] += 4u; return true;
+        }
+        if (slot == 44u) { // SetTransform: WORLD, VIEW, PROJECTION
+            if (c.r[ESP] > c.stack_high - 12u)
+                throw std::runtime_error("D3D9 SetTransform: argumentos fuera de pila");
+            const uint32_t state = read_cpu32(c, c.r[ESP] + 4u);
+            const uint32_t address = read_cpu32(c, c.r[ESP] + 8u);
+            if ((state != 2u && state != 3u && state != 256u) || !address) {
+                c.r[EAX] = 0x8876086Cu;
+            } else {
+                d3d9vk::Matrix4 matrix{};
+                for (uint32_t n = 0; n < 16u; ++n) {
+                    const uint32_t bits = c.guest->read32(address + n * 4u);
+                    std::memcpy(&matrix.m[n], &bits, sizeof(float));
+                    if (!std::isfinite(matrix.m[n]))
+                        throw std::runtime_error("D3D9 SetTransform: matriz no finita");
+                }
+                c.d3d9_transforms[this_pointer][state] = matrix;
+                c.r[EAX] = 0u;
+            }
+            c.r[ESP] += 12u;
+            return true;
+        }
+        if (slot == 45u) { // GetTransform
+            if (c.r[ESP] > c.stack_high - 12u)
+                throw std::runtime_error("D3D9 GetTransform: argumentos fuera de pila");
+            const uint32_t state = read_cpu32(c, c.r[ESP] + 4u);
+            const uint32_t address = read_cpu32(c, c.r[ESP] + 8u);
+            auto device = c.d3d9_transforms.find(this_pointer);
+            auto matrix = device == c.d3d9_transforms.end() ?
+                std::unordered_map<uint32_t,d3d9vk::Matrix4>::const_iterator{} :
+                device->second.find(state);
+            if (!address || (state != 2u && state != 3u && state != 256u) ||
+                device == c.d3d9_transforms.end() || matrix == device->second.end()) {
+                c.r[EAX] = 0x8876086Cu;
+            } else {
+                for (uint32_t n = 0; n < 16u; ++n) {
+                    uint32_t bits;
+                    std::memcpy(&bits, &matrix->second.m[n], sizeof(float));
+                    write_cpu32(c, address + n * 4u, bits);
+                }
+                c.r[EAX] = 0u;
+            }
+            c.r[ESP] += 12u;
+            return true;
+        }
+        if (slot == 57u) { // SetRenderState: supported fixed-function state subset
+            if (c.r[ESP] > c.stack_high - 12u)
+                throw std::runtime_error("D3D9 SetRenderState: argumentos fuera de pila");
+            const uint32_t state = read_cpu32(c, c.r[ESP] + 4u);
+            const uint32_t value = read_cpu32(c, c.r[ESP] + 8u);
+            const bool supported = state == 7u || state == 14u || state == 19u ||
+                state == 20u || state == 22u || state == 27u || state == 28u ||
+                state == 137u || state == 139u || state == 141u;
+            if (!supported || (state == 7u && value > 1u) ||
+                (state == 14u && value > 1u) || (state == 27u && value > 1u) ||
+                (state == 28u && value > 1u) || (state == 22u && value > 3u)) {
+                c.r[EAX] = 0x8876086Cu;
+            } else {
+                c.d3d9_render_states[this_pointer][state] = value;
+                c.r[EAX] = 0u;
+            }
+            c.r[ESP] += 12u;
+            return true;
+        }
+        if (slot == 58u) { // GetRenderState
+            if (c.r[ESP] > c.stack_high - 12u)
+                throw std::runtime_error("D3D9 GetRenderState: argumentos fuera de pila");
+            const uint32_t state = read_cpu32(c, c.r[ESP] + 4u);
+            const uint32_t output = read_cpu32(c, c.r[ESP] + 8u);
+            auto device = c.d3d9_render_states.find(this_pointer);
+            auto value = device == c.d3d9_render_states.end() ?
+                std::unordered_map<uint32_t,uint32_t>::const_iterator{} :
+                device->second.find(state);
+            if (!output || device == c.d3d9_render_states.end() ||
+                value == device->second.end()) {
+                c.r[EAX] = 0x8876086Cu;
+            } else {
+                write_cpu32(c, output, value->second);
+                c.r[EAX] = 0u;
+            }
+            c.r[ESP] += 12u;
+            return true;
         }
         if (slot == 89u) { // SetFVF: first supported declaration is XYZ | DIFFUSE (0x42).
             if (c.r[ESP] > c.stack_high - 8u)

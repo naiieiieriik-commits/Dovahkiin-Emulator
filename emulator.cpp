@@ -2377,6 +2377,65 @@ static bool guest_com_dispatch_self_test() {
             d3d9vk::set_presenter_ready(false);
             g_com_test_diagnostic = "Clear: rechazo depth"; return false;
         }
+        // Exercise the device viewport ABI end-to-end: SetViewport must
+        // preserve all six D3DVIEWPORT9 fields and GetViewport must return
+        // the exact guest-visible values. Invalid dimensions must be rejected.
+        auto viewport_binding = std::find_if(cpu.com_method_bindings.begin(),
+            cpu.com_method_bindings.end(), [](const d3d9abi::GuestComMethodBinding& b) {
+                return b.interface_id == d3d9abi::GuestComInterface::Direct3DDevice9 &&
+                       b.slot == 47u;
+            });
+        auto get_viewport_binding = std::find_if(cpu.com_method_bindings.begin(),
+            cpu.com_method_bindings.end(), [](const d3d9abi::GuestComMethodBinding& b) {
+                return b.interface_id == d3d9abi::GuestComInterface::Direct3DDevice9 &&
+                       b.slot == 48u;
+            });
+        if (viewport_binding == cpu.com_method_bindings.end() ||
+            get_viewport_binding == cpu.com_method_bindings.end()) {
+            d3d9vk::set_presenter_ready(false);
+            g_com_test_diagnostic = "SetViewport/GetViewport bindings"; return false;
+        }
+        const uint32_t viewport_address = stack + 0xE0u;
+        memory.write32(viewport_address + 0u, 10u);
+        memory.write32(viewport_address + 4u, 20u);
+        memory.write32(viewport_address + 8u, 640u);
+        memory.write32(viewport_address + 12u, 480u);
+        uint32_t min_z_bits = 0x3DCCCCCDu; // 0.1f
+        uint32_t max_z_bits = 0x3F666666u; // 0.9f
+        memory.write32(viewport_address + 16u, min_z_bits);
+        memory.write32(viewport_address + 20u, max_z_bits);
+        memory.write32(stack + 0x80u, 0x401021u);
+        memory.write32(stack + 0x84u, device_object);
+        memory.write32(stack + 0x88u, viewport_address);
+        cpu.r[ESP] = stack + 0x80u;
+        cpu.eip = viewport_binding->entry_address;
+        const bool set_viewport_ok = dispatch_com_method(cpu) &&
+            cpu.r[EAX] == 0u && cpu.r[ESP] == stack + 0x8Cu;
+        memory.write32(stack + 0x80u, 0x401021u);
+        memory.write32(stack + 0x84u, device_object);
+        memory.write32(stack + 0x88u, viewport_address);
+        cpu.r[ESP] = stack + 0x80u;
+        cpu.eip = get_viewport_binding->entry_address;
+        const bool get_viewport_ok = dispatch_com_method(cpu) &&
+            cpu.r[EAX] == 0u && memory.read32(viewport_address + 0u) == 10u &&
+            memory.read32(viewport_address + 4u) == 20u &&
+            memory.read32(viewport_address + 8u) == 640u &&
+            memory.read32(viewport_address + 12u) == 480u &&
+            memory.read32(viewport_address + 16u) == min_z_bits &&
+            memory.read32(viewport_address + 20u) == max_z_bits;
+        memory.write32(viewport_address + 8u, 0u); // zero width is invalid
+        memory.write32(stack + 0x80u, 0x401021u);
+        memory.write32(stack + 0x84u, device_object);
+        memory.write32(stack + 0x88u, viewport_address);
+        cpu.r[ESP] = stack + 0x80u;
+        cpu.eip = viewport_binding->entry_address;
+        const bool rejects_invalid_viewport = dispatch_com_method(cpu) &&
+            cpu.r[EAX] == 0x8876086Cu;
+        if (!set_viewport_ok || !get_viewport_ok || !rejects_invalid_viewport) {
+            d3d9vk::set_presenter_ready(false);
+            g_com_test_diagnostic = "SetViewport/GetViewport round trip"; return false;
+        }
+
         memory.write32(stack + 0xC0u, 0x401022u);
         memory.write32(stack + 0xC4u, device_object);
         memory.write32(stack + 0xC8u, 0u); // rect count

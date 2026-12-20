@@ -1810,7 +1810,7 @@ static bool dispatch_com_method(Cpu& c) {
             }
             std::vector<uint32_t> indices;
             indices.reserve(size_t(index_count64));
-            std::vector<d3d9vk::Vertex> source_vertices(size_t(vertex_end));
+            std::vector<d3d9vk::Vertex> source_vertices(static_cast<std::size_t>(vertex_end), d3d9vk::Vertex{});
             std::vector<uint8_t> loaded(size_t(vertex_end), 0u);
             for (uint32_t i = 0; i < uint32_t(index_count64); ++i) {
                 const uint64_t index_address = uint64_t(indices_address) + uint64_t(i) * index_width;

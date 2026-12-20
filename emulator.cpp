@@ -1743,7 +1743,7 @@ static bool dispatch_com_method(Cpu& c) {
             if(!length||length>16u*1024u*1024u||pool>2u||(vertex?d3d9vk::fvf_vertex_size(format)==0u:(format!=101u&&format!=102u))){c.r[EAX]=0x8876086Cu;c.r[ESP]+=28u;return true;}
             if(uint64_t(c.next_com_thunk)+14u*d3d9abi::kGuestComMethodStride+0x100u>0x7FFE0000u)throw std::runtime_error("D3D9 CreateBuffer: espacio de thunks agotado");
             const uint32_t object=allocate_guest_com_block(c,8u),vtable=allocate_guest_com_block(c,56u),thunk=c.next_com_thunk;
-            c.next_com_thunk+=14u*d3d9abi::kGuestComMethodStride+0x100u;
+            c.next_com_thunk+=15u*d3d9abi::kGuestComMethodStride+0x100u;
             const auto iid=vertex?d3d9abi::GuestComInterface::Direct3DVertexBuffer9:d3d9abi::GuestComInterface::Direct3DIndexBuffer9;
             register_guest_com_interface(c,object,vtable,thunk,iid);
             GuestD3D9Buffer resource;resource.bytes.resize(length);resource.format=format;resource.index_buffer=!vertex;resource.usage=usage;resource.pool=pool;
@@ -1850,7 +1850,7 @@ static bool dispatch_com_method(Cpu& c) {
             if(c.r[ESP]>c.stack_high-20u)throw std::runtime_error("D3D9 SetStreamSource: pila inválida");
             const uint32_t stream=read_cpu32(c,c.r[ESP]+4u),buffer=read_cpu32(c,c.r[ESP]+8u),offset=read_cpu32(c,c.r[ESP]+12u),stride=read_cpu32(c,c.r[ESP]+16u);
             auto it=c.d3d9_buffers.find(buffer);
-            if(stream||it==c.d3d9_buffers.end()||it->second.index_buffer||stride<d3d9vk::fvf_vertex_size(it->second.format)||stride>256u||offset>it->second.bytes.size())c.r[EAX]=0x8876086Cu;
+            if(stream||it==c.d3d9_buffers.end()||it->second.index_buffer||stride<d3d9vk::fvf_vertex_size(c.d3d9_device_fvf[this_pointer])||stride>256u||offset>it->second.bytes.size())c.r[EAX]=0x8876086Cu;
             else{c.d3d9_stream_buffer[this_pointer]=buffer;c.d3d9_stream_offset[this_pointer]=offset;c.d3d9_stream_stride[this_pointer]=stride;c.r[EAX]=0u;}
             c.r[ESP]+=20u;return true;
         }
@@ -1875,21 +1875,19 @@ static bool dispatch_com_method(Cpu& c) {
             const uint32_t offset=c.d3d9_stream_offset[this_pointer];
             const uint32_t stride=c.d3d9_stream_stride[this_pointer];
             auto it=c.d3d9_buffers.find(buffer);
-            const uint32_t fvf=c.d3d9_device_fvf[this_pointer]?c.d3d9_device_fvf[this_pointer]:
-                (it==c.d3d9_buffers.end()?0u:it->second.format);
             const uint64_t vertex_count64=primitive_type==4u?uint64_t(primitive_count)*3u:
                 (primitive_type==5u||primitive_type==6u)?uint64_t(primitive_count)+2u:0u;
-            if(d3d9vk::fvf_vertex_size(fvf)==0u||it==c.d3d9_buffers.end()||
+            if(d3d9vk::fvf_vertex_size(c.d3d9_device_fvf[this_pointer])==0u||it==c.d3d9_buffers.end()||
                it->second.index_buffer||it->second.locked||!primitive_count||
                primitive_count>d3d9vk::kMaxVertices/3u||vertex_count64>d3d9vk::kMaxVertices||
-               stride<d3d9vk::fvf_vertex_size(fvf)||stride>256u||uint64_t(offset)+uint64_t(start_vertex)*stride>=it->second.bytes.size()){
+               stride<16u||stride>256u||uint64_t(offset)+uint64_t(start_vertex)*stride>=it->second.bytes.size()){
                 c.r[EAX]=0x8876086Cu;c.r[ESP]+=16u;return true;
             }
             if(!d3d9vk::is_presenter_ready()){c.r[EAX]=0x88760868u;c.r[ESP]+=16u;return true;}
             d3d9vk::BufferResource source;
             source.bytes.assign(it->second.bytes.begin()+offset,it->second.bytes.end());
             std::vector<d3d9vk::Vertex> decoded,triangles;
-            if(!d3d9vk::decode_fvf_vertices(source,start_vertex,uint32_t(vertex_count64),stride,fvf,decoded)){
+            if(!d3d9vk::decode_fvf_vertices(source,start_vertex,uint32_t(vertex_count64),stride,c.d3d9_device_fvf[this_pointer],decoded)){
                 c.r[EAX]=0x8876086Cu;c.r[ESP]+=16u;return true;
             }
             if(!d3d9vk::expand_primitive_topology(decoded,primitive_type,primitive_count,triangles)){
@@ -1910,15 +1908,13 @@ static bool dispatch_com_method(Cpu& c) {
             const uint32_t vb=c.d3d9_stream_buffer[this_pointer],ib=c.d3d9_index_buffer[this_pointer];
             const uint32_t offset=c.d3d9_stream_offset[this_pointer],stride=c.d3d9_stream_stride[this_pointer];
             auto vi=c.d3d9_buffers.find(vb),ii=c.d3d9_buffers.find(ib);
-            const uint32_t fvf=c.d3d9_device_fvf[this_pointer]?c.d3d9_device_fvf[this_pointer]:
-                (vi==c.d3d9_buffers.end()?0u:vi->second.format);
             const uint64_t index_count64=primitive_type==4u?uint64_t(primitive_count)*3u:
                 (primitive_type==5u||primitive_type==6u)?uint64_t(primitive_count)+2u:0u;
-            if(d3d9vk::fvf_vertex_size(fvf)==0u||vi==c.d3d9_buffers.end()||
+            if(d3d9vk::fvf_vertex_size(c.d3d9_device_fvf[this_pointer])==0u||vi==c.d3d9_buffers.end()||
                ii==c.d3d9_buffers.end()||vi->second.index_buffer||!ii->second.index_buffer||
                vi->second.locked||ii->second.locked||!primitive_count||!num_vertices||
                primitive_count>d3d9vk::kMaxVertices/3u||index_count64>d3d9vk::kMaxVertices||
-               num_vertices>d3d9vk::kMaxVertices||stride<d3d9vk::fvf_vertex_size(fvf)||stride>256u||
+               num_vertices>d3d9vk::kMaxVertices||stride<16u||stride>256u||
                (ii->second.format!=101u&&ii->second.format!=102u)||
                uint64_t(min_vertex)+num_vertices>UINT32_MAX||
                uint64_t(offset)+(uint64_t(min_vertex)+num_vertices)*stride>vi->second.bytes.size()||
@@ -1956,7 +1952,7 @@ static bool dispatch_com_method(Cpu& c) {
             vertex_source.bytes.assign(vi->second.bytes.begin()+size_t(vertex_start),vi->second.bytes.end());
             const uint32_t decoded_count=uint32_t(max_absolute-min_absolute+1);
             std::vector<d3d9vk::Vertex> decoded,triangles;
-            if(!d3d9vk::decode_fvf_vertices(vertex_source,0u,decoded_count,stride,fvf,decoded)){
+            if(!d3d9vk::decode_fvf_vertices(vertex_source,0u,decoded_count,stride,c.d3d9_device_fvf[this_pointer],decoded)){
                 c.r[EAX]=0x8876086Cu;c.r[ESP]+=28u;return true;
             }
             std::vector<d3d9vk::Vertex> indexed_vertices;indexed_vertices.reserve(local_indices.size());

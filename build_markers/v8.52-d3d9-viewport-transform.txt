@@ -1,0 +1,4 @@
+Dovahkiin Emulator v8.52
+D3D9 WVP transforms: D3D9-to-Vulkan viewport Y convention corrected.
+Added self-test for identity and world translation transforms.
+Build target: Android debug APK.

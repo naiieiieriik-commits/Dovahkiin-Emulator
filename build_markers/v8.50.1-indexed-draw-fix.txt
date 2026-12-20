@@ -1,0 +1,2 @@
+v8.50.1: fix C++ vexing parse in indexed triangle vertex vector initialization.
+Source fix commit: f697541c8c8cf5de046511e4a393f3390e08d864

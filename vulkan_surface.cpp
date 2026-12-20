@@ -33,7 +33,9 @@ struct VulkanPresenter {
     VkDeviceMemory vertexMemory=VK_NULL_HANDLE;
     void* mappedVertices=nullptr;
     VkCommandPool commandPool=VK_NULL_HANDLE;
-    std::vector<VkImageView> views;
+    std::vector<VkImageView> views,depthViews;
+    std::vector<VkImage> depthImages;
+    std::vector<VkDeviceMemory> depthMemories;
     std::vector<VkFramebuffer> framebuffers;
     std::vector<VkCommandBuffer> commands;
     VkSemaphore acquired=VK_NULL_HANDLE, rendered=VK_NULL_HANDLE;
@@ -58,6 +60,7 @@ struct VulkanPresenter {
     PFN_vkDestroyRenderPass destroyRenderPass=nullptr;
     PFN_vkDestroyFramebuffer destroyFramebuffer=nullptr;
     PFN_vkDestroyImageView destroyImageView=nullptr;
+    PFN_vkDestroyImage destroyImage=nullptr;
     PFN_vkDestroyCommandPool destroyCommandPool=nullptr;
     PFN_vkDestroySemaphore destroySemaphore=nullptr;
     PFN_vkDestroyFence destroyFence=nullptr;
@@ -80,6 +83,12 @@ struct VulkanPresenter {
         if (device && deviceWaitIdle) deviceWaitIdle(device);
         for (auto f:framebuffers) if (f && destroyFramebuffer) destroyFramebuffer(device,f,nullptr);
         framebuffers.clear();
+        for (auto v:depthViews) if (v && destroyImageView) destroyImageView(device,v,nullptr);
+        depthViews.clear();
+        for (auto image:depthImages) if(image&&destroyImage) destroyImage(device,image,nullptr);
+        depthImages.clear();
+        for (auto memory:depthMemories) if(memory&&freeMemory) freeMemory(device,memory,nullptr);
+        depthMemories.clear();
         for (auto v:views) if (v && destroyImageView) destroyImageView(device,v,nullptr);
         views.clear();
         if (trianglePipeline && destroyPipeline) destroyPipeline(device,trianglePipeline,nullptr);
@@ -140,6 +149,7 @@ struct VulkanPresenter {
         LOAD_FN(destroyRenderPass, PFN_vkDestroyRenderPass, "vkDestroyRenderPass");
         LOAD_FN(destroyFramebuffer, PFN_vkDestroyFramebuffer, "vkDestroyFramebuffer");
         LOAD_FN(destroyImageView, PFN_vkDestroyImageView, "vkDestroyImageView");
+        LOAD_FN(destroyImage, PFN_vkDestroyImage, "vkDestroyImage");
         LOAD_FN(destroyCommandPool, PFN_vkDestroyCommandPool, "vkDestroyCommandPool");
         LOAD_FN(destroySemaphore, PFN_vkDestroySemaphore, "vkDestroySemaphore");
         LOAD_FN(destroyFence, PFN_vkDestroyFence, "vkDestroyFence");
@@ -211,6 +221,11 @@ struct VulkanPresenter {
         auto createSwap=dev<PFN_vkCreateSwapchainKHR>("vkCreateSwapchainKHR");
         auto getImages=dev<PFN_vkGetSwapchainImagesKHR>("vkGetSwapchainImagesKHR");
         auto createView=dev<PFN_vkCreateImageView>("vkCreateImageView");
+        auto createImage=dev<PFN_vkCreateImage>("vkCreateImage");
+        auto getImageReq=dev<PFN_vkGetImageMemoryRequirements>("vkGetImageMemoryRequirements");
+        auto bindImage=dev<PFN_vkBindImageMemory>("vkBindImageMemory");
+        auto allocateMemory=dev<PFN_vkAllocateMemory>("vkAllocateMemory");
+        auto getMemoryProps=inst<PFN_vkGetPhysicalDeviceMemoryProperties>("vkGetPhysicalDeviceMemoryProperties");
         auto createRender=dev<PFN_vkCreateRenderPass>("vkCreateRenderPass");
         auto createFb=dev<PFN_vkCreateFramebuffer>("vkCreateFramebuffer");
         auto createPool=dev<PFN_vkCreateCommandPool>("vkCreateCommandPool");
@@ -232,14 +247,37 @@ struct VulkanPresenter {
         r=createSwap(device,&sw,nullptr,&swapchain);
         if(r!=VK_SUCCESS) { error="No se pudo crear swapchain: "+std::to_string(r); return false; }
         uint32_t imageN=0; getImages(device,swapchain,&imageN,nullptr); std::vector<VkImage> images(imageN); getImages(device,swapchain,&imageN,images.data());
+        if(!createView||!createImage||!getImageReq||!bindImage||!allocateMemory||!getMemoryProps){error="Faltan funciones Vulkan para adjuntos de profundidad";return false;}
         for(auto image:images) { VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO}; vi.image=image; vi.viewType=VK_IMAGE_VIEW_TYPE_2D; vi.format=format; vi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}; VkImageView v; r=createView(device,&vi,nullptr,&v); if(r!=VK_SUCCESS) { error="No se pudo crear image view"; return false; } views.push_back(v); }
-        VkAttachmentDescription att{}; att.format=format; att.samples=VK_SAMPLE_COUNT_1_BIT; att.loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR; att.storeOp=VK_ATTACHMENT_STORE_OP_STORE; att.stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE; att.stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE; att.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED; att.finalLayout=VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-        VkAttachmentReference ref{0,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
-        VkSubpassDescription sub{}; sub.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS; sub.colorAttachmentCount=1; sub.pColorAttachments=&ref;
-        VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO}; rp.attachmentCount=1; rp.pAttachments=&att; rp.subpassCount=1; rp.pSubpasses=&sub;
-        r=createRender(device,&rp,nullptr,&renderPass); if(r!=VK_SUCCESS) { error="No se pudo crear render pass"; return false; }
-        if(!createTriangleResources()) return false;
-        for(auto view:views) { VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO}; fi.renderPass=renderPass; fi.attachmentCount=1; fi.pAttachments=&view; fi.width=extent.width; fi.height=extent.height; fi.layers=1; VkFramebuffer fb; r=createFb(device,&fi,nullptr,&fb); if(r!=VK_SUCCESS) { error="No se pudo crear framebuffer"; return false; } framebuffers.push_back(fb); }
+        auto getFormatProps=inst<PFN_vkGetPhysicalDeviceFormatProperties>("vkGetPhysicalDeviceFormatProperties");
+        if(!getFormatProps){error="No se pueden consultar formatos de profundidad Vulkan";return false;}
+        VkFormat depthFormat=VK_FORMAT_UNDEFINED;
+        const VkFormat depthCandidates[]={VK_FORMAT_D32_SFLOAT,VK_FORMAT_D24_UNORM_S8_UINT,VK_FORMAT_D16_UNORM};
+        for(VkFormat candidate:depthCandidates){VkFormatProperties props{};getFormatProps(physical,candidate,&props);if(props.optimalTilingFeatures&VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT){depthFormat=candidate;break;}}
+        if(depthFormat==VK_FORMAT_UNDEFINED){error="La GPU no ofrece un formato de profundidad compatible";return false;}
+        VkPhysicalDeviceMemoryProperties memoryProperties{};getMemoryProps(physical,&memoryProperties);
+        for(uint32_t n=0;n<imageN;++n){
+            VkImageCreateInfo di{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};di.imageType=VK_IMAGE_TYPE_2D;di.format=depthFormat;di.extent={extent.width,extent.height,1u};di.mipLevels=1;di.arrayLayers=1;di.samples=VK_SAMPLE_COUNT_1_BIT;di.tiling=VK_IMAGE_TILING_OPTIMAL;di.usage=VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;di.sharingMode=VK_SHARING_MODE_EXCLUSIVE;di.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+            VkImage depthImage=VK_NULL_HANDLE;r=createImage(device,&di,nullptr,&depthImage);if(r!=VK_SUCCESS){error="No se pudo crear imagen de profundidad: "+std::to_string(r);return false;}depthImages.push_back(depthImage);
+            VkMemoryRequirements req{};getImageReq(device,depthImage,&req);uint32_t memoryType=UINT32_MAX;
+            for(uint32_t k=0;k<memoryProperties.memoryTypeCount;++k)if((req.memoryTypeBits&(1u<<k))&&(memoryProperties.memoryTypes[k].propertyFlags&VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)){memoryType=k;break;}
+            if(memoryType==UINT32_MAX){for(uint32_t k=0;k<memoryProperties.memoryTypeCount;++k)if(req.memoryTypeBits&(1u<<k)){memoryType=k;break;}}
+            if(memoryType==UINT32_MAX){error="GPU sin memoria compatible para profundidad";return false;}
+            VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};mai.allocationSize=req.size;mai.memoryTypeIndex=memoryType;VkDeviceMemory mem=VK_NULL_HANDLE;r=allocateMemory(device,&mai,nullptr,&mem);if(r!=VK_SUCCESS){error="No se pudo reservar memoria de profundidad";return false;}depthMemories.push_back(mem);
+            r=bindImage(device,depthImage,mem,0);if(r!=VK_SUCCESS){error="No se pudo enlazar memoria de profundidad";return false;}
+            VkImageViewCreateInfo dvi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};dvi.image=depthImage;dvi.viewType=VK_IMAGE_VIEW_TYPE_2D;dvi.format=depthFormat;dvi.subresourceRange={VK_IMAGE_ASPECT_DEPTH_BIT,0,1,0,1};VkImageView dv=VK_NULL_HANDLE;r=createView(device,&dvi,nullptr,&dv);if(r!=VK_SUCCESS){error="No se pudo crear vista de profundidad";return false;}depthViews.push_back(dv);
+        }
+        VkAttachmentDescription attachments[2]{};
+        attachments[0].format=format;attachments[0].samples=VK_SAMPLE_COUNT_1_BIT;attachments[0].loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;attachments[0].storeOp=VK_ATTACHMENT_STORE_OP_STORE;attachments[0].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;attachments[0].stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;attachments[0].initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;attachments[0].finalLayout=VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        attachments[1].format=depthFormat;attachments[1].samples=VK_SAMPLE_COUNT_1_BIT;attachments[1].loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;attachments[1].storeOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;attachments[1].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;attachments[1].stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;attachments[1].initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;attachments[1].finalLayout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        VkAttachmentReference ref{0,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},depthRef{1,VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+        VkSubpassDescription sub{};sub.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;sub.colorAttachmentCount=1;sub.pColorAttachments=&ref;sub.pDepthStencilAttachment=&depthRef;
+        VkSubpassDependency deps[2]{};deps[0].srcSubpass=VK_SUBPASS_EXTERNAL;deps[0].dstSubpass=0;deps[0].srcStageMask=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT|VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;deps[0].dstStageMask=deps[0].srcStageMask;deps[0].dstAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        deps[1].srcSubpass=0;deps[1].dstSubpass=VK_SUBPASS_EXTERNAL;deps[1].srcStageMask=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT|VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;deps[1].dstStageMask=VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;deps[1].srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};rp.attachmentCount=2;rp.pAttachments=attachments;rp.subpassCount=1;rp.pSubpasses=&sub;rp.dependencyCount=2;rp.pDependencies=deps;
+        r=createRender(device,&rp,nullptr,&renderPass);if(r!=VK_SUCCESS){error="No se pudo crear render pass con profundidad";return false;}
+        if(!createTriangleResources())return false;
+        for(size_t n=0;n<views.size();++n){VkImageView fbAttachments[2]={views[n],depthViews[n]};VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};fi.renderPass=renderPass;fi.attachmentCount=2;fi.pAttachments=fbAttachments;fi.width=extent.width;fi.height=extent.height;fi.layers=1;VkFramebuffer fb; r=createFb(device,&fi,nullptr,&fb);if(r!=VK_SUCCESS){error="No se pudo crear framebuffer con profundidad";return false;}framebuffers.push_back(fb);}
         VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO}; pi.queueFamilyIndex=family; pi.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
         r=createPool(device,&pi,nullptr,&commandPool); if(r!=VK_SUCCESS) { error="No se pudo crear command pool"; return false; }
         commands.resize(imageN); VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO}; ai.commandPool=commandPool; ai.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY; ai.commandBufferCount=imageN;
@@ -297,6 +335,8 @@ struct VulkanPresenter {
         rs.frontFace=VK_FRONT_FACE_COUNTER_CLOCKWISE; rs.lineWidth=1.0f;
         VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
         ms.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
+        VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+        ds.depthTestEnable=VK_TRUE;ds.depthWriteEnable=VK_TRUE;ds.depthCompareOp=VK_COMPARE_OP_LESS_OR_EQUAL;ds.depthBoundsTestEnable=VK_FALSE;ds.stencilTestEnable=VK_FALSE;
         VkPipelineColorBlendAttachmentState blend{};
         blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT|VK_COLOR_COMPONENT_A_BIT;
         VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
@@ -306,7 +346,7 @@ struct VulkanPresenter {
         dyn.dynamicStateCount=2; dyn.pDynamicStates=dynamics;
         VkGraphicsPipelineCreateInfo pi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         pi.stageCount=2; pi.pStages=stages; pi.pVertexInputState=&vi; pi.pInputAssemblyState=&ia;
-        pi.pViewportState=&vp; pi.pRasterizationState=&rs; pi.pMultisampleState=&ms;
+        pi.pViewportState=&vp; pi.pRasterizationState=&rs; pi.pMultisampleState=&ms;pi.pDepthStencilState=&ds;
         pi.pColorBlendState=&cb; pi.pDynamicState=&dyn; pi.layout=triangleLayout; pi.renderPass=renderPass; pi.subpass=0;
         pi.basePipelineIndex=-1;
         r=createPipelines(device,VK_NULL_HANDLE,1,&pi,nullptr,&trianglePipeline);
@@ -351,9 +391,10 @@ struct VulkanPresenter {
         if(vertices.size()>d3d9vk::kMaxVertices) return "Vulkan: demasiados vértices";
         if(!vertices.empty() && mappedVertices)
             std::memcpy(mappedVertices,vertices.data(),vertices.size()*sizeof(d3d9vk::Vertex));
-        VkClearValue clear{};
-        clear.color={{float((argb>>16)&0xFFu)/255.f,float((argb>>8)&0xFFu)/255.f,float(argb&0xFFu)/255.f,float((argb>>24)&0xFFu)/255.f}};
-        VkRenderPassBeginInfo ri{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO}; ri.renderPass=renderPass; ri.framebuffer=framebuffers[index]; ri.renderArea={{0,0},extent}; ri.clearValueCount=1; ri.pClearValues=&clear;
+        VkClearValue clears[2]{};
+        clears[0].color={{float((argb>>16)&0xFFu)/255.f,float((argb>>8)&0xFFu)/255.f,float(argb&0xFFu)/255.f,float((argb>>24)&0xFFu)/255.f}};
+        clears[1].depthStencil={1.0f,0u};
+        VkRenderPassBeginInfo ri{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};ri.renderPass=renderPass;ri.framebuffer=framebuffers[index];ri.renderArea={{0,0},extent};ri.clearValueCount=2;ri.pClearValues=clears;
         cmdBeginRenderPass(commands[index],&ri,VK_SUBPASS_CONTENTS_INLINE);
         if(!vertices.empty() && trianglePipeline && vertexBuffer) {
             VkViewport viewport{0.0f,0.0f,float(extent.width),float(extent.height),0.0f,1.0f};

@@ -1,0 +1,1 @@
+v8.54.1: corrección de la cadena de diagnóstico D3D9 que impedía compilar emulator.cpp. Se conserva la integración de buffers y pruebas de la v8.54.

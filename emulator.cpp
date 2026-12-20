@@ -3312,7 +3312,7 @@ constexpr bool arm64JitRequired=true;
 #else
 constexpr bool arm64JitRequired=false;
 #endif
-bool tlsSelfOk=pe32::self_test_tls();bool d3d9FormatOk=d3d9vk::self_test();bool d3d9DrawBridgeOk=d3d9vk::self_test_draw_bridge();bool d3d9IndexedDrawOk=d3d9vk::self_test_indexed_draw();bool d3d9AbiOk=d3d9abi::self_test();bool d3d9ComDispatchOk=guest_com_dispatch_self_test();bool exportTableOk=pe32::self_test_exports();
+bool tlsSelfOk=pe32::self_test_tls();bool d3d9FormatOk=d3d9vk::self_test();bool d3d9DrawBridgeOk=d3d9vk::self_test_draw_bridge();bool d3d9IndexedDrawOk=d3d9vk::self_test_indexed_draw();bool d3d9TransformOk=d3d9vk::self_test_transform_vertices();bool d3d9AbiOk=d3d9abi::self_test();bool d3d9ComDispatchOk=guest_com_dispatch_self_test();bool exportTableOk=pe32::self_test_exports();
 bool processEnvironmentOk=false;bool pebModuleListOk=win32env::self_test_module_list();bool fsSegmentOk=false;bool moduleLoaderRollbackOk=pe32::ModuleLoader::self_test_failure_rollback();bool moduleLoaderImportsOk=pe32::ModuleLoader::self_test_named_and_ordinal_imports();bool moduleLoaderDeepOk=pe32::ModuleLoader::self_test_nested_rollback()&&pe32::ModuleLoader::self_test_forwarder_and_cycle()&&pe32::ModuleLoader::self_test_forwarder_to_builtin()&&pe32::ModuleLoader::self_test_relocation();
 try {
  pe32::GuestAddressSpace envSpace;

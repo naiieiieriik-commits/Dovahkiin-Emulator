@@ -2021,7 +2021,7 @@ static bool dispatch_com_method(Cpu& c) {
         if(it==c.d3d9_buffers.end())throw std::runtime_error("D3D9 Buffer COM: recurso inexistente");
         auto& resource=it->second;
         if(slot==11u){
-            if(c.r[ESP]>c.stack_high-16u)throw std::runtime_error("D3D9 Buffer Lock: pila inválida");
+            if(c.r[ESP]>c.stack_high-20u)throw std::runtime_error("D3D9 Buffer Lock: pila inválida");
             const uint32_t offset=read_cpu32(c,c.r[ESP]+4u),requested=read_cpu32(c,c.r[ESP]+8u),output=read_cpu32(c,c.r[ESP]+12u);
             if(!output)throw std::runtime_error("D3D9 Buffer Lock: salida nula");write_cpu32(c,output,0u);
             const uint32_t size=requested?requested:(offset<=resource.bytes.size()?uint32_t(resource.bytes.size())-offset:0u);
@@ -2030,7 +2030,7 @@ static bool dispatch_com_method(Cpu& c) {
                 if(!resource.guest_backing)resource.guest_backing=allocate_guest_com_block(c,uint32_t(resource.bytes.size()));
                 for(uint32_t n=0;n<resource.bytes.size();++n)c.guest->write8(resource.guest_backing+n,resource.bytes[n]);
                 resource.locked=true;resource.lock_offset=offset;resource.lock_size=size;write_cpu32(c,output,resource.guest_backing+offset);c.r[EAX]=0u;
-            }c.r[ESP]+=16u;return true;
+            }c.r[ESP]+=20u;return true;
         }
         if(slot==12u){
             if(c.r[ESP]>c.stack_high-4u)throw std::runtime_error("D3D9 Buffer Unlock: pila inválida");

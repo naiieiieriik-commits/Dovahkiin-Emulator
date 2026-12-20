@@ -1,0 +1,1 @@
+v8.51 integrates D3D9 SetTransform/GetTransform for WORLD/VIEW/PROJECTION, row-vector WVP application to UP triangle draws, and a validated SetRenderState/GetRenderState subset.

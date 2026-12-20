@@ -3457,6 +3457,29 @@ try{
 }catch(...){sseVectorOk=false;}
 
 
+Cpu sseShuffleTest;sseShuffleTest.r[ESP]=STACK_TOP;
+const uint8_t sseShuffleCode[]={0x66,0x0F,0xC6,0xC1,0x01,0x0F,0x15,0xD3,0x66,0x0F,0x15,0xE5,0x0F,0x51,0xF7,0xF4};
+for(size_t i=0;i<sizeof(sseShuffleCode);i++)sseShuffleTest.mem[i]=sseShuffleCode[i];
+const double shufflePdA[2]={10.0,20.0},shufflePdB[2]={30.0,40.0};
+const float unpckHighA[4]={1.0f,2.0f,3.0f,4.0f},unpckHighB[4]={5.0f,6.0f,7.0f,8.0f};
+const float sqrtPackedInput[4]={1.0f,4.0f,9.0f,16.0f};
+std::memcpy(sseShuffleTest.xmm[0],shufflePdA,16);std::memcpy(sseShuffleTest.xmm[1],shufflePdB,16);
+std::memcpy(sseShuffleTest.xmm[2],unpckHighA,16);std::memcpy(sseShuffleTest.xmm[3],unpckHighB,16);
+std::memcpy(sseShuffleTest.xmm[4],shufflePdA,16);std::memcpy(sseShuffleTest.xmm[5],shufflePdB,16);
+std::memcpy(sseShuffleTest.xmm[7],sqrtPackedInput,16);
+bool sseShuffleOk=false;
+try{
+ run(sseShuffleTest,24);
+ double shufpd[2]{},unpckhpd[2]{};float unpckhps[4]{},sqrtps[4]{};
+ std::memcpy(shufpd,sseShuffleTest.xmm[0],16);std::memcpy(unpckhps,sseShuffleTest.xmm[2],16);
+ std::memcpy(unpckhpd,sseShuffleTest.xmm[4],16);std::memcpy(sqrtps,sseShuffleTest.xmm[6],16);
+ sseShuffleOk=sseShuffleTest.halted&&shufpd[0]==20.0&&shufpd[1]==40.0&&
+ unpckhps[0]==3.0f&&unpckhps[1]==7.0f&&unpckhps[2]==4.0f&&unpckhps[3]==8.0f&&
+ unpckhpd[0]==20.0&&unpckhpd[1]==40.0&&
+ sqrtps[0]==1.0f&&sqrtps[1]==2.0f&&sqrtps[2]==3.0f&&sqrtps[3]==4.0f;
+}catch(...){sseShuffleOk=false;}
+
+
 
  Cpu imul_imm8;imul_imm8.r[ESP]=STACK_TOP;const uint8_t iim8[]={0xB8,6,0,0,0,0xBB,0xF9,0xFF,0xFF,0xFF,0x6B,0xC3,0xFE,0xF4};for(size_t i=0;i<sizeof(iim8);i++)imul_imm8.mem[i]=iim8[i];run(imul_imm8,24);bool imulImm8Ok=imul_imm8.halted&&imul_imm8.r[EAX]==14&&!imul_imm8.cf&&!imul_imm8.of;
  Cpu imul_imm32;imul_imm32.r[ESP]=STACK_TOP;const uint8_t iim32[]={0xB8,0,0,0,0,0xBB,0,0,0,0x40,0x69,0xC3,4,0,0,0,0xF4};for(size_t i=0;i<sizeof(iim32);i++)imul_imm32.mem[i]=iim32[i];run(imul_imm32,24);bool imulImm32Ok=imul_imm32.halted&&imul_imm32.r[EAX]==0&&imul_imm32.cf&&imul_imm32.of;bool imulImmediateOk=imulImm8Ok&&imulImm32Ok;

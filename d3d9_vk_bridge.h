@@ -116,6 +116,55 @@ struct BufferResource {
         return true;
     }
 };
+inline uint32_t fvf_vertex_size(uint32_t fvf) {
+    switch(fvf){
+        case 0x002u:return 12u;
+        case 0x042u:return 16u;
+        case 0x012u:return 24u;
+        case 0x052u:return 28u;
+        default:return 0u;
+    }
+}
+inline bool decode_fvf_vertices(const BufferResource& buffer,uint32_t first_vertex,
+                                uint32_t vertex_count,uint32_t stride,uint32_t fvf,
+                                std::vector<Vertex>& output) {
+    const uint32_t packed=fvf_vertex_size(fvf);
+    if(!packed||stride<packed||stride>256u||buffer.locked||!vertex_count||
+       vertex_count>kMaxVertices)return false;
+    const uint64_t start=uint64_t(first_vertex)*stride;
+    const uint64_t end=start+uint64_t(vertex_count-1u)*stride+packed;
+    if(end>buffer.bytes.size())return false;
+    std::vector<Vertex> decoded;decoded.reserve(vertex_count);
+    const bool has_normal=(fvf&0x010u)!=0u,has_diffuse=(fvf&0x040u)!=0u;
+    const uint32_t color_offset=12u+(has_normal?12u:0u);
+    for(uint32_t i=0;i<vertex_count;++i){
+        const uint8_t* p=buffer.bytes.data()+size_t(start+uint64_t(i)*stride);
+        uint32_t xb,yb,zb,color=0xFFFFFFFFu;
+        std::memcpy(&xb,p,4u);std::memcpy(&yb,p+4u,4u);std::memcpy(&zb,p+8u,4u);
+        Vertex v{};std::memcpy(&v.x,&xb,4u);std::memcpy(&v.y,&yb,4u);std::memcpy(&v.z,&zb,4u);
+        if(!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.z))return false;
+        if(has_diffuse){
+            std::memcpy(&color,p+color_offset,4u);
+            v.rgba=((color>>16u)&0xFFu)|(color&0x0000FF00u)|
+                   ((color&0xFFu)<<16u)|(color&0xFF000000u);
+        }else v.rgba=0xFFFFFFFFu;
+        decoded.push_back(v);
+    }
+    output.swap(decoded);return true;
+}
+inline bool self_test_fvf_decoding() {
+    if(fvf_vertex_size(0x002u)!=12u||fvf_vertex_size(0x042u)!=16u||
+       fvf_vertex_size(0x012u)!=24u||fvf_vertex_size(0x052u)!=28u||
+       fvf_vertex_size(0x112u)!=0u)return false;
+    BufferResource b;if(!b.initialize(28u))return false;
+    const float xyz[3]={1.0f,2.0f,3.0f},normal[3]={0.0f,1.0f,0.0f};
+    const uint32_t color=0xFF336699u;
+    std::memcpy(b.bytes.data(),xyz,12u);std::memcpy(b.bytes.data()+12u,normal,12u);
+    std::memcpy(b.bytes.data()+24u,&color,4u);
+    std::vector<Vertex> v;
+    return decode_fvf_vertices(b,0u,1u,28u,0x052u,v)&&v.size()==1u&&
+       v[0].x==1.0f&&v[0].y==2.0f&&v[0].z==3.0f&&v[0].rgba==0xFF996633u;
+}
 inline bool decode_xyz_diffuse_vertices(const BufferResource& buffer,
                                         uint32_t first_vertex, uint32_t vertex_count,
                                         uint32_t stride, std::vector<Vertex>& output) {

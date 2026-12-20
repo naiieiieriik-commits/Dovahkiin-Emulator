@@ -2486,8 +2486,8 @@ else if(op2==0x10||op2==0x11||op2==0x14||op2==0x15||op2==0x28||op2==0x29||op2==0
  if(op2==0x51){
   const bool packed_double=mandatory_prefix==0x66,scalar_double=mandatory_prefix==0xF2,scalar_single=mandatory_prefix==0xF3;
   sse_load_operand(c,m,dst,src,(scalar_double?8u:scalar_single?4u:16u));
-  if(scalar_double){double a;std::memcpy(&a,c.xmm[dst],8);a=std::sqrt(a);std::memcpy(c.xmm[dst],&a,8);}
-  else if(scalar_single){float a;std::memcpy(&a,c.xmm[dst],4);a=std::sqrt(a);std::memcpy(c.xmm[dst],&a,4);}
+  if(scalar_double){double a;std::memcpy(&a,src,8);a=std::sqrt(a);std::memcpy(c.xmm[dst],&a,8);}
+  else if(scalar_single){float a;std::memcpy(&a,src,4);a=std::sqrt(a);std::memcpy(c.xmm[dst],&a,4);}
   else if(packed_double){for(unsigned i=0;i<2;i++){double a;std::memcpy(&a,src+i*8u,8);a=std::sqrt(a);std::memcpy(c.xmm[dst]+i*8u,&a,8);}}
   else {for(unsigned i=0;i<4;i++){float a;std::memcpy(&a,src+i*4u,4);a=std::sqrt(a);std::memcpy(c.xmm[dst]+i*4u,&a,4);}}
  }else if(op2==0xC6){

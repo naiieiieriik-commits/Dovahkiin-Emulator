@@ -165,7 +165,9 @@ inline bool initialize_guest_vtable(uint32_t* entries, uint32_t count,
 // interpreter resolve that address without ever calling a native host pointer.
 enum class GuestComInterface : uint16_t {
     Direct3D9 = 1,
-    Direct3DDevice9 = 2
+    Direct3DDevice9 = 2,
+    Direct3DVertexBuffer9 = 3,
+    Direct3DIndexBuffer9 = 4
 };
 struct GuestComMethodBinding {
     uint32_t entry_address;
@@ -185,7 +187,9 @@ inline bool resolve_guest_com_method(const GuestComMethodBinding* bindings,
         if (!bindings[i].object_address) return false;
         const uint32_t limit =
             bindings[i].interface_id == GuestComInterface::Direct3D9 ? 17u :
-            bindings[i].interface_id == GuestComInterface::Direct3DDevice9 ? 119u : 0u;
+            bindings[i].interface_id == GuestComInterface::Direct3DDevice9 ? 119u :
+            bindings[i].interface_id == GuestComInterface::Direct3DVertexBuffer9 ? 15u :
+            bindings[i].interface_id == GuestComInterface::Direct3DIndexBuffer9 ? 15u : 0u;
         if (!limit || bindings[i].slot >= limit) return false;
         *resolved = bindings[i];
         return true;

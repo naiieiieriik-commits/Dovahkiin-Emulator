@@ -1938,9 +1938,19 @@ static bool dispatch_com_method(Cpu& c) {
         if(slot==100u){ // SetStreamSource
             if(c.r[ESP]>c.stack_high-20u)throw std::runtime_error("D3D9 SetStreamSource: pila inválida");
             const uint32_t stream=read_cpu32(c,c.r[ESP]+4u),buffer=read_cpu32(c,c.r[ESP]+8u),offset=read_cpu32(c,c.r[ESP]+12u),stride=read_cpu32(c,c.r[ESP]+16u);
-            auto it=c.d3d9_buffers.find(buffer);
-            if(stream||it==c.d3d9_buffers.end()||it->second.index_buffer||stride<d3d9vk::fvf_vertex_size(c.d3d9_device_fvf[this_pointer])||stride>256u||offset>it->second.bytes.size())c.r[EAX]=0x8876086Cu;
-            else{c.d3d9_stream_buffer[this_pointer]=buffer;c.d3d9_stream_offset[this_pointer]=offset;c.d3d9_stream_stride[this_pointer]=stride;c.r[EAX]=0u;}
+            if(stream!=0u)c.r[EAX]=0x8876086Cu;
+            else if(buffer==0u){
+                // D3D9 explicitly permits a null stream buffer to unbind stream 0.
+                // Clear all associated values so a later draw cannot reuse stale data.
+                if(offset!=0u||stride!=0u)c.r[EAX]=0x8876086Cu;
+                else{c.d3d9_stream_buffer[this_pointer]=0u;c.d3d9_stream_offset[this_pointer]=0u;c.d3d9_stream_stride[this_pointer]=0u;c.r[EAX]=0u;}
+            }else{
+                auto it=c.d3d9_buffers.find(buffer);
+                if(it==c.d3d9_buffers.end()||it->second.index_buffer||
+                   stride<d3d9vk::fvf_vertex_size(c.d3d9_device_fvf[this_pointer])||
+                   stride>256u||offset>it->second.bytes.size())c.r[EAX]=0x8876086Cu;
+                else{c.d3d9_stream_buffer[this_pointer]=buffer;c.d3d9_stream_offset[this_pointer]=offset;c.d3d9_stream_stride[this_pointer]=stride;c.r[EAX]=0u;}
+            }
             c.r[ESP]+=20u;return true;
         }
         if(slot==104u){ // SetIndices
